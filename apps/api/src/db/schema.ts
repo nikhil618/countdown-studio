@@ -29,6 +29,8 @@ export const shots = sqliteTable(
       string
     > | null>(),
     revision: integer('revision').notNull().default(1),
+    /** The take used in the cut (a job id; the database clears it if the job goes). */
+    cutJobId: text('cut_job_id'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -210,6 +212,24 @@ export const jobs = sqliteTable('jobs', {
   pinnedPodId: text('pinned_pod_id').references(() => pods.id, { onDelete: 'set null' }),
   /** Any pod but this one. */
   avoidPodId: text('avoid_pod_id').references(() => pods.id, { onDelete: 'set null' }),
+  batchId: text('batch_id').references(() => batches.id, { onDelete: 'set null' }),
+});
+
+/**
+ * A batch of shot renders. draft: staged, not sent. running: sent. stopped: renders already
+ * on pods finish, the rest are held until you keep going.
+ */
+export const batches = sqliteTable('batches', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id')
+    .notNull()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  /** Batch 1, 2, 3 within the project. */
+  number: integer('number').notNull(),
+  state: text('state').notNull().default('draft'),
+  createdAt: text('created_at').notNull(),
+  sentAt: text('sent_at'),
+  stoppedAt: text('stopped_at'),
 });
 
 export const settings = sqliteTable('settings', {

@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import {
+  Batch,
+  Costs,
+  Preflight,
+  ProjectBatches,
+  StageResult,
+  type RedoBody,
+  type StageBody,
   Asset,
   AssetDetail,
   type AssetKind,
@@ -176,6 +183,21 @@ export const api = {
   submitShot: (shotId: string, body: SubmitShotBody = {}) =>
     call('POST', `/api/shots/${shotId}/submit`, Job, body),
   cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),
+  redoJob: (id: string, body: RedoBody = {}) => call('POST', `/api/jobs/${id}/redo`, Job, body),
+  preflight: (shotId: string) => call('GET', `/api/shots/${shotId}/preflight`, Preflight),
+  setCut: (shotId: string, job_id: string | null) =>
+    call('PUT', `/api/shots/${shotId}/cut`, Shot, { job_id }),
+  batches: (projectId: string) => call('GET', `/api/projects/${projectId}/batch`, ProjectBatches),
+  stage: (projectId: string, body: StageBody = {}) =>
+    call('POST', `/api/projects/${projectId}/batch/stage`, StageResult, body),
+  sendBatch: (projectId: string) => call('POST', `/api/projects/${projectId}/batch/send`, Batch),
+  stopBatch: (projectId: string) => call('POST', `/api/projects/${projectId}/batch/stop`, Batch),
+  resumeBatch: (projectId: string) =>
+    call('POST', `/api/projects/${projectId}/batch/resume`, Batch),
+  unstage: (projectId: string, jobId: string) =>
+    call('DELETE', `/api/projects/${projectId}/batch/${jobId}`, null),
+  costs: (projectId: string, batchId?: string) =>
+    call('GET', `/api/projects/${projectId}/costs${batchId ? `?batch_id=${batchId}` : ''}`, Costs),
   /** Render on the pod named, or on any pod but its current one. */
   moveJob: (id: string, pod_id: string | null = null) =>
     call('POST', `/api/jobs/${id}/move`, Job, { pod_id }),

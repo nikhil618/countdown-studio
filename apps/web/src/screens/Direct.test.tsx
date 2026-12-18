@@ -21,6 +21,7 @@ const shot = {
   status: 'draft',
   prompt_sections: null,
   refs: [],
+  cut_job_id: null,
   revision: 1,
   created_at: t,
   updated_at: t,

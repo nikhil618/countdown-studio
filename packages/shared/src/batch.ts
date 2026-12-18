@@ -1,0 +1,144 @@
+import { z } from 'zod';
+import { Job, Size } from './render.js';
+
+// ---------- Preflight ----------
+
+export const PreflightProblem = z.object({
+  code: z.string(),
+  message: z.string(),
+});
+export type PreflightProblem = z.infer<typeof PreflightProblem>;
+
+/** Can this shot render? Problems stop it; warnings don't. */
+export const Preflight = z.object({
+  shot_id: z.string(),
+  code: z.string(),
+  ok: z.boolean(),
+  problems: z.array(PreflightProblem),
+  warnings: z.array(PreflightProblem),
+});
+export type Preflight = z.infer<typeof Preflight>;
+
+// ---------- Batches ----------
+
+export const BatchState = z.enum(['draft', 'running', 'stopped', 'done']);
+export type BatchState = z.infer<typeof BatchState>;
+
+export const BatchCounts = z.object({
+  staged: z.number().int(),
+  waiting: z.number().int(),
+  rendering: z.number().int(),
+  done: z.number().int(),
+  failed: z.number().int(),
+  lost: z.number().int(),
+  canceled: z.number().int(),
+});
+export type BatchCounts = z.infer<typeof BatchCounts>;
+
+export const Batch = z.object({
+  id: z.string(),
+  project_id: z.string(),
+  /** Batch 1, 2, 3 within the project. */
+  number: z.number().int(),
+  state: BatchState,
+  counts: BatchCounts,
+  jobs: z.array(Job),
+  created_at: z.string(),
+  sent_at: z.string().nullable(),
+});
+export type Batch = z.infer<typeof Batch>;
+
+/** The batch being put together, and the last one sent. */
+export const ProjectBatches = z.object({
+  draft: Batch.nullable(),
+  current: Batch.nullable(),
+});
+export type ProjectBatches = z.infer<typeof ProjectBatches>;
+
+export const StageBody = z.object({
+  /** Shots to stage, in order. Omit to stage every shot that passes preflight. */
+  shot_ids: z.array(z.string()).max(2000).optional(),
+  workflow_id: z.string().optional(),
+  size: Size.optional(),
+});
+export type StageBody = z.input<typeof StageBody>;
+
+export const StageResult = z.object({
+  batch: Batch,
+  /** Shots left out, with why. */
+  skipped: z.array(Preflight),
+});
+export type StageResult = z.infer<typeof StageResult>;
+
+export const RedoBody = z.object({
+  /** Keep the take's seed instead of drawing a new one. */
+  same_seed: z.boolean().default(false),
+  size: Size.optional(),
+});
+export type RedoBody = z.input<typeof RedoBody>;
+
+export const CutBody = z.object({ job_id: z.string().nullable() });
+
+// ---------- Costs ----------
+
+export const Tokens = z.object({
+  input: z.number().int(),
+  output: z.number().int(),
+  cache_read: z.number().int(),
+  cache_write: z.number().int(),
+  /** Everything counted together. */
+  total: z.number().int(),
+});
+export type Tokens = z.infer<typeof Tokens>;
+
+export const CostRow = z.object({
+  shot_id: z.string(),
+  code: z.string(),
+  title: z.string(),
+  takes: z.number().int(),
+  failed: z.number().int(),
+  gpu_seconds: z.number(),
+  /** null when no pod that rendered it has an hourly rate. */
+  dollars: z.number().nullable(),
+  tokens: Tokens,
+  last: z
+    .object({
+      job_id: z.string(),
+      status: z.string(),
+      pod_name: z.string().nullable(),
+      seed: z.number().int(),
+      workflow_version: z.number().int(),
+    })
+    .nullable(),
+});
+export type CostRow = z.infer<typeof CostRow>;
+
+export const Costs = z.object({
+  rows: z.array(CostRow),
+  /** Director work not tied to one shot (story analysis, chat about the whole film). */
+  other_tokens: Tokens,
+  total: z.object({
+    takes: z.number().int(),
+    gpu_seconds: z.number(),
+    dollars: z.number().nullable(),
+    tokens: Tokens,
+  }),
+});
+export type Costs = z.infer<typeof Costs>;
+
+// ---------- Live events (GET /events) ----------
+
+export const StudioEvent = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('job'),
+    id: z.string(),
+    status: z.string(),
+    project_id: z.string().nullable(),
+    shot_id: z.string().nullable(),
+    pod_id: z.string().nullable(),
+  }),
+  z.object({ type: z.literal('pod'), id: z.string(), state: z.string() }),
+  z.object({ type: z.literal('batch'), id: z.string(), project_id: z.string(), state: z.string() }),
+  z.object({ type: z.literal('project'), id: z.string() }),
+]);
+export type StudioEvent = z.infer<typeof StudioEvent>;

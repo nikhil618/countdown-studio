@@ -14,8 +14,10 @@ import { TakesScreen } from './screens/Takes';
 import { RenderScreen } from './screens/Render';
 import { api } from './api';
 import { useCurrent } from './state';
+import { useLiveEvents } from './components/events';
 
 function Shell() {
+  useLiveEvents();
   const { projectId } = useCurrent();
   const p = useQuery({
     queryKey: ['project', projectId],

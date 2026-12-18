@@ -214,6 +214,8 @@ export const SetWorkflowDefaultBody = z.object({
 
 export const JobKind = z.enum(['shot_video', 'test', 'asset_look', 'asset_view']);
 export const JobStatus = z.enum([
+  /** In a batch that hasn't been sent yet. */
+  'staged',
   'queued',
   'uploading',
   'running',
@@ -278,6 +280,7 @@ export const Job = z.object({
   attempts: z.number().int(),
   /** Only this pod may take it (after a move). */
   pinned_pod_id: z.string().nullable(),
+  batch_id: z.string().nullable(),
 });
 export type Job = z.infer<typeof Job>;
 

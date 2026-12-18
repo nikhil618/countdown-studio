@@ -108,6 +108,22 @@ The web app is on <http://localhost:5173> (it forwards `/api` to the API on port
 
 The studio never stores or shows the password itself, only the variable's name.
 
+### Render a batch
+
+1. On **Direct** or **Render**, click **Stage every shot**. Each shot is checked first (a
+   workflow, a prompt or description, 4 to 15 seconds, at most 9 pictures and 3 voices, under
+   7,000 characters); the ones that fail are left out and the reason is shown. Nothing renders
+   yet. The Director can stage shots too, when you ask.
+2. On **Render**, look over the staged batch, take out any shot you don't want, and click
+   **Send the batch**.
+3. Watch it on **Render**: finished clips, each pod, what's waiting, and a cost table with GPU
+   time, dollars (for pods with an hourly rate) and Director tokens per shot. **Stop the batch**
+   lets renders already on pods finish and holds the rest until **Keep going**.
+4. On **Takes and prompt**, compare takes, note them, and choose **Use in the cut** for the
+   one you want.
+
+The screens update live from one event stream (`GET /api/events`).
+
 ### Run on several pods
 
 Add as many pods as you like, on **Settings → Pods** or at the bottom of **Render**. Set

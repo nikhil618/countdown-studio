@@ -240,4 +240,18 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (pod_id, sha256)
   );
   `,
+  `
+  CREATE TABLE batches (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'draft',
+    created_at TEXT NOT NULL,
+    sent_at TEXT,
+    stopped_at TEXT
+  );
+  CREATE INDEX batches_project ON batches(project_id, number);
+  ALTER TABLE jobs ADD COLUMN batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL;
+  ALTER TABLE shots ADD COLUMN cut_job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL;
+  `,
 ];

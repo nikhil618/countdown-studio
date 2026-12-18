@@ -108,7 +108,13 @@ function Takes({
         <>
           <div className="grid gap-5 md:grid-cols-2">
             {shown.map((t) => (
-              <TakePane key={t.id} take={t} n={n(t)} />
+              <TakePane
+                key={t.id}
+                take={t}
+                n={n(t)}
+                inCut={shot.cut_job_id === t.id}
+                onCut={refresh}
+              />
             ))}
           </div>
           <div role="group" aria-label="All takes" className="flex flex-wrap gap-3">
@@ -134,7 +140,10 @@ function Takes({
                       />
                     )}
                   </span>
-                  <span>Take {n(t)}</span>
+                  <span>
+                    Take {n(t)}
+                    {shot.cut_job_id === t.id && <span className="text-accent">, in the cut</span>}
+                  </span>
                 </button>
               );
             })}
@@ -150,8 +159,22 @@ function Takes({
   );
 }
 
-function TakePane({ take, n }: { take: Job; n: number }) {
+function TakePane({
+  take,
+  n,
+  inCut,
+  onCut,
+}: {
+  take: Job;
+  n: number;
+  inCut: boolean;
+  onCut: () => void;
+}) {
   const qc = useQueryClient();
+  const cut = useMutation({
+    mutationFn: () => api.setCut(take.shot_id!, inCut ? null : take.id),
+    onSuccess: onCut,
+  });
   const [note, setNote] = useState(take.note);
   const save = useMutation({
     mutationFn: () => api.noteJob(take.id, note),
@@ -177,7 +200,22 @@ function TakePane({ take, n }: { take: Job; n: number }) {
           />
         )}
       </div>
-      <h2 className="m-0 min-h-11 text-[15px] font-medium">Take {n}</h2>
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-[15px] font-medium">
+          Take {n}
+          {inCut && <span className="font-normal text-accent">, in the cut</span>}
+        </h2>
+        <button
+          type="button"
+          aria-pressed={inCut}
+          className={inCut ? btnLink : btnQuiet}
+          disabled={cut.isPending}
+          onClick={() => cut.mutate()}
+        >
+          {inCut ? 'Take out of the cut' : 'Use in the cut'}
+        </button>
+      </div>
+      <ErrorText error={cut.error} />
       <p className="m-0 text-[13px] text-muted tabular-nums">{facts.join(', ')}</p>
       <label className="flex flex-col gap-1 text-[13px] text-muted">
         Your note

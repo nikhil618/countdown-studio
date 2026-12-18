@@ -2,6 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
   CreatePodBody,
+  CutBody,
+  RedoBody,
+  StageBody,
+  type StudioEvent,
   CreateWorkflowBody,
   DuplicateWorkflowBody,
   JobStatus,
@@ -17,9 +21,22 @@ import {
 import type { Db } from '../db/index.js';
 import { parse } from '../lib/http.js';
 import type { Dispatcher } from '../render/dispatcher.js';
+import type { EventHub } from '../render/events.js';
+import {
+  projectBatches,
+  projectCosts,
+  resumeBatch,
+  sendBatch,
+  stageShots,
+  stopBatch,
+  unstageJob,
+} from '../store/batches.js';
 import {
   cancelableJob,
   getJob,
+  preflight,
+  redoJob,
+  setCut,
   listJobs,
   listTakes,
   patchJob,
@@ -51,8 +68,11 @@ import {
 
 const Id = z.object({ id: z.string() });
 
-export async function renderRoutes(app: FastifyInstance, opts: { db: Db; dispatcher: Dispatcher }) {
-  const { db, dispatcher } = opts;
+export async function renderRoutes(
+  app: FastifyInstance,
+  opts: { db: Db; dispatcher: Dispatcher; events: EventHub },
+) {
+  const { db, dispatcher, events } = opts;
   const kick = () => void dispatcher.tick();
 
   // ---------- Pods ----------
@@ -177,6 +197,70 @@ export async function renderRoutes(app: FastifyInstance, opts: { db: Db; dispatc
     await dispatcher.move(id, parse(MoveJobBody, req.body ?? {}).pod_id);
     kick();
     return getJob(db, id);
+  });
+
+  /** Another take: same workflow version and size, a new seed unless same_seed. */
+  app.post('/jobs/:id/redo', async (req, reply) => {
+    const job = redoJob(db, parse(Id, req.params).id, parse(RedoBody, req.body));
+    kick();
+    return reply.status(202).send(job);
+  });
+
+  // ---------- Preflight, batches, cut, costs ----------
+  app.get('/shots/:id/preflight', async (req) => {
+    const q = parse(z.object({ workflow_id: z.string().optional() }), req.query);
+    return preflight(db, parse(Id, req.params).id, q);
+  });
+  app.put('/shots/:id/cut', async (req) =>
+    setCut(db, parse(Id, req.params).id, parse(CutBody, req.body).job_id),
+  );
+  app.get('/projects/:id/batch', async (req) => projectBatches(db, parse(Id, req.params).id));
+  /** Stages shots (all of them when shot_ids is left out) into the draft batch. */
+  app.post('/projects/:id/batch/stage', async (req) =>
+    stageShots(db, parse(Id, req.params).id, parse(StageBody, req.body)),
+  );
+  app.post('/projects/:id/batch/send', async (req) => {
+    const b = sendBatch(db, parse(Id, req.params).id);
+    kick();
+    return b;
+  });
+  /** Renders already on pods finish; the rest wait until keep going. */
+  app.post('/projects/:id/batch/stop', async (req) => stopBatch(db, parse(Id, req.params).id));
+  app.post('/projects/:id/batch/resume', async (req) => {
+    const b = resumeBatch(db, parse(Id, req.params).id);
+    kick();
+    return b;
+  });
+  /** Takes a staged shot out of the draft batch. */
+  app.delete('/projects/:id/batch/:job_id', async (req, reply) => {
+    const p = parse(z.object({ id: z.string(), job_id: z.string() }), req.params);
+    unstageJob(db, p.id, p.job_id);
+    return reply.status(204).send();
+  });
+  app.get('/projects/:id/costs', async (req) => {
+    const q = parse(z.object({ batch_id: z.string().optional() }), req.query);
+    return projectCosts(db, parse(Id, req.params).id, q.batch_id);
+  });
+
+  /** One stream of live updates: jobs, pods, batches and project edits. */
+  app.get('/events', async (req, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    });
+    res.write(': connected\n\n');
+    const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
+    const stop = events.subscribe(
+      (e: StudioEvent) => res.write(`data: ${JSON.stringify(e)}\n\n`),
+      () => res.end(),
+    );
+    res.on('close', () => {
+      clearInterval(ping);
+      stop();
+    });
   });
 
   // ---------- Meta ----------
