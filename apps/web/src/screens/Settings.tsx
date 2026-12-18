@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { WorkflowPurpose, type Pod, type PodAuth, type WorkflowFamily } from '@studio/shared';
+import {
+  LLM_MODELS,
+  LlmEffort,
+  WorkflowPurpose,
+  type LlmSettingsView,
+  type Pod,
+  type PodAuth,
+  type WorkflowFamily,
+} from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
 import {
@@ -41,19 +49,160 @@ export function SettingsScreen() {
         </p>
       </nav>
       <div className="flex min-w-0 flex-[999_1_640px] flex-col gap-10">
-        <section id="llm" aria-labelledby="llm-h" className="flex flex-col gap-2">
-          <h2 id="llm-h" className="m-0 text-xl font-medium">
-            Cloud model
-          </h2>
-          <p className="m-0 text-sm text-muted">
-            The Director and the jobs on Prompts arrive in the next milestone. Their model and key
-            name are set here then.
-          </p>
-        </section>
+        <CloudModel />
         <Defaults />
         <Pods />
       </div>
     </main>
+  );
+}
+
+const EFFORT_LABEL: Record<LlmEffort, string> = {
+  low: 'Low, fastest',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max, slowest',
+};
+
+function CloudModel() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['llm'], queryFn: api.llmSettings });
+  const save = useMutation({
+    mutationFn: api.setLlmSettings,
+    onSuccess: (v) => qc.setQueryData(['llm'], v),
+  });
+  const test = useMutation({ mutationFn: api.testLlm });
+  const s = q.data;
+  const [keyEnv, setKeyEnv] = useState<string | null>(null);
+  const put = (patch: Partial<Omit<LlmSettingsView, 'key_set'>>) => {
+    test.reset();
+    save.mutate(patch);
+  };
+  const models = (cur: string) =>
+    LLM_MODELS.some((m) => m.id === cur) ? LLM_MODELS : [...LLM_MODELS, { id: cur, label: cur }];
+
+  return (
+    <section id="llm" aria-labelledby="llm-h" className="flex flex-col gap-3.5">
+      <div className="flex flex-col gap-0.5">
+        <h2 id="llm-h" className="m-0 text-xl font-medium">
+          Cloud model
+        </h2>
+        <p className="m-0 text-[13px] text-muted">
+          The Director, the asset builder and every job on <Link to="/prompts">Prompts</Link> use
+          this. It is the only work that leaves this computer besides renders.
+        </p>
+      </div>
+      {!s ? (
+        <ErrorText error={q.error} />
+      ) : (
+        <>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4">
+            <label className={lbl}>
+              Provider
+              <select className={select} value={s.provider} disabled>
+                <option value="anthropic">Anthropic</option>
+              </select>
+            </label>
+            <label className={lbl}>
+              Model
+              <select
+                className={select}
+                value={s.model}
+                onChange={(e) => put({ model: e.target.value })}
+              >
+                {models(s.model).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={lbl}>
+              Model for small jobs
+              <select
+                className={select}
+                value={s.small_model}
+                onChange={(e) => put({ small_model: e.target.value })}
+              >
+                <option value="same">Same as above</option>
+                {LLM_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={lbl}>
+              Effort
+              <select
+                className={select}
+                value={s.effort}
+                onChange={(e) => put({ effort: e.target.value as LlmEffort })}
+              >
+                {LlmEffort.options.map((e) => (
+                  <option key={e} value={e}>
+                    {EFFORT_LABEL[e]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={lbl}>
+              Key name in .env
+              <input
+                className={`${input} ${mono}`}
+                value={keyEnv ?? s.key_env}
+                placeholder="Empty uses ant auth login"
+                spellCheck={false}
+                onChange={(e) => setKeyEnv(e.target.value.toUpperCase())}
+                onBlur={() => {
+                  if (keyEnv !== null && keyEnv !== s.key_env) put({ key_env: keyEnv });
+                  setKeyEnv(null);
+                }}
+              />
+            </label>
+            <label className={lbl}>
+              Steps per Director turn
+              <input
+                className={input}
+                type="number"
+                min={1}
+                max={40}
+                value={s.max_steps}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (n >= 1 && n <= 40) put({ max_steps: n });
+                }}
+              />
+            </label>
+          </div>
+          <p className="m-0 text-[13px] text-muted">
+            {s.key_env === ''
+              ? 'No key name: the sign-in from ant auth login on this computer is used.'
+              : s.key_set
+                ? `${s.key_env} is set in .env.`
+                : `${s.key_env} is not set in .env yet. Add it and restart, or clear the name to use ant auth login.`}{' '}
+            If a request is declined by the model, it is retried once on a fallback model.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              className={btnQuiet}
+              disabled={test.isPending}
+              onClick={() => test.mutate()}
+            >
+              {test.isPending ? 'Testing…' : 'Test the connection'}
+            </button>
+            {test.data && (
+              <p role="status" className={`m-0 text-sm ${test.data.ok ? 'text-accent-soft' : 'text-warn'}`}>
+                {test.data.message}
+              </p>
+            )}
+            <ErrorText error={save.error ?? test.error} />
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

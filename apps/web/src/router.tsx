@@ -7,6 +7,7 @@ import { NewProjectScreen } from './screens/NewProject';
 import { LibraryScreen } from './screens/Library';
 import { WorkflowsScreen } from './screens/Workflows';
 import { SettingsScreen } from './screens/Settings';
+import { PromptsScreen } from './screens/Prompts';
 import { api } from './api';
 import { useCurrent } from './state';
 
@@ -47,7 +48,7 @@ const routeTree = rootRoute.addChildren([
   route('/render', later('Render', 4)),
   route('/library/build', later('Build an asset', 3)),
   route('/workflows', WorkflowsScreen),
-  route('/prompts', later('Prompts', 3)),
+  route('/prompts', PromptsScreen),
   route('/settings', SettingsScreen),
 ]);
 

@@ -24,6 +24,11 @@ import {
   type TestWorkflowBody,
   type WorkflowMapping,
   type WorkflowPurpose,
+  LlmSettingsView,
+  LlmTestResult,
+  PromptInfo,
+  PromptPreview,
+  type PromptPurpose,
 } from '@studio/shared';
 
 /** An API error carrying the server's `detail` (a string or a `{ code, message }` object). */
@@ -153,4 +158,26 @@ export const api = {
   submitShot: (shotId: string, body: SubmitShotBody = {}) =>
     call('POST', `/api/shots/${shotId}/submit`, Job, body),
   cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),
+
+  llmSettings: () => call('GET', '/api/director/model', LlmSettingsView),
+  setLlmSettings: (body: Partial<Omit<LlmSettingsView, 'key_set'>>) =>
+    call('PUT', '/api/director/model', LlmSettingsView, body),
+  testLlm: () => call('POST', '/api/director/model/test', LlmTestResult, {}),
+
+  prompts: (projectId?: string) =>
+    call(
+      'GET',
+      `/api/prompts${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
+      z.array(PromptInfo),
+    ),
+  savePrompt: (purpose: PromptPurpose, text: string, project_id?: string) =>
+    call('POST', `/api/prompts/${purpose}/versions`, PromptInfo, { text, project_id }),
+  activatePrompt: (purpose: PromptPurpose, version: number, project_id?: string) =>
+    call('POST', `/api/prompts/${purpose}/activate`, PromptInfo, { version, project_id }),
+  resetPrompt: (purpose: PromptPurpose, project_id?: string) =>
+    call('POST', `/api/prompts/${purpose}/reset`, PromptInfo, { project_id }),
+  previewPrompt: (
+    purpose: PromptPurpose,
+    body: { text?: string; project_id?: string; shot_id?: string },
+  ) => call('POST', `/api/prompts/${purpose}/preview`, PromptPreview, body),
 };
