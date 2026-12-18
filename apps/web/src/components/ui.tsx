@@ -1,0 +1,98 @@
+import type { AssetKind } from '@studio/shared';
+
+export const KIND_LABEL: Record<AssetKind, string> = {
+  character: 'Characters',
+  costume: 'Costumes',
+  scene: 'Places',
+  prop: 'Props',
+  layout: 'Layouts',
+  voice: 'Voices',
+};
+export const KIND_ONE: Record<AssetKind, string> = {
+  character: 'Character',
+  costume: 'Costume',
+  scene: 'Place',
+  prop: 'Prop',
+  layout: 'Layout',
+  voice: 'Voice',
+};
+
+export const btn =
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium no-underline disabled:cursor-default disabled:opacity-45';
+export const btnPrimary = `${btn} bg-accent text-ground! hover:brightness-110`;
+export const btnQuiet = `${btn} border border-line bg-transparent text-ink! hover:bg-white/5`;
+export const field =
+  'w-full rounded-lg border border-line bg-[#1e2032] px-3 py-2 text-[15px] text-ink placeholder:text-faint';
+export const label = 'flex flex-col gap-2 text-[13px] text-muted';
+
+export function Chip({
+  on,
+  onClick,
+  children,
+}: {
+  on: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={`min-h-9 rounded-full border px-3 text-sm ${on ? 'border-accent bg-accent/15 text-ink' : 'border-line text-muted hover:text-ink'}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function VoiceIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 48 24" className="h-8 w-16 text-accent">
+      {[4, 10, 16, 22, 28, 34, 40].map((x, i) => (
+        <rect
+          key={x}
+          x={x}
+          y={12 - [4, 8, 11, 6, 10, 5, 3][i]!}
+          width="3"
+          rx="1.5"
+          height={[4, 8, 11, 6, 10, 5, 3][i]! * 2}
+          fill="currentColor"
+        />
+      ))}
+    </svg>
+  );
+}
+
+/** Shots as frames sized by duration: filled when rendered, outlined while planned. */
+export function Filmstrip({
+  shots,
+  height = 'h-10',
+}: {
+  shots: { id: string; code: string; title: string; duration_s: number; status: string }[];
+  height?: string;
+}) {
+  if (shots.length === 0)
+    return <div className={`${height} rounded-md border border-dashed border-line`} />;
+  return (
+    <div className={`flex ${height} gap-1`}>
+      {shots.map((s) => (
+        <span
+          key={s.id}
+          title={`${s.code}, ${s.title}`}
+          style={{ flex: `${s.duration_s} 1 0` }}
+          className={`rounded-sm ${s.status === 'succeeded' ? 'bg-accent/70' : 'border border-muted/50'}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function ErrorText({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="m-0 text-sm text-warn">
+      {error instanceof Error ? error.message : String(error)}
+    </p>
+  );
+}

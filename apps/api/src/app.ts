@@ -3,21 +3,41 @@ import path from 'node:path';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import type { HealthResponse } from '@studio/shared';
+import fastifyMultipart from '@fastify/multipart';
 import type { Config } from './config.js';
+import { openDb, type Db } from './db/index.js';
+import { BlobStore } from './lib/blobs.js';
+import { HttpError } from './lib/http.js';
+import { fileRoutes } from './routes/files.js';
+import { libraryRoutes } from './routes/library.js';
+import { projectRoutes } from './routes/projects.js';
 
 export const VERSION = '0.0.0';
 
-export async function buildApp(config: Config): Promise<FastifyInstance> {
+/** Largest upload accepted (images and voice references). */
+export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+export async function buildApp(config: Config, deps: { db?: Db } = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: config.logLevel },
   });
+  const db = deps.db ?? openDb(path.join(config.dataDir, 'studio.db'));
+  const blobs = new BlobStore(path.join(config.dataDir, 'blobs'));
+  app.addHook('onClose', async () => {
+    if (!deps.db) db.$client.close();
+  });
 
-  app.setErrorHandler((err: FastifyError, _req, reply) => {
+  app.setErrorHandler((err: FastifyError | HttpError, _req, reply) => {
+    if (err instanceof HttpError) return reply.status(err.statusCode).send({ detail: err.detail });
     const status = err.statusCode ?? 500;
     if (status >= 500) app.log.error(err);
-    void reply
+    return reply
       .status(status)
       .send({ detail: status >= 500 ? 'Internal server error' : err.message });
+  });
+
+  await app.register(fastifyMultipart, {
+    limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 20 },
   });
 
   await app.register(
@@ -29,6 +49,9 @@ export async function buildApp(config: Config): Promise<FastifyInstance> {
         uptime_s: process.uptime(),
         pods: { total: 0, working: 0 },
       }));
+      await api.register(projectRoutes, { db });
+      await api.register(libraryRoutes, { db, blobs });
+      await api.register(fileRoutes, { db, blobs });
     },
     { prefix: '/api' },
   );

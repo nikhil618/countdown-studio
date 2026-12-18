@@ -1,0 +1,198 @@
+import { z } from 'zod';
+
+// ---------- Library ----------
+
+export const AssetKind = z.enum(['character', 'costume', 'scene', 'prop', 'layout', 'voice']);
+export type AssetKind = z.infer<typeof AssetKind>;
+
+export const AssetVersion = z.object({
+  version: z.number().int().positive(),
+  sha256: z.string(),
+  filename: z.string(),
+  mime: z.string(),
+  bytes: z.number().int().nonnegative(),
+  url: z.string(),
+  created_at: z.string(),
+});
+export type AssetVersion = z.infer<typeof AssetVersion>;
+
+export const AssetUse = z.object({
+  project_id: z.string(),
+  project_name: z.string(),
+  shot_id: z.string(),
+  shot_code: z.string(),
+});
+
+export const Asset = z.object({
+  id: z.string(),
+  kind: AssetKind,
+  name: z.string(),
+  notes: z.string(),
+  /** Exact words used for this asset in every prompt. */
+  exact_words: z.string(),
+  current_version: z.number().int().positive(),
+  latest: AssetVersion,
+  created_at: z.string(),
+  updated_at: z.string(),
+  /** Projects that have brought this asset in, with the version each pins. */
+  projects: z.array(z.object({ project_id: z.string(), version: z.number().int() })),
+  used_by: z.array(AssetUse),
+});
+export type Asset = z.infer<typeof Asset>;
+
+export const AssetDetail = Asset.extend({ versions: z.array(AssetVersion) });
+export type AssetDetail = z.infer<typeof AssetDetail>;
+
+export const ImportResult = z.object({ asset: AssetDetail, deduplicated: z.boolean() });
+export type ImportResult = z.infer<typeof ImportResult>;
+
+export const PatchAssetBody = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    notes: z.string().max(10_000),
+    exact_words: z.string().max(10_000),
+  })
+  .partial();
+export type PatchAssetBody = z.infer<typeof PatchAssetBody>;
+
+// ---------- Projects ----------
+
+export const FrameShape = z.enum(['16:9', '9:16', '1:1', '2.39:1']);
+export type FrameShape = z.infer<typeof FrameShape>;
+
+export const ProjectAsset = z.object({
+  asset_id: z.string(),
+  kind: AssetKind,
+  name: z.string(),
+  /** Version this project pins. */
+  version: z.number().int().positive(),
+  /** Newest version in the library; differs from `version` when the library has moved on. */
+  latest_version: z.number().int().positive(),
+  url: z.string(),
+});
+export type ProjectAsset = z.infer<typeof ProjectAsset>;
+
+export const Project = z.object({
+  id: z.string(),
+  name: z.string(),
+  story: z.string(),
+  direction: z.string(),
+  frame_shape: FrameShape,
+  revision: z.number().int(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  counts: z.object({ shots: z.number().int(), rendered: z.number().int() }),
+});
+export type Project = z.infer<typeof Project>;
+
+export const CreateProjectBody = z.object({
+  name: z.string().trim().min(1).max(200),
+  story: z.string().max(1_000_000).default(''),
+  direction: z.string().max(100_000).default(''),
+  frame_shape: FrameShape.default('16:9'),
+  /** Library assets to bring in, pinned at their current version. */
+  asset_ids: z.array(z.string()).max(500).default([]),
+});
+export type CreateProjectBody = z.input<typeof CreateProjectBody>;
+
+export const PatchProjectBody = z.object({
+  expected_revision: z.number().int(),
+  name: z.string().trim().min(1).max(200).optional(),
+  story: z.string().max(1_000_000).optional(),
+  direction: z.string().max(100_000).optional(),
+  frame_shape: FrameShape.optional(),
+});
+export type PatchProjectBody = z.infer<typeof PatchProjectBody>;
+
+export const DeleteProjectBody = z.object({ confirmation: z.string() });
+
+export const PinAssetBody = z.object({ version: z.number().int().positive().optional() });
+
+// ---------- Shots ----------
+
+export const ShotStatus = z.enum([
+  'draft',
+  'needs_review',
+  'approved',
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+  'blocked',
+]);
+export type ShotStatus = z.infer<typeof ShotStatus>;
+
+export const PromptSections = z.record(z.string(), z.string());
+
+export const ShotRef = z.object({
+  asset_id: z.string(),
+  role: z.enum(['picture', 'voice']),
+  name: z.string(),
+  kind: AssetKind,
+  version: z.number().int(),
+  url: z.string(),
+});
+export type ShotRef = z.infer<typeof ShotRef>;
+
+export const Shot = z.object({
+  id: z.string(),
+  project_id: z.string(),
+  /** Display code, for example S4-C1: part number and shot number within the part. */
+  code: z.string(),
+  position: z.number().int(),
+  part: z.string(),
+  title: z.string(),
+  description: z.string(),
+  duration_s: z.number(),
+  status: ShotStatus,
+  prompt_sections: PromptSections.nullable(),
+  refs: z.array(ShotRef),
+  revision: z.number().int(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type Shot = z.infer<typeof Shot>;
+
+export const ProjectDetail = z.object({
+  project: Project,
+  parts: z.array(z.object({ number: z.number().int(), title: z.string() })),
+  shots: z.array(Shot),
+  assets: z.array(ProjectAsset),
+});
+export type ProjectDetail = z.infer<typeof ProjectDetail>;
+
+export const NewShot = z.object({
+  part: z.string().trim().max(200).default(''),
+  title: z.string().trim().min(1).max(300),
+  description: z.string().max(20_000).default(''),
+  duration_s: z.number().positive().max(120).default(5),
+});
+
+export const CreateShotsBody = z.object({
+  request_id: z.string().min(1).max(128),
+  /** Insert after this shot; omit to append at the end. */
+  after_shot_id: z.string().optional(),
+  shots: z.array(NewShot).min(1).max(100),
+});
+export type CreateShotsBody = z.input<typeof CreateShotsBody>;
+
+export const PatchShotBody = z.object({
+  expected_revision: z.number().int(),
+  part: z.string().trim().max(200).optional(),
+  title: z.string().trim().min(1).max(300).optional(),
+  description: z.string().max(20_000).optional(),
+  duration_s: z.number().positive().max(120).optional(),
+  status: ShotStatus.optional(),
+  prompt_sections: PromptSections.nullable().optional(),
+  /** New 0-based position in the project's shot order. */
+  position: z.number().int().min(0).optional(),
+});
+export type PatchShotBody = z.infer<typeof PatchShotBody>;
+
+export const ShotMaterialsBody = z.object({
+  expected_revision: z.number().int(),
+  refs: z.array(z.object({ asset_id: z.string(), role: z.enum(['picture', 'voice']) })).max(16),
+});
+export type ShotMaterialsBody = z.infer<typeof ShotMaterialsBody>;
+
+export const DeleteShotBody = z.object({ expected_revision: z.number().int() });
