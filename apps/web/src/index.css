@@ -1,0 +1,39 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/* Tokens from the Countdown Studio design. */
+@theme {
+  --font-sans: 'Inter Variable', Inter, system-ui, sans-serif;
+  --color-ground: #161826;
+  --color-ink: #e9e9ed;
+  --color-muted: #b2b6ca;
+  --color-faint: #9397ab;
+  --color-line: rgb(233 233 237 / 0.16);
+  --color-accent: #b5abfc;
+  --color-accent-strong: #9184d9;
+  --color-accent-soft: #d2cefd;
+  --color-warn: #f0b08a;
+  --color-surface: #3f424d;
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    background: var(--color-ground);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+
+  a {
+    color: var(--color-accent);
+  }
+  a:hover {
+    color: var(--color-accent-soft);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent-soft);
+    outline-offset: 2px;
+  }
+}
