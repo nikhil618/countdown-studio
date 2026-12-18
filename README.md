@@ -108,6 +108,26 @@ The web app is on <http://localhost:5173> (it forwards `/api` to the API on port
 
 The studio never stores or shows the password itself, only the variable's name.
 
+### Run on several pods
+
+Add as many pods as you like, on **Settings → Pods** or at the bottom of **Render**. Set
+**Shots at once** for each one (how many renders it may hold; ComfyUI runs them one after
+another). The studio then:
+
+- checks each pod has the nodes and models a workflow needs before sending it a render, and
+  says on the waiting render when no pod has them;
+- sends each picture or voice to a pod once and reuses it after that;
+- moves renders that hadn't begun to another pod when a pod stops answering for a minute;
+- marks a render **lost** when its pod went away after it began. On **Render**, choose
+  **Render on another pod** or **Discard this render**. If the pod comes back with the render
+  still on it, the studio picks it up again by itself;
+- lets you move any render to another pod (**Move to another pod**), or take a waiting one out
+  of the queue.
+
+To try it without real pods, run the demo with three fake pods (one stops answering after a few
+seconds): `DEMO_POOL=1 pnpm --filter @studio/api exec tsx test/run-demo.ts`, then
+`pnpm --filter @studio/web dev` and open **Render**.
+
 ### Add your ComfyUI workflows
 
 1. In ComfyUI, open your workflow and use **Workflow → Export (API)**. The regular save file
@@ -165,17 +185,18 @@ only the open one. **Reset to built-in** goes back; old versions stay in the lis
 
 ## Troubleshooting
 
-| You see                        | Try                                                                                    |
-| ------------------------------ | -------------------------------------------------------------------------------------- |
-| `Password not in .env`         | The variable name on the pod doesn't exist in `.env`, or the studio wasn't restarted   |
-| `Password refused`             | The value in `.env` is wrong, or the pod uses a different sign-in (token vs user name) |
-| `Not answering`                | The pod is stopped or still starting. It rejoins by itself once it answers             |
-| "This is a ComfyUI save file"  | Export the workflow again with **Export (API)**                                        |
-| Port 8790 in use               | Set another `PORT` in `.env`                                                           |
-| Blank page after `pnpm start`  | Run `pnpm build` first; the API serves the built web app                               |
-| `ANTHROPIC_API_KEY is not set` | Add the key to `.env` and restart, or clear the key name to use `ant auth login`       |
-| `The API key was refused`      | The key is wrong or revoked. Make a new one in the Anthropic Console                   |
-| `Choose a default … workflow`  | Set the Character, Scene or Prop default in **Settings → Workflow defaults**           |
+| You see                                       | Try                                                                                    |
+| --------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `Password not in .env`                        | The variable name on the pod doesn't exist in `.env`, or the studio wasn't restarted   |
+| `Password refused`                            | The value in `.env` is wrong, or the pod uses a different sign-in (token vs user name) |
+| `Not answering`                               | The pod is stopped or still starting. It rejoins by itself once it answers             |
+| A render waits with `No pod has everything …` | Install the missing nodes or models on a pod, then click **Check** on that pod         |
+| "This is a ComfyUI save file"                 | Export the workflow again with **Export (API)**                                        |
+| Port 8790 in use                              | Set another `PORT` in `.env`                                                           |
+| Blank page after `pnpm start`                 | Run `pnpm build` first; the API serves the built web app                               |
+| `ANTHROPIC_API_KEY is not set`                | Add the key to `.env` and restart, or clear the key name to use `ant auth login`       |
+| `The API key was refused`                     | The key is wrong or revoked. Make a new one in the Anthropic Console                   |
+| `Choose a default … workflow`                 | Set the Character, Scene or Prop default in **Settings → Workflow defaults**           |
 
 ## Checks
 

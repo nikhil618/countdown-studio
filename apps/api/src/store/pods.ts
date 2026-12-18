@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
-  ACTIVE_JOB_STATUSES,
+  ON_POD_STATUSES,
   type CreatePodBody,
   type PatchPodBody,
   type Pod,
@@ -12,7 +12,7 @@ import { ComfyClient, ComfyError, type PodAuth } from '../comfy/client.js';
 import { checkWorkflowOnPod } from '../comfy/check.js';
 import { readSecret } from '../config.js';
 import type { Db } from '../db/index.js';
-import { jobs, pods } from '../db/schema.js';
+import { jobs, podFiles, pods } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { loadWorkflow, listWorkflowRows } from './workflows.js';
@@ -23,17 +23,47 @@ function activeCounts(db: Db): Map<string, number> {
   const rows = db
     .select({ podId: jobs.podId, n: sql<number>`count(*)` })
     .from(jobs)
-    .where(inArray(jobs.status, ACTIVE_JOB_STATUSES))
+    .where(inArray(jobs.status, ON_POD_STATUSES))
     .groupBy(jobs.podId)
     .all();
   return new Map(rows.filter((r) => r.podId).map((r) => [r.podId!, r.n]));
+}
+
+function fileCounts(db: Db): Map<string, number> {
+  const rows = db
+    .select({ podId: podFiles.podId, n: sql<number>`count(*)` })
+    .from(podFiles)
+    .groupBy(podFiles.podId)
+    .all();
+  return new Map(rows.map((r) => [r.podId, r.n]));
+}
+
+/** The name a file already has on the pod, if it was uploaded there before. */
+export function cachedPodFile(db: Db, podId: string, sha256: string): string | undefined {
+  return db
+    .select({ name: podFiles.name })
+    .from(podFiles)
+    .where(and(eq(podFiles.podId, podId), eq(podFiles.sha256, sha256)))
+    .get()?.name;
+}
+
+export function rememberPodFile(db: Db, podId: string, sha256: string, name: string) {
+  db.insert(podFiles)
+    .values({ podId, sha256, name, uploadedAt: now() })
+    .onConflictDoUpdate({ target: [podFiles.podId, podFiles.sha256], set: { name } })
+    .run();
+}
+
+/** Forget what was uploaded: the pod may have restarted with an empty disk. */
+export function forgetPodFiles(db: Db, podId: string) {
+  db.delete(podFiles).where(eq(podFiles.podId, podId)).run();
 }
 
 function secretFor(r: PodRow): string | undefined {
   return r.passwordEnv ? readSecret(r.passwordEnv) : undefined;
 }
 
-function toDto(r: PodRow, active: number): Pod {
+function toDto(r: PodRow, active: number, files: number): Pod {
   return {
     id: r.id,
     name: r.name,
@@ -50,6 +80,8 @@ function toDto(r: PodRow, active: number): Pod {
     gpu: r.gpu ?? null,
     active_jobs: active,
     checks: (r.checks as WorkflowCheck[] | null) ?? null,
+    files_cached: files,
+    down_since: r.downSince ?? null,
     created_at: r.createdAt,
   };
 }
@@ -62,16 +94,17 @@ export function podRow(db: Db, id: string): PodRow {
 
 export function listPods(db: Db): Pod[] {
   const counts = activeCounts(db);
+  const files = fileCounts(db);
   return db
     .select()
     .from(pods)
     .orderBy(pods.createdAt)
     .all()
-    .map((r) => toDto(r, counts.get(r.id) ?? 0));
+    .map((r) => toDto(r, counts.get(r.id) ?? 0, files.get(r.id) ?? 0));
 }
 
 export function getPod(db: Db, id: string): Pod {
-  return toDto(podRow(db, id), activeCounts(db).get(id) ?? 0);
+  return toDto(podRow(db, id), activeCounts(db).get(id) ?? 0, fileCounts(db).get(id) ?? 0);
 }
 
 function validateAuth(b: { auth: string; password_env: string; username: string }) {
@@ -125,10 +158,13 @@ export function patchPod(db: Db, id: string, b: PatchPodBody): Pod {
       passwordEnv: merged.password_env,
       maxConcurrent: b.max_concurrent ?? r.maxConcurrent,
       hourlyRate: b.hourly_rate === undefined ? r.hourlyRate : b.hourly_rate,
-      ...(connectionChanged ? { state: 'unknown', lastError: null, checks: null } : {}),
+      ...(connectionChanged
+        ? { state: 'unknown', lastError: null, checks: null, downSince: null }
+        : {}),
     })
     .where(eq(pods.id, id))
     .run();
+  if (connectionChanged) forgetPodFiles(db, id);
   return getPod(db, id);
 }
 
@@ -160,16 +196,39 @@ export function clientFor(r: PodRow): ComfyClient | { error: string; state: PodS
   return new ComfyClient(r.url, auth);
 }
 
-function setState(db: Db, id: string, state: PodState, error: string | null, gpu?: string | null) {
+/** Records that the pod can't be used, and since when. */
+export function markPodDown(db: Db, id: string, state: PodState, error: string) {
+  const r = podRow(db, id);
+  db.update(pods)
+    .set({ state, lastError: error, lastCheckedAt: now(), downSince: r.downSince ?? now() })
+    .where(eq(pods.id, id))
+    .run();
+}
+
+/**
+ * Records that the pod answers. If it had gone away, its uploads are forgotten (it may have
+ * restarted with an empty disk) and its lost jobs are polled again: a render that survived
+ * carries on, and one the pod no longer knows is marked lost again.
+ */
+export function markPodUp(db: Db, id: string, gpu?: string | null) {
+  const r = podRow(db, id);
   db.update(pods)
     .set({
-      state,
-      lastError: error,
+      state: 'ready',
+      lastError: null,
       lastCheckedAt: now(),
+      downSince: null,
       ...(gpu !== undefined ? { gpu } : {}),
     })
     .where(eq(pods.id, id))
     .run();
+  if (r.downSince) {
+    forgetPodFiles(db, id);
+    db.update(jobs)
+      .set({ status: 'running', error: null })
+      .where(and(eq(jobs.podId, id), eq(jobs.status, 'lost')))
+      .run();
+  }
 }
 
 /** Asks the pod for its system stats and records whether it answers. */
@@ -177,26 +236,27 @@ export async function pingPod(db: Db, id: string): Promise<PodState> {
   const r = podRow(db, id);
   const client = clientFor(r);
   if (!(client instanceof ComfyClient)) {
-    setState(db, id, client.state, client.error);
+    markPodDown(db, id, client.state, client.error);
     return client.state;
   }
   try {
     const stats = await client.systemStats();
     const gpu =
       stats.devices?.[0]?.name?.replace(/^cuda:\d+\s*/, '').replace(/\s*:.*$/, '') ?? null;
-    setState(db, id, 'ready', null, gpu);
+    markPodUp(db, id, gpu);
     return 'ready';
   } catch (e) {
     const status = e instanceof ComfyError ? e.status : undefined;
     const state: PodState = status === 401 || status === 403 ? 'auth_failed' : 'offline';
-    setState(db, id, state, (e as Error).message);
+    markPodDown(db, id, state, (e as Error).message);
     return state;
   }
 }
 
 /**
  * Full check: is the pod up, and does it have the nodes and models each workflow needs?
- * Checks the latest version of every workflow, or only the ones given.
+ * Checks the latest version of every workflow, or only the ones given (kept alongside the
+ * earlier results for other workflows).
  */
 export async function checkPod(db: Db, id: string, workflowIds?: string[]): Promise<Pod> {
   const state = await pingPod(db, id);
@@ -214,11 +274,26 @@ export async function checkPod(db: Db, id: string, workflowIds?: string[]): Prom
         mapping: w.mapping,
       });
     });
-    db.update(pods).set({ checks }).where(eq(pods.id, id)).run();
+    const keep = workflowIds
+      ? ((podRow(db, id).checks as WorkflowCheck[] | null) ?? []).filter(
+          (c) => !workflowIds.includes(c.workflow_id),
+        )
+      : [];
+    db.update(pods)
+      .set({ checks: [...keep, ...checks] })
+      .where(eq(pods.id, id))
+      .run();
   } catch (e) {
-    setState(db, id, 'offline', (e as Error).message);
+    markPodDown(db, id, 'offline', (e as Error).message);
   }
   return getPod(db, id);
+}
+
+/** Did the pod's last check find everything the workflow needs? undefined: not checked. */
+export function podFitsWorkflow(p: PodRow, workflowId: string): boolean | undefined {
+  const c = ((p.checks as WorkflowCheck[] | null) ?? []).find((x) => x.workflow_id === workflowId);
+  if (!c) return undefined;
+  return c.missing_nodes.length === 0 && c.missing_models.length === 0;
 }
 
 /** Pods that can take another job now, least busy first. */

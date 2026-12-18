@@ -7,21 +7,12 @@ import {
   WorkflowPurpose,
   type LlmSettingsView,
   type Pod,
-  type PodAuth,
   type WorkflowFamily,
 } from '@studio/shared';
 import { api } from '../api';
+import { AddPodForm, STATE, podMeta } from '../components/pods';
 import { useCurrent } from '../state';
-import {
-  ErrorText,
-  PURPOSE_LABEL,
-  btnLink,
-  btnPrimary,
-  btnQuiet,
-  input,
-  mono,
-  select,
-} from '../components/ui';
+import { ErrorText, PURPOSE_LABEL, btnLink, btnQuiet, input, mono, select } from '../components/ui';
 
 const lbl = 'flex min-w-0 flex-col gap-1 text-[13px] text-muted';
 
@@ -356,71 +347,16 @@ function Defaults() {
   );
 }
 
-const STATE: Record<Pod['state'], [string, boolean]> = {
-  unknown: ['Added, checking soon', false],
-  ready: ['Working', false],
-  offline: ['Not answering', true],
-  auth_failed: ['Password refused', true],
-  no_password: ['Password not in .env', true],
-};
-
-function podMeta(p: Pod): string {
-  if (p.state === 'offline')
-    return `${p.last_error ?? 'No answer.'} Start it again in RunPod, then it rejoins by itself.`;
-  if (p.state === 'auth_failed')
-    return `The pod refused the password in ${p.password_env}. Check the value in .env, then restart the studio.`;
-  if (p.state === 'no_password')
-    return `${p.password_env} is not set in .env yet. Add it, then restart the studio.`;
-  const parts = [p.gpu ? `${p.gpu}.` : undefined];
-  if (p.checks) {
-    const bad = p.checks.filter((c) => c.missing_nodes.length || c.missing_models.length);
-    parts.push(
-      bad.length
-        ? `Missing pieces for ${bad.map((c) => c.name).join(', ')}. See Workflows.`
-        : 'Has every node and model the workflows need.',
-    );
-  }
-  if (p.active_jobs) parts.push(`${p.active_jobs} job${p.active_jobs === 1 ? '' : 's'} running.`);
-  return parts.filter(Boolean).join(' ') || 'Not checked yet.';
-}
-
 function Pods() {
   const qc = useQueryClient();
   const pods = useQuery({ queryKey: ['pods'], queryFn: api.pods, refetchInterval: 10_000 });
   const [news, setNews] = useState<string>();
   const list = pods.data ?? [];
   const nextN = list.length + 1;
-  const blank = {
-    url: '',
-    env: '',
-    auth: 'basic' as PodAuth,
-    username: '',
-    many: 1,
-    rate: '',
-  };
-  const [form, setForm] = useState(blank);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['pods'] });
     void qc.invalidateQueries({ queryKey: ['health'] });
   };
-  const add = useMutation({
-    mutationFn: () =>
-      api.createPod({
-        name: `Pod ${nextN}`,
-        url: form.url.trim(),
-        auth: form.auth,
-        username: form.username.trim(),
-        password_env: form.auth === 'none' ? '' : form.env.trim() || `POD_${nextN}_PASSWORD`,
-        max_concurrent: form.many,
-        hourly_rate: form.rate ? Number(form.rate) : null,
-      }),
-    onSuccess: (p) => {
-      setNews(`${p.name} was added. Checking that it answers.`);
-      setForm(blank);
-      refresh();
-      setTimeout(refresh, 3000);
-    },
-  });
 
   return (
     <section
@@ -442,106 +378,16 @@ function Pods() {
           <PodRow key={p.id} p={p} onNews={setNews} refresh={refresh} />
         ))}
       </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (form.url.trim()) add.mutate();
-        }}
-        className="flex flex-col gap-3 rounded-[10px] bg-[#1b1d2c] px-5 py-4.5"
-      >
-        <h3 className="m-0 text-[15px] font-medium">Add a pod</h3>
-        <label className={lbl}>
-          ComfyUI address
-          <input
-            type="url"
-            className={input}
-            value={form.url}
-            onChange={(e) => setForm({ ...form, url: e.target.value })}
-            placeholder="https://[pod id]-8188.proxy.runpod.net"
-          />
-        </label>
-        <div className="flex flex-wrap gap-3">
-          <label className={`${lbl} flex-[1_1_160px]`}>
-            Sign-in
-            <select
-              className={select}
-              value={form.auth}
-              onChange={(e) => setForm({ ...form, auth: e.target.value as PodAuth })}
-            >
-              <option value="basic">User name and password</option>
-              <option value="bearer">Token</option>
-              <option value="none">None</option>
-            </select>
-          </label>
-          {form.auth === 'basic' && (
-            <label className={`${lbl} flex-[1_1_140px]`}>
-              User name
-              <input
-                className={input}
-                value={form.username}
-                onChange={(e) => setForm({ ...form, username: e.target.value })}
-              />
-            </label>
-          )}
-          {form.auth !== 'none' && (
-            <label className={`${lbl} flex-[3_1_200px]`}>
-              {form.auth === 'bearer' ? 'Token name in .env' : 'Password name in .env'}
-              <input
-                className={`${input} ${mono}`}
-                value={form.env}
-                placeholder={`POD_${nextN}_PASSWORD`}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    env: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'),
-                  })
-                }
-              />
-            </label>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <label className={`${lbl} flex-[1_1_100px]`}>
-            Shots at once
-            <input
-              type="number"
-              min={1}
-              max={16}
-              className={input}
-              value={form.many}
-              onChange={(e) => setForm({ ...form, many: Math.max(1, Number(e.target.value) || 1) })}
-            />
-          </label>
-          <label className={`${lbl} flex-[1_1_120px]`}>
-            Dollars an hour
-            <input
-              type="number"
-              min={0}
-              step={0.01}
-              className={input}
-              value={form.rate}
-              placeholder="Optional"
-              onChange={(e) => setForm({ ...form, rate: e.target.value })}
-            />
-          </label>
-        </div>
-        <ErrorText error={add.error} />
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          <button
-            type="submit"
-            className={btnPrimary}
-            disabled={
-              !form.url.trim() || (form.auth === 'basic' && !form.username.trim()) || add.isPending
-            }
-          >
-            Add pod
-          </button>
-          <span className="flex-[1_1_200px] text-[13px] text-muted">
-            Type the name only. The password stays in your .env file. With a rate set, Render shows
-            dollars next to GPU time.
-          </span>
-        </div>
-      </form>
+      <div className="rounded-[10px] bg-[#1b1d2c] px-5 py-4.5">
+        <AddPodForm
+          nextN={nextN}
+          onAdded={(p) => {
+            setNews(`${p.name} was added. Checking that it answers.`);
+            refresh();
+            setTimeout(refresh, 3000);
+          }}
+        />
+      </div>
       {news && (
         <p role="status" className="m-0 text-sm text-[#cfd3e5]">
           {news}

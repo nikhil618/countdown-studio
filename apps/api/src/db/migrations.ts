@@ -226,4 +226,18 @@ export const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  `
+  ALTER TABLE pods ADD COLUMN down_since TEXT;
+  ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE jobs ADD COLUMN render_started_at TEXT;
+  ALTER TABLE jobs ADD COLUMN pinned_pod_id TEXT REFERENCES pods(id) ON DELETE SET NULL;
+  ALTER TABLE jobs ADD COLUMN avoid_pod_id TEXT REFERENCES pods(id) ON DELETE SET NULL;
+  CREATE TABLE pod_files (
+    pod_id TEXT NOT NULL REFERENCES pods(id) ON DELETE CASCADE,
+    sha256 TEXT NOT NULL,
+    name TEXT NOT NULL,
+    uploaded_at TEXT NOT NULL,
+    PRIMARY KEY (pod_id, sha256)
+  );
+  `,
 ];

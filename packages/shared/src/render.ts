@@ -36,6 +36,10 @@ export const Pod = z.object({
   active_jobs: z.number().int(),
   /** Result of the last workflow check (POST /pods/:id/check). */
   checks: z.array(WorkflowCheck).nullable(),
+  /** Pictures and voices already uploaded to this pod (sent once, then reused). */
+  files_cached: z.number().int(),
+  /** When the pod stopped answering; null while it answers. */
+  down_since: z.string().nullable(),
   created_at: z.string(),
 });
 export type Pod = z.infer<typeof Pod>;
@@ -217,9 +221,20 @@ export const JobStatus = z.enum([
   'succeeded',
   'failed',
   'canceled',
+  /** Its pod went away after it began rendering. Waits for you: move it or discard it. */
+  'lost',
 ]);
 export type JobStatus = z.infer<typeof JobStatus>;
-export const ACTIVE_JOB_STATUSES: JobStatus[] = ['queued', 'uploading', 'running', 'downloading'];
+/** Not finished yet (a lost job still needs a decision). */
+export const ACTIVE_JOB_STATUSES: JobStatus[] = [
+  'queued',
+  'uploading',
+  'running',
+  'downloading',
+  'lost',
+];
+/** Holding a place on a pod. */
+export const ON_POD_STATUSES: JobStatus[] = ['uploading', 'running', 'downloading'];
 
 export const JobOutput = z.object({
   sha256: z.string(),
@@ -256,9 +271,19 @@ export const Job = z.object({
   cost: z.number().nullable(),
   created_at: z.string(),
   started_at: z.string().nullable(),
+  /** When the pod began rendering it; a job lost after this won't restart by itself. */
+  render_started_at: z.string().nullable(),
   finished_at: z.string().nullable(),
+  /** Times it went back in the queue because its pod went away. */
+  attempts: z.number().int(),
+  /** Only this pod may take it (after a move). */
+  pinned_pod_id: z.string().nullable(),
 });
 export type Job = z.infer<typeof Job>;
+
+/** Render somewhere else: on the pod named, or on any pod but the current one. */
+export const MoveJobBody = z.object({ pod_id: z.string().nullable().default(null) });
+export type MoveJobBody = z.input<typeof MoveJobBody>;
 
 export const Size = z.object({
   width: z.number().int().min(64).max(4096),

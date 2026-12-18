@@ -1,13 +1,33 @@
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { ON_POD_STATUSES } from '@studio/shared';
 import { ComfyClient, ComfyError, historyError, outputFiles } from '../comfy/client.js';
 import { applyMapping } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
 import { jobs, pods } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
-import { now } from '../lib/http.js';
+import { conflict, now } from '../lib/http.js';
 import { ensureBlob } from '../store/library.js';
-import { ext, finishJob, jobRow, refreshShotStatus, type JobRow } from '../store/jobs.js';
-import { clientFor, pingPod, podRow, podsWithRoom } from '../store/pods.js';
+import {
+  cancelableJob,
+  ext,
+  finishJob,
+  jobRow,
+  refreshShotStatus,
+  type JobRow,
+} from '../store/jobs.js';
+import {
+  cachedPodFile,
+  checkPod,
+  clientFor,
+  forgetPodFiles,
+  markPodDown,
+  pingPod,
+  podFitsWorkflow,
+  podRow,
+  podsWithRoom,
+  rememberPodFile,
+  type PodRow,
+} from '../store/pods.js';
 import { loadWorkflow } from '../store/workflows.js';
 
 type Log = {
@@ -20,20 +40,34 @@ export type DispatcherOptions = {
   tickMs?: number;
   /** How often to ping every pod. */
   healthMs?: number;
+  /** How often to ping a pod that stopped answering, to see if it is back. */
+  downPingMs?: number;
+  /** How long a pod may stay silent before its jobs move on or are marked lost. */
+  lostAfterMs?: number;
+  /** Times a job is put back in the queue after pods go away, before it fails. */
+  maxAttempts?: number;
 };
 
 const CLIENT_ID = 'countdown-studio';
 
 /**
- * Runs jobs on pods, in-process. Each tick hands queued jobs to pods with room, and polls
- * running jobs until ComfyUI reports them done, then downloads the outputs to the blob store.
- * All state lives in the jobs table, so a restart picks up where it left off.
+ * Runs jobs on a pool of pods, in-process. Each tick:
+ * - pings pods that stopped answering, and deals with ones silent for too long: jobs that never
+ *   began rendering go back in the queue, jobs that did are marked lost and wait for you;
+ * - checks each free pod has the nodes and models a waiting job's workflow needs;
+ * - hands waiting jobs to the least busy pod that fits (uploading each picture once per pod);
+ * - polls running jobs, and saves finished outputs to the blob store.
+ * All state lives in the database, so a restart picks up where it left off.
  */
 export class Dispatcher {
   private timer?: NodeJS.Timeout;
   private healthTimer?: NodeJS.Timeout;
   private inflight = new Map<string, Promise<void>>();
-  private ticking = false;
+  private checking = new Map<string, Promise<unknown>>();
+  /** Uploads under way, by pod and file, so two jobs never send the same file at once. */
+  private uploads = new Map<string, Promise<string>>();
+  private lastDownPing = new Map<string, number>();
+  private ticking?: Promise<void>;
   private stopped = false;
 
   constructor(
@@ -43,10 +77,17 @@ export class Dispatcher {
     private opts: DispatcherOptions = {},
   ) {}
 
+  private get lostAfterMs() {
+    return this.opts.lostAfterMs ?? 60_000;
+  }
+  private get maxAttempts() {
+    return this.opts.maxAttempts ?? 3;
+  }
+
   start() {
     this.recover();
     this.timer = setInterval(() => void this.tick(), this.opts.tickMs ?? 1500);
-    this.healthTimer = setInterval(() => void this.pingAll(), this.opts.healthMs ?? 60_000);
+    this.healthTimer = setInterval(() => void this.pingAll(), this.opts.healthMs ?? 30_000);
     void this.pingAll();
   }
 
@@ -54,20 +95,23 @@ export class Dispatcher {
     this.stopped = true;
     clearInterval(this.timer);
     clearInterval(this.healthTimer);
-    await Promise.allSettled(this.inflight.values());
+    await this.idle();
   }
 
-  /** After a restart: half-started uploads go back to the queue; queued prompts resume polling. */
+  /**
+   * After a restart: uploads that never reached the pod go back to the queue; jobs the pod
+   * accepted (lost ones too) are polled again, and the pod's answer decides what happens next.
+   */
   recover() {
     const rows = this.db
       .select()
       .from(jobs)
-      .where(inArray(jobs.status, ['uploading', 'running', 'downloading']))
+      .where(inArray(jobs.status, ['uploading', 'running', 'downloading', 'lost']))
       .all();
     for (const r of rows) {
-      if (r.comfyPromptId) {
+      if (r.comfyPromptId && r.podId) {
         this.db.update(jobs).set({ status: 'running' }).where(eq(jobs.id, r.id)).run();
-      } else {
+      } else if (r.status !== 'lost') {
         this.requeue(r.id);
       }
     }
@@ -81,82 +125,204 @@ export class Dispatcher {
   /** One round of work. Safe to call at any time; overlapping calls are skipped. */
   async tick() {
     if (this.ticking || this.stopped) return;
-    this.ticking = true;
+    this.ticking = this.round().finally(() => (this.ticking = undefined));
+    return this.ticking;
+  }
+
+  private async round() {
     try {
-      this.assignQueued();
+      await this.pingDownPods();
+      this.handleGonePods();
+      await this.assignQueued();
       const running = this.db
         .select()
         .from(jobs)
         .where(eq(jobs.status, 'running'))
         .all()
-        .filter((j) => j.comfyPromptId && !this.inflight.has(j.id));
+        .filter((j) => j.comfyPromptId && j.podId && !this.inflight.has(j.id));
       for (const j of running) this.track(j.id, () => this.poll(j));
     } catch (e) {
       this.log.warn({ err: e }, 'dispatcher tick failed');
-    } finally {
-      this.ticking = false;
     }
   }
 
-  /** Resolves once no job work is in flight (tests). */
+  /** Resolves once no tick or job work is in flight (tests). */
   async idle() {
-    await Promise.allSettled(this.inflight.values());
+    for (;;) {
+      const busy = [this.ticking, ...this.inflight.values(), ...this.checking.values()].filter(
+        Boolean,
+      );
+      if (busy.length === 0) return;
+      await Promise.allSettled(busy);
+    }
   }
 
   private track(id: string, fn: () => Promise<void>) {
     const p = fn()
       .catch((e) => this.log.warn({ err: e, job: id }, 'job step failed'))
-      .finally(() => this.inflight.delete(id));
+      .finally(() => {
+        if (this.inflight.get(id) === p) this.inflight.delete(id);
+      });
     this.inflight.set(id, p);
   }
 
-  private assignQueued() {
+  // ---------- Pod health ----------
+
+  private async pingDownPods() {
+    const every = this.opts.downPingMs ?? 10_000;
+    const t = Date.now();
+    const down = this.db.select().from(pods).where(isNotNull(pods.downSince)).all();
+    const due = down.filter((p) => t - (this.lastDownPing.get(p.id) ?? 0) >= every);
+    for (const p of due) this.lastDownPing.set(p.id, t);
+    await Promise.allSettled(due.map((p) => pingPod(this.db, p.id)));
+  }
+
+  /** Pods silent for too long: move their waiting work on, and mark started renders lost. */
+  private handleGonePods() {
+    const t = Date.now();
+    const gone = this.db
+      .select()
+      .from(pods)
+      .where(isNotNull(pods.downSince))
+      .all()
+      .filter((p) => t - Date.parse(p.downSince!) >= this.lostAfterMs);
+    for (const p of gone) {
+      const onPod = this.db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.podId, p.id), inArray(jobs.status, ON_POD_STATUSES)))
+        .all();
+      for (const j of onPod) {
+        if (!j.renderStartedAt && j.status !== 'downloading') {
+          this.retry(j.id, `${p.name} stopped answering before it began this render.`);
+        } else {
+          this.markLost(
+            j.id,
+            `${p.name} stopped answering while rendering. The render had already started, so it won’t restart by itself.`,
+          );
+        }
+      }
+    }
+  }
+
+  private markLost(id: string, error: string) {
+    this.db.update(jobs).set({ status: 'lost', error }).where(eq(jobs.id, id)).run();
+    const r = jobRow(this.db, id);
+    if (r.shotId) refreshShotStatus(this.db, r.shotId);
+    this.log.warn({ job: id }, 'job lost with its pod');
+  }
+
+  /** Has every pod with room been checked for the workflows that are waiting? */
+  private async ensureChecks(workflowIds: string[]) {
+    const work: Promise<unknown>[] = [];
+    for (const p of podsWithRoom(this.db)) {
+      const need = workflowIds.filter((w) => podFitsWorkflow(p, w) === undefined);
+      if (need.length === 0) continue;
+      let c = this.checking.get(p.id);
+      if (!c) {
+        c = checkPod(this.db, p.id, need)
+          .catch((e) => this.log.warn({ err: e, pod: p.id }, 'pod check failed'))
+          .finally(() => this.checking.delete(p.id));
+        this.checking.set(p.id, c);
+      }
+      work.push(c);
+    }
+    await Promise.allSettled(work);
+  }
+
+  // ---------- Handing out work ----------
+
+  private async assignQueued() {
     const queued = this.db
       .select()
       .from(jobs)
       .where(eq(jobs.status, 'queued'))
       .orderBy(asc(jobs.createdAt))
       .all();
+    if (queued.length === 0) return;
+    await this.ensureChecks([...new Set(queued.map((j) => j.workflowId))]);
     for (const j of queued) {
-      const pod = podsWithRoom(this.db)[0];
-      if (!pod) return;
+      if (jobRow(this.db, j.id).status !== 'queued') continue;
+      const pod = this.pickPod(j);
+      if (!pod) continue;
       this.db
         .update(jobs)
         .set({ status: 'uploading', podId: pod.id, startedAt: now(), error: null })
-        .where(eq(jobs.id, j.id))
+        .where(and(eq(jobs.id, j.id), eq(jobs.status, 'queued')))
         .run();
       if (j.shotId) refreshShotStatus(this.db, j.shotId);
       this.track(j.id, () => this.launch(jobRow(this.db, j.id)));
     }
   }
 
-  private requeue(id: string) {
+  /** The least busy pod with room that may take the job and has what its workflow needs. */
+  private pickPod(j: JobRow): PodRow | undefined {
+    const allowed = (p: PodRow) =>
+      (!j.pinnedPodId || p.id === j.pinnedPodId) && p.id !== j.avoidPodId;
+    const pod = podsWithRoom(this.db).find(
+      (p) => allowed(p) && podFitsWorkflow(p, j.workflowId) === true,
+    );
+    if (pod) return pod;
+    // Say why it waits when no pod could ever take it as things stand.
+    const ready = this.db.select().from(pods).where(eq(pods.state, 'ready')).all().filter(allowed);
+    if (ready.length && ready.every((p) => podFitsWorkflow(p, j.workflowId) === false)) {
+      const w = loadWorkflow(this.db, j.workflowId);
+      const check = (
+        (ready[0]!.checks as {
+          workflow_id: string;
+          missing_nodes: string[];
+          missing_models: string[];
+        }[]) ?? []
+      ).find((c) => c.workflow_id === j.workflowId);
+      const missing = [...(check?.missing_nodes ?? []), ...(check?.missing_models ?? [])];
+      const error = `No pod has everything ${w.name} v${w.version} needs${missing.length ? ` (missing ${missing.join(', ')})` : ''}. Add it to a pod, then check the pod again.`;
+      if (j.error !== error) {
+        this.db.update(jobs).set({ error }).where(eq(jobs.id, j.id)).run();
+      }
+    }
+    return undefined;
+  }
+
+  /** Back to the queue without counting it as an attempt (a restart, a move). */
+  private requeue(id: string, patch: Partial<JobRow> = {}) {
     this.db
       .update(jobs)
-      .set({ status: 'queued', podId: null, startedAt: null, comfyPromptId: null })
+      .set({
+        status: 'queued',
+        podId: null,
+        startedAt: null,
+        comfyPromptId: null,
+        renderStartedAt: null,
+        ...patch,
+      })
       .where(eq(jobs.id, id))
       .run();
     const r = jobRow(this.db, id);
     if (r.shotId) refreshShotStatus(this.db, r.shotId);
   }
 
-  private markPod(podId: string, state: 'offline' | 'auth_failed' | 'no_password', error: string) {
-    this.db
-      .update(pods)
-      .set({ state, lastError: error, lastCheckedAt: now() })
-      .where(eq(pods.id, podId))
-      .run();
+  /** Back to the queue after a pod problem, until it has been tried too often. */
+  private retry(id: string, reason: string) {
+    const r = jobRow(this.db, id);
+    const attempts = r.attempts + 1;
+    if (attempts >= this.maxAttempts) {
+      finishJob(this.db, id, 'failed', {
+        error: `${reason} Gave up after ${attempts} tries on pods that went away.`,
+      });
+      return;
+    }
+    this.requeue(id, { attempts, error: `${reason} Waiting for another pod.` });
   }
 
   /** Is this a problem with the pod (try another later) rather than with the job? */
   private podProblem(podId: string, e: unknown): boolean {
     if (!(e instanceof ComfyError)) return false;
     if (e.status === 401 || e.status === 403) {
-      this.markPod(podId, 'auth_failed', e.message);
+      markPodDown(this.db, podId, 'auth_failed', e.message);
       return true;
     }
     if (e.status === undefined || e.status >= 500) {
-      this.markPod(podId, 'offline', e.message);
+      markPodDown(this.db, podId, 'offline', e.message);
       return true;
     }
     return false;
@@ -165,12 +331,19 @@ export class Dispatcher {
   private client(podId: string): ComfyClient | undefined {
     const c = clientFor(podRow(this.db, podId));
     if (c instanceof ComfyClient) return c;
-    this.markPod(podId, c.state as 'no_password', c.error);
+    markPodDown(this.db, podId, c.state, c.error);
     return undefined;
   }
 
-  private stillActive(id: string, status: string) {
-    return jobRow(this.db, id).status === status;
+  /** Is the job still at this step on this pod (not moved, canceled or handed out again)? */
+  private still(id: string, status: string, podId: string, promptId?: string | null) {
+    const r = this.db.select().from(jobs).where(eq(jobs.id, id)).get();
+    return (
+      !!r &&
+      r.status === status &&
+      r.podId === podId &&
+      (promptId === undefined || r.comfyPromptId === promptId)
+    );
   }
 
   private async launch(j: JobRow) {
@@ -178,16 +351,36 @@ export class Dispatcher {
     const client = this.client(podId);
     if (!client) return this.requeue(j.id);
     const w = loadWorkflow(this.db, j.workflowId);
+    let usedCache = false;
     try {
       const upload = async (f: { sha256: string; filename: string; mime: string }) => {
-        const data = await streamToBuffer(this.blobs.read(f.sha256));
-        return client.uploadImage(`${f.sha256.slice(0, 16)}${ext(f)}`, data, f.mime);
+        const cached = cachedPodFile(this.db, podId, f.sha256);
+        if (cached) {
+          usedCache = true;
+          return cached;
+        }
+        const key = `${podId}:${f.sha256}`;
+        let up = this.uploads.get(key);
+        if (!up) {
+          up = (async () => {
+            const data = await streamToBuffer(this.blobs.read(f.sha256));
+            const name = await client.uploadImage(
+              `${f.sha256.slice(0, 16)}${ext(f)}`,
+              data,
+              f.mime,
+            );
+            rememberPodFile(this.db, podId, f.sha256, name);
+            return name;
+          })().finally(() => this.uploads.delete(key));
+          this.uploads.set(key, up);
+        }
+        return up;
       };
       const pictures: string[] = [];
       for (const f of j.inputs.pictures) pictures.push(await upload(f));
       const audios: string[] = [];
       for (const f of j.inputs.audios) audios.push(await upload(f));
-      if (!this.stillActive(j.id, 'uploading')) return;
+      if (!this.still(j.id, 'uploading', podId)) return;
       const graph = applyMapping(w.graph, w.mapping, {
         prompt: j.prompt,
         width: j.width,
@@ -199,7 +392,7 @@ export class Dispatcher {
         batch: w.purpose === 'shot_video' ? undefined : 1,
       });
       const promptId = await client.queuePrompt(graph, CLIENT_ID);
-      if (!this.stillActive(j.id, 'uploading')) {
+      if (!this.still(j.id, 'uploading', podId)) {
         await client.cancel(promptId).catch(() => {});
         return;
       }
@@ -210,33 +403,59 @@ export class Dispatcher {
         .run();
       if (j.shotId) refreshShotStatus(this.db, j.shotId);
     } catch (e) {
-      if (this.podProblem(podId, e)) return this.requeue(j.id);
+      if (!this.still(j.id, 'uploading', podId)) return;
+      if (this.podProblem(podId, e)) {
+        return this.retry(j.id, `${podRow(this.db, podId).name} could not take the job.`);
+      }
+      // The pod refused the workflow. If it used files uploaded earlier, the pod may have lost
+      // them (a restart with a fresh disk): forget them and try once more.
+      if (usedCache && e instanceof ComfyError && e.status === 400 && j.attempts === 0) {
+        forgetPodFiles(this.db, podId);
+        return this.requeue(j.id, { attempts: 1 });
+      }
       finishJob(this.db, j.id, 'failed', { error: (e as Error).message });
     }
   }
 
   private async poll(j: JobRow) {
-    const client = this.client(j.podId!);
-    if (!client) return;
+    const podId = j.podId!;
     const promptId = j.comfyPromptId!;
+    const client = this.client(podId);
+    if (!client) return;
+    const still = (status: string) => this.still(j.id, status, podId, promptId);
     let h;
     try {
       h = await client.history(promptId);
       if (!h) {
         const q = await client.queue();
-        if (q.running.includes(promptId) || q.pending.includes(promptId)) return;
+        if (q.running.includes(promptId)) {
+          this.db
+            .update(jobs)
+            .set({ renderStartedAt: now() })
+            .where(and(eq(jobs.id, j.id), isNull(jobs.renderStartedAt)))
+            .run();
+          return;
+        }
+        if (q.pending.includes(promptId)) return;
         h = await client.history(promptId);
         if (!h) {
-          return finishJob(this.db, j.id, 'failed', {
-            error: 'The pod no longer knows this job. It may have restarted.',
-          });
+          if (!still('running')) return;
+          const name = podRow(this.db, podId).name;
+          if (!jobRow(this.db, j.id).renderStartedAt) {
+            return this.retry(j.id, `${name} restarted before it began this render.`);
+          }
+          return this.markLost(
+            j.id,
+            `${name} restarted and no longer has this render. It had already started, so it won’t restart by itself.`,
+          );
         }
       }
     } catch (e) {
       // Keep the job: the pod may come back, and the next tick polls again.
-      this.podProblem(j.podId!, e);
+      this.podProblem(podId, e);
       return;
     }
+    if (!still('running')) return;
     const err = historyError(h);
     if (err) return finishJob(this.db, j.id, 'failed', { error: err });
     if (!h.status?.completed && h.status?.status_str !== 'success') return;
@@ -248,7 +467,11 @@ export class Dispatcher {
         error: 'The workflow finished but saved no files. Check its output node.',
       });
     }
-    this.db.update(jobs).set({ status: 'downloading' }).where(eq(jobs.id, j.id)).run();
+    this.db
+      .update(jobs)
+      .set({ status: 'downloading', renderStartedAt: j.renderStartedAt ?? now() })
+      .where(eq(jobs.id, j.id))
+      .run();
     try {
       const outputs = [];
       for (const f of files) {
@@ -257,25 +480,52 @@ export class Dispatcher {
         ensureBlob(this.db, { sha256, bytes, mime, filename: f.filename });
         outputs.push({ sha256, bytes, mime, filename: f.filename });
       }
-      if (!this.stillActive(j.id, 'downloading')) return;
+      if (!still('downloading')) return;
       finishJob(this.db, j.id, 'succeeded', { outputs });
-      this.log.info({ job: j.id, files: outputs.length }, 'job finished');
+      this.log.info({ job: j.id, pod: podId, files: outputs.length }, 'job finished');
     } catch (e) {
-      if (this.stillActive(j.id, 'downloading')) {
+      if (still('downloading')) {
         this.db.update(jobs).set({ status: 'running' }).where(eq(jobs.id, j.id)).run();
       }
-      this.podProblem(j.podId!, e);
+      this.podProblem(podId, e);
     }
   }
+
+  // ---------- Your controls ----------
 
   /** Stops a job wherever it is. Best effort on the pod; the job is canceled either way. */
   async cancel(id: string) {
     const r = jobRow(this.db, id);
     finishJob(this.db, id, 'canceled');
-    if (r.comfyPromptId && r.podId) {
-      const client = this.client(r.podId);
-      await client?.cancel(r.comfyPromptId).catch(() => {});
+    await this.stopOnPod(r);
+  }
+
+  /**
+   * Renders the job somewhere else: on the pod named, or on any pod but its current one.
+   * Works on waiting, running and lost jobs; a render already on a pod is stopped there.
+   */
+  async move(id: string, podId: string | null) {
+    const r = cancelableJob(this.db, id);
+    if (podId) {
+      podRow(this.db, podId);
+      if (podId === r.podId && r.status !== 'lost') {
+        throw conflict({ code: 'SAME_POD', message: 'The job is already on that pod.' });
+      }
     }
+    this.requeue(id, {
+      error: null,
+      pinnedPodId: podId,
+      avoidPodId: podId ? null : r.podId,
+    });
+    await this.stopOnPod(r);
+  }
+
+  private async stopOnPod(r: JobRow) {
+    if (!r.comfyPromptId || !r.podId) return;
+    const pod = this.db.select().from(pods).where(eq(pods.id, r.podId)).get();
+    if (!pod || pod.downSince) return;
+    const client = this.client(r.podId);
+    await client?.cancel(r.comfyPromptId).catch(() => {});
   }
 }
 

@@ -11,6 +11,7 @@ import { PromptsScreen } from './screens/Prompts';
 import { DirectScreen } from './screens/Direct';
 import { BuildAssetScreen } from './screens/BuildAsset';
 import { TakesScreen } from './screens/Takes';
+import { RenderScreen } from './screens/Render';
 import { api } from './api';
 import { useCurrent } from './state';
 
@@ -37,9 +38,6 @@ const rootRoute = createRootRoute({
 
 const route = <P extends string>(path: P, component: () => React.ReactNode) =>
   createRoute({ getParentRoute: () => rootRoute, path, component });
-const later = (title: string, milestone: number) => () => (
-  <Placeholder title={title} milestone={milestone} />
-);
 
 // One route per screen in the Countdown Studio design.
 const routeTree = rootRoute.addChildren([
@@ -48,7 +46,7 @@ const routeTree = rootRoute.addChildren([
   route('/library', LibraryScreen),
   route('/direct', DirectScreen),
   route('/direct/$shotId/takes', TakesScreen),
-  route('/render', later('Render', 4)),
+  route('/render', RenderScreen),
   route('/library/build', BuildAssetScreen),
   route('/workflows', WorkflowsScreen),
   route('/prompts', PromptsScreen),

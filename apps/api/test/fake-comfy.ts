@@ -40,8 +40,12 @@ export type FakeComfy = {
     graph: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
   }[];
   uploads: string[];
-  /** Polls of /history before a prompt finishes. */
+  /** Polls of /history, while a prompt is the one running, before it finishes. */
   pollsToFinish: number;
+  /** The pod stops answering (every request gets a 502, like a stopped RunPod pod). */
+  down: boolean;
+  /** Forget every prompt, as a restarted pod does. */
+  restart: () => void;
   /** Make the next prompt fail on the pod. */
   failNext: boolean;
   interrupted: number;
@@ -66,17 +70,26 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
     prompts: [],
     uploads: [],
     pollsToFinish: 1,
+    down: false,
+    restart: () => {
+      polls.clear();
+      done.clear();
+    },
     failNext: false,
     interrupted: 0,
     classes: Object.values(SAMPLE_GRAPH).map((n) => n.class_type),
     models: ['model.safetensors'],
     ext: 'mp4',
   };
+  // Like ComfyUI, prompts run one at a time in the order sent; the rest wait.
   const polls = new Map<string, number>();
+  const done = new Set<string>();
+  const head = () => [...polls.keys()].find((id) => !done.has(id));
   const exts = new Map<string, 'mp4' | 'png'>();
   const failing = new Set<string>();
 
   app.addHook('onRequest', async (req, reply) => {
+    if (state.down) return reply.status(502).send('pod stopped');
     if (!opts.password) return;
     const want = 'Basic ' + Buffer.from(`studio:${opts.password}`).toString('base64');
     if (req.headers.authorization !== want) return reply.status(401).send('no');
@@ -123,9 +136,13 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
   app.get('/history/:id', async (req) => {
     const id = (req.params as { id: string }).id;
     if (!polls.has(id)) return {};
-    const n = polls.get(id)! + 1;
-    polls.set(id, n);
-    if (n <= state.pollsToFinish) return {};
+    if (!done.has(id)) {
+      if (head() !== id) return {};
+      const n = polls.get(id)! + 1;
+      polls.set(id, n);
+      if (n <= state.pollsToFinish) return {};
+      done.add(id);
+    }
     if (failing.has(id)) {
       return {
         [id]: {
@@ -161,15 +178,21 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
       },
     };
   });
-  app.get('/queue', async () => ({
-    queue_running: [...polls.entries()]
-      .filter(([, n]) => n <= state.pollsToFinish)
-      .map(([id], i) => [i, id]),
-    queue_pending: [],
-  }));
-  app.post('/queue', async () => ({}));
+  app.get('/queue', async () => {
+    const waiting = [...polls.keys()].filter((id) => !done.has(id));
+    return {
+      queue_running: waiting.slice(0, 1).map((id, i) => [i, id]),
+      queue_pending: waiting.slice(1).map((id, i) => [i + 1, id]),
+    };
+  });
+  app.post('/queue', async (req) => {
+    for (const id of (req.body as { delete?: string[] }).delete ?? []) polls.delete(id);
+    return {};
+  });
   app.post('/interrupt', async () => {
     state.interrupted++;
+    const h = head();
+    if (h) polls.delete(h);
     return {};
   });
   app.get('/view', async (req, reply) => {

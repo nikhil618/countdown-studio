@@ -116,8 +116,8 @@ describe('asset builder', () => {
     );
     expect(b.views.map((v) => v.name)).toEqual(['Front', 'Side', 'Back', 'Face']);
     await settleAll();
-    // Views start from the accepted look.
-    expect(pod.uploads.length).toBeGreaterThanOrEqual(4);
+    // Views start from the accepted look, uploaded to the pod once for all four.
+    expect(pod.uploads).toHaveLength(1);
     expect(pod.prompts.at(-1)!.graph['2']!.inputs.text).toContain('Show exactly the same subject');
 
     b = AssetBuild.parse(

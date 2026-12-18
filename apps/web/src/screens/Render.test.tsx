@@ -1,0 +1,125 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
+import { makeRouter } from '../router';
+
+afterEach(() => vi.unstubAllGlobals());
+
+const t = new Date(Date.now() - 90_000).toISOString();
+const pod = (id: string, name: string, extra: object = {}) => ({
+  id,
+  name,
+  url: `https://${id}-8188.proxy.runpod.net`,
+  auth: 'none',
+  username: '',
+  password_env: '',
+  password_set: false,
+  max_concurrent: 1,
+  hourly_rate: 2.5,
+  state: 'ready',
+  last_error: null,
+  last_checked_at: t,
+  gpu: 'RTX 5090',
+  active_jobs: 0,
+  checks: [],
+  files_cached: 3,
+  down_since: null,
+  created_at: t,
+  ...extra,
+});
+const job = (id: string, extra: object) => ({
+  id,
+  kind: 'shot_video',
+  project_id: 'prj_1',
+  shot_id: `sh_${id}`,
+  shot_code: `S1-C${id}`,
+  workflow_id: 'wf_1',
+  workflow_name: 'H3',
+  workflow_version: 1,
+  pod_id: null,
+  pod_name: null,
+  status: 'queued',
+  seed: 1,
+  width: 1280,
+  height: 720,
+  frames: 120,
+  prompt: 'x',
+  error: null,
+  outputs: [],
+  note: '',
+  gpu_seconds: null,
+  cost: null,
+  created_at: t,
+  started_at: null,
+  render_started_at: null,
+  finished_at: null,
+  attempts: 0,
+  pinned_pod_id: null,
+  ...extra,
+});
+
+const active = [
+  job('1', { status: 'running', pod_id: 'pod_1', pod_name: 'Pod 1', render_started_at: t }),
+  job('2', {
+    status: 'lost',
+    pod_id: 'pod_2',
+    pod_name: 'Pod 2',
+    render_started_at: t,
+    error: 'Pod 2 stopped answering while rendering.',
+  }),
+  job('3', { status: 'queued' }),
+];
+
+describe('Render screen', () => {
+  it('shows pods, a lost render with its choices, and the queue', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = url.split('?')[0]!;
+        if (init?.method === 'POST') {
+          calls.push(`${path} ${String(init.body)}`);
+          return Response.json(job('2', { status: 'queued' }));
+        }
+        if (path === '/api/pods')
+          return Response.json([
+            pod('pod_1', 'Pod 1', { active_jobs: 1 }),
+            pod('pod_2', 'Pod 2', { state: 'offline', down_since: t }),
+          ]);
+        if (path === '/api/jobs') return Response.json(url.includes('active=true') ? active : []);
+        if (path === '/api/projects') return Response.json([]);
+        if (path === '/api/health')
+          return Response.json({
+            ok: true,
+            service: 's',
+            version: '0',
+            uptime_s: 1,
+            pods: { total: 2, working: 1 },
+          });
+        return Response.json({ detail: 'Not found' }, { status: 404 });
+      }),
+    );
+    const router = createRouter({
+      routeTree: makeRouter().routeTree,
+      history: createMemoryHistory({ initialEntries: ['/render'] }),
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('1 rendering, 1 waiting, 1 needs you.')).toBeInTheDocument();
+    expect(screen.getByText('Rendering S1-C1')).toBeInTheDocument();
+    expect(screen.getByText('Not answering')).toBeInTheDocument();
+    expect(screen.getByText(/RTX 5090, 3 references already on it/)).toBeInTheDocument();
+    expect(screen.getByText(/stopped answering while rendering/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Take S1-C3 out of the queue' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Render on another pod' }));
+    await vi.waitFor(() => expect(calls).toEqual(['/api/jobs/2/move {"pod_id":null}']));
+  });
+});
