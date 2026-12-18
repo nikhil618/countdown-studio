@@ -6,7 +6,12 @@ import {
   type FrameShape,
   type Job,
   type JobStatus,
+  type Preflight,
+  type PreflightProblem,
+  type RedoBody,
+  type Shot,
   type ShotStatus,
+  RedoBody as RedoSchema,
   type SubmitShotBody,
   type TestWorkflowBody,
   SubmitShotBody as SubmitSchema,
@@ -16,7 +21,7 @@ import {
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
 import type { Db } from '../db/index.js';
-import { blobs, jobs, pods, projects, shots, workflows } from '../db/schema.js';
+import { blobs, jobs, pods, projects, shotRefs, shots, workflows } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { shotCodes } from './codes.js';
@@ -77,6 +82,7 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       finished_at: r.finishedAt ?? null,
       attempts: r.attempts,
       pinned_pod_id: r.pinnedPodId ?? null,
+      batch_id: r.batchId ?? null,
     };
   });
 }
@@ -224,8 +230,20 @@ function setShotStatus(db: Db, shotId: string, status: ShotStatus) {
   db.update(shots).set({ status, updatedAt: now() }).where(eq(shots.id, shotId)).run();
 }
 
-export function submitShot(db: Db, shotId: string, input: SubmitShotBody): Job {
+/** Makes a shot render job: queued for the pods now, or staged in a batch for later. */
+export function createShotJob(
+  db: Db,
+  shotId: string,
+  input: SubmitShotBody,
+  opts: { status?: 'queued' | 'staged'; batchId?: string | null } = {},
+): Job {
+  const pf = preflight(db, shotId, input);
+  if (!pf.ok) {
+    const first = pf.problems[0]!;
+    throw badRequest({ code: first.code, message: first.message, problems: pf.problems });
+  }
   const plan = planShot(db, shotId, input);
+  const status = opts.status ?? 'queued';
   const id = newId('job');
   db.transaction((tx) => {
     tx.insert(jobs)
@@ -235,7 +253,7 @@ export function submitShot(db: Db, shotId: string, input: SubmitShotBody): Job {
         projectId: plan.projectId,
         shotId,
         workflowId: plan.workflow.id,
-        status: 'queued',
+        status,
         seed: plan.values.seed,
         width: plan.values.width,
         height: plan.values.height,
@@ -243,12 +261,125 @@ export function submitShot(db: Db, shotId: string, input: SubmitShotBody): Job {
         prompt: plan.values.prompt,
         inputs: { pictures: plan.pictures, audios: plan.audios },
         outputs: [],
+        batchId: opts.batchId ?? null,
         createdAt: now(),
       })
       .run();
-    setShotStatus(tx as unknown as Db, shotId, 'queued');
+    if (status === 'queued') setShotStatus(tx as unknown as Db, shotId, 'queued');
   });
   return getJob(db, id);
+}
+
+export const submitShot = (db: Db, shotId: string, input: SubmitShotBody): Job =>
+  createShotJob(db, shotId, input);
+
+const H3 = { minS: 4, maxS: 15, maxChars: 7000, maxPictures: 9, maxVoices: 3 };
+
+/**
+ * Can the shot render as things stand? Checks the workflow, prompt, references and the H3
+ * limits. Stage and submit run the same check.
+ */
+export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): Preflight {
+  const shot = getShot(db, shotId);
+  const problems: PreflightProblem[] = [];
+  const warnings: PreflightProblem[] = [];
+  let plan: ShotPlan | undefined;
+  try {
+    plan = planShot(db, shotId, input);
+  } catch (e) {
+    const d = (e as { detail?: { code?: string; message?: string } }).detail;
+    if (!d?.code) throw e;
+    problems.push({ code: d.code, message: d.message ?? d.code });
+  }
+  if (shot.duration_s < H3.minS || shot.duration_s > H3.maxS) {
+    problems.push({
+      code: 'BAD_DURATION',
+      message: `Shots run ${H3.minS} to ${H3.maxS} seconds; this one is ${shot.duration_s}.`,
+    });
+  }
+  const refRows = db.select().from(shotRefs).where(eq(shotRefs.shotId, shotId)).all();
+  if (refRows.length > shot.refs.length) {
+    problems.push({
+      code: 'REF_NOT_IN_PROJECT',
+      message: `${refRows.length - shot.refs.length} reference${refRows.length - shot.refs.length === 1 ? ' is' : 's are'} not in the project any more. Bring the asset back in or take it off the shot.`,
+    });
+  }
+  const pictures = shot.refs.filter((r) => r.role === 'picture');
+  const voices = shot.refs.filter((r) => r.role === 'voice');
+  if (pictures.length > H3.maxPictures)
+    problems.push({
+      code: 'TOO_MANY_PICTURES',
+      message: `H3 takes up to ${H3.maxPictures} pictures; this shot has ${pictures.length}.`,
+    });
+  if (voices.length > H3.maxVoices)
+    problems.push({
+      code: 'TOO_MANY_VOICES',
+      message: `H3 takes up to ${H3.maxVoices} voices; this shot has ${voices.length}.`,
+    });
+  if (voices.length && !pictures.length)
+    problems.push({
+      code: 'VOICE_WITHOUT_PICTURE',
+      message: 'A voice needs at least one picture.',
+    });
+  const text = promptText(shot.prompt_sections, shot.description);
+  if (text.length > H3.maxChars)
+    problems.push({
+      code: 'PROMPT_TOO_LONG',
+      message: `The prompt is ${text.length.toLocaleString('en-US')} characters; H3 takes ${H3.maxChars.toLocaleString('en-US')}.`,
+    });
+  if (!joinPromptSections(shot.prompt_sections) && text)
+    warnings.push({
+      code: 'NO_H3_PROMPT',
+      message: 'No H3 prompt is written yet, so the description is sent instead.',
+    });
+  if (plan) {
+    const slots = plan.workflow.mapping;
+    if (pictures.length > slots.pictures.length)
+      warnings.push({
+        code: 'PICTURES_DROPPED',
+        message: `The workflow has ${slots.pictures.length} picture slot${slots.pictures.length === 1 ? '' : 's'}; ${pictures.length - slots.pictures.length} picture${pictures.length - slots.pictures.length === 1 ? ' is' : 's are'} left out.`,
+      });
+    if (voices.length > slots.audios.length)
+      warnings.push({
+        code: 'VOICES_DROPPED',
+        message: `The workflow has ${slots.audios.length} voice slot${slots.audios.length === 1 ? '' : 's'}; ${voices.length - slots.audios.length} voice${voices.length - slots.audios.length === 1 ? ' is' : 's are'} left out.`,
+      });
+  }
+  const ready = db
+    .select({ id: pods.id })
+    .from(pods)
+    .where(inArray(pods.state, ['ready', 'unknown']))
+    .all();
+  if (ready.length === 0)
+    warnings.push({ code: 'NO_POD', message: 'No pod is working, so it would wait in the queue.' });
+  return { shot_id: shot.id, code: shot.code, ok: problems.length === 0, problems, warnings };
+}
+
+/** Another take of the same shot with the same workflow version and size; a new seed unless kept. */
+export function redoJob(db: Db, id: string, input: RedoBody): Job {
+  const b = RedoSchema.parse(input);
+  const r = jobRow(db, id);
+  if (r.kind !== 'shot_video' || !r.shotId) {
+    throw badRequest({ code: 'NOT_A_SHOT', message: 'Only shot renders can be made again.' });
+  }
+  return createShotJob(db, r.shotId, {
+    workflow_id: r.workflowId,
+    size: b.size ?? { width: r.width, height: r.height },
+    ...(b.same_seed && { seed: r.seed }),
+  });
+}
+
+/** Chooses the take used in the cut (null takes the shot out of the cut). */
+export function setCut(db: Db, shotId: string, jobId: string | null): Shot {
+  getShot(db, shotId);
+  if (jobId) {
+    const j = jobRow(db, jobId);
+    if (j.shotId !== shotId || j.status !== 'succeeded') {
+      throw badRequest({ code: 'NOT_A_TAKE', message: 'Choose a finished take of this shot.' });
+    }
+  }
+  db.update(shots).set({ cutJobId: jobId, updatedAt: now() }).where(eq(shots.id, shotId)).run();
+  return getShot(db, shotId);
 }
 
 export function testWorkflow(db: Db, workflowId: string, input: TestWorkflowBody): Job {
@@ -295,7 +426,7 @@ export function finishJob(
   patch: Partial<Pick<JobRow, 'error' | 'outputs'>> = {},
 ) {
   const r = jobRow(db, id);
-  if (!ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)) return;
+  if (r.status !== 'staged' && !ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)) return;
   db.update(jobs)
     .set({ status, finishedAt: now(), ...patch })
     .where(eq(jobs.id, id))
@@ -308,7 +439,7 @@ export function refreshShotStatus(db: Db, shotId: string) {
   const list = db
     .select({ status: jobs.status })
     .from(jobs)
-    .where(and(eq(jobs.shotId, shotId), ne(jobs.status, 'canceled')))
+    .where(and(eq(jobs.shotId, shotId), ne(jobs.status, 'canceled'), ne(jobs.status, 'staged')))
     .orderBy(desc(jobs.createdAt))
     .all();
   let status: ShotStatus;
@@ -325,7 +456,7 @@ export function refreshShotStatus(db: Db, shotId: string) {
 
 export function cancelableJob(db: Db, id: string): JobRow {
   const r = jobRow(db, id);
-  if (!ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)) {
+  if (r.status !== 'staged' && !ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)) {
     throw conflict({ code: 'JOB_FINISHED', message: `The job already ${r.status}.` });
   }
   return r;

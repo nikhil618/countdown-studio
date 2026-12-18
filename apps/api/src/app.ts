@@ -16,6 +16,7 @@ import { llmRoutes } from './routes/llm.js';
 import { defaultClientFactory, type ClientFactory } from './llm/settings.js';
 import { setBuiltinPromptsDir } from './store/prompts.js';
 import { Dispatcher, type DispatcherOptions } from './render/dispatcher.js';
+import { EventHub } from './render/events.js';
 import { podCounts } from './store/pods.js';
 import { syncBuiltins } from './store/workflows.js';
 
@@ -31,6 +32,8 @@ export async function buildApp(
     dispatcher?: DispatcherOptions & { autostart?: boolean };
     /** Makes Anthropic clients; tests pass a fake. */
     llm?: ClientFactory;
+    /** How often GET /events looks for changes. */
+    eventsMs?: number;
   } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
@@ -44,6 +47,9 @@ export async function buildApp(
   const dispatcher = new Dispatcher(db, blobs, app.log, deps.dispatcher);
   if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => dispatcher.start());
   app.decorate('dispatcher', dispatcher);
+  const events = new EventHub(db, deps.eventsMs);
+  app.decorate('events', events);
+  app.addHook('preClose', async () => events.close());
   app.addHook('onClose', async () => {
     await dispatcher.stop();
     if (!deps.db) db.$client.close();
@@ -74,7 +80,7 @@ export async function buildApp(
       await api.register(projectRoutes, { db });
       await api.register(libraryRoutes, { db, blobs });
       await api.register(fileRoutes, { db, blobs });
-      await api.register(renderRoutes, { db, dispatcher });
+      await api.register(renderRoutes, { db, dispatcher, events });
       await api.register(llmRoutes, { db, llm, kick: () => void dispatcher.tick() });
     },
     { prefix: '/api' },
@@ -98,5 +104,6 @@ export async function buildApp(
 declare module 'fastify' {
   interface FastifyInstance {
     dispatcher: Dispatcher;
+    events: EventHub;
   }
 }

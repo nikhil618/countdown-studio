@@ -29,6 +29,7 @@ import {
   type PodRow,
 } from '../store/pods.js';
 import { loadWorkflow } from '../store/workflows.js';
+import { stoppedBatchIds } from '../store/batches.js';
 
 type Log = {
   info: (o: object | string, m?: string) => void;
@@ -233,12 +234,14 @@ export class Dispatcher {
   // ---------- Handing out work ----------
 
   private async assignQueued() {
-    const queued = this.db
+    const waiting = this.db
       .select()
       .from(jobs)
       .where(eq(jobs.status, 'queued'))
       .orderBy(asc(jobs.createdAt))
       .all();
+    const held = stoppedBatchIds(this.db);
+    const queued = waiting.filter((j) => !j.batchId || !held.has(j.batchId));
     if (queued.length === 0) return;
     await this.ensureChecks([...new Set(queued.map((j) => j.workflowId))]);
     for (const j of queued) {

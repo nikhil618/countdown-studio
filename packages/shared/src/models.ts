@@ -148,6 +148,8 @@ export const Shot = z.object({
   status: ShotStatus,
   prompt_sections: PromptSections.nullable(),
   refs: z.array(ShotRef),
+  /** The take in the cut, if you chose one. */
+  cut_job_id: z.string().nullable(),
   revision: z.number().int(),
   created_at: z.string(),
   updated_at: z.string(),

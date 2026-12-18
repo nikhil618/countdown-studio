@@ -5,7 +5,7 @@ import type { Db } from '../db/index.js';
 import { HttpError } from '../lib/http.js';
 import { projectAssetList } from '../store/projects.js';
 import { createShots, getShot, patchShot, setMaterials, shotDtos } from '../store/shots.js';
-import { submitShot } from '../store/jobs.js';
+import { stageShots } from '../store/batches.js';
 import { systemPrompt } from '../store/prompts.js';
 import { callModel, textOf, type CallContext } from './call.js';
 import { createProposal, type NewProposal } from './proposals.js';
@@ -307,16 +307,29 @@ export const TOOLS = [
   tool({
     name: 'stage_render',
     description:
-      "Queues a shot to render on the pods with the project's shot workflow. Costs GPU time: only when the filmmaker asked or agreed.",
-    input: z.object({ shot: ShotCode }),
+      "Stages shots into the project's next batch, after the same checks a render runs. Nothing renders until the filmmaker sends the batch from Render, so staging costs nothing. Shots that fail a check come back with the reason.",
+    input: z.object({ shots: z.array(ShotCode).min(1).max(500) }),
     run: async (env, i) => {
-      const s = findShot(env.db, env.projectId, i.shot);
-      const job = submitShot(env.db, s.id, {});
-      env.kick();
+      const ids = i.shots.map((c) => findShot(env.db, env.projectId, c).id);
+      const r = stageShots(env.db, env.projectId, { shot_ids: ids });
       env.onShotsChanged();
+      const codes = new Map(r.batch.jobs.map((j) => [j.shot_id, j.shot_code]));
+      const staged = ids
+        .filter((id) => !r.skipped.some((s) => s.shot_id === id))
+        .map((id) => codes.get(id));
+      const skipped = r.skipped.map(
+        (s) => `${s.code}: ${s.problems.map((p) => p.message).join(' ')}`,
+      );
       return {
-        result: `Queued ${s.code} as ${job.id} (${job.width}x${job.height}).`,
-        label: `Sent ${s.code} to render`,
+        result: [
+          staged.length
+            ? `Staged ${staged.join(', ')} in Batch ${r.batch.number} (${r.batch.counts.staged} staged in all). The filmmaker sends it from Render.`
+            : 'Nothing was staged.',
+          ...(skipped.length ? [`Left out: ${skipped.join(' | ')}`] : []),
+        ].join('\n'),
+        label: staged.length
+          ? `Staged ${staged.length} shot${staged.length === 1 ? '' : 's'} in Batch ${r.batch.number}`
+          : 'Could not stage the shots',
       };
     },
   }),

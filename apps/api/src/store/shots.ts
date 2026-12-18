@@ -97,6 +97,7 @@ function toDto(
       version: x.version.version,
       url: fileUrl(x.version.sha256),
     })),
+    cut_job_id: r.cutJobId ?? null,
     revision: r.revision,
     created_at: r.createdAt,
     updated_at: r.updatedAt,
