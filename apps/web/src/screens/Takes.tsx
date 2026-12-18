@@ -1,0 +1,420 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { H3_SECTIONS, SIZE_PRESETS, joinPromptSections, type Job, type Shot } from '@studio/shared';
+import { api } from '../api';
+import { useCurrent } from '../state';
+import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono } from '../components/ui';
+
+export function TakesScreen() {
+  const { shotId } = useParams({ from: '/direct/$shotId/takes' });
+  const shot = useQuery({ queryKey: ['shot', shotId], queryFn: () => api.shot(shotId) });
+  const project = useQuery({
+    queryKey: ['project', shot.data?.project_id],
+    queryFn: () => api.project(shot.data!.project_id),
+    enabled: !!shot.data,
+  });
+  if (shot.error)
+    return (
+      <main className="p-8">
+        <ErrorText error={shot.error} />
+      </main>
+    );
+  if (!shot.data || !project.data) return null;
+  return (
+    <Takes
+      key={shot.data.id}
+      shot={shot.data}
+      shots={project.data.shots}
+      frame={project.data.project.frame_shape}
+    />
+  );
+}
+
+function clipOf(j: Job) {
+  return j.outputs.find((o) => o.mime.startsWith('video/')) ?? j.outputs[0];
+}
+
+function Takes({
+  shot,
+  shots,
+  frame,
+}: {
+  shot: Shot;
+  shots: Shot[];
+  frame: keyof typeof SIZE_PRESETS;
+}) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { setShot } = useCurrent();
+  const takes = useQuery({
+    queryKey: ['takes', shot.id],
+    queryFn: () => api.takes(shot.id),
+    refetchInterval: shot.status === 'queued' || shot.status === 'running' ? 4000 : false,
+  });
+  const [picked, setPicked] = useState<string[]>([]);
+  const list = takes.data ?? [];
+  const shown = (picked.length ? picked : list.slice(0, 2).map((t) => t.id))
+    .map((id) => list.find((t) => t.id === id))
+    .filter((t): t is Job => !!t);
+  const n = (j: Job) => list.length - list.findIndex((t) => t.id === j.id);
+  const toggle = (id: string) =>
+    setPicked((p) => {
+      const cur = p.length ? p : shown.map((t) => t.id);
+      return cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2);
+    });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['shot', shot.id] });
+    void qc.invalidateQueries({ queryKey: ['project', shot.project_id] });
+    void qc.invalidateQueries({ queryKey: ['takes', shot.id] });
+  };
+
+  return (
+    <main className="mx-auto box-border flex w-full max-w-[1560px] flex-col gap-5 px-6 pt-5 pb-8">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <h1 className="m-0 text-2xl font-medium tracking-tight">Takes and prompt</h1>
+          <label className="sr-only" htmlFor="which">
+            Choose a shot
+          </label>
+          <select
+            id="which"
+            value={shot.id}
+            onChange={(e) => {
+              setShot(shot.project_id, e.target.value);
+              void navigate({ to: '/direct/$shotId/takes', params: { shotId: e.target.value } });
+            }}
+            className="min-h-11 rounded-lg border border-line bg-[#232532] px-2.5 text-sm text-ink"
+          >
+            {shots.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.code}, {s.title}
+              </option>
+            ))}
+          </select>
+        </div>
+        <Link to="/direct" className={btnLink}>
+          Back to Direct
+        </Link>
+      </div>
+
+      {list.length === 0 ? (
+        <p className="m-0 rounded-lg bg-[#232532] px-6 py-10 text-[#cfd3e5]">
+          {shot.status === 'queued' || shot.status === 'running'
+            ? `${shot.code} is rendering. Its first take shows here when it comes back.`
+            : `${shot.code} has no takes yet. Check the prompt below, then render it.`}
+        </p>
+      ) : (
+        <>
+          <div className="grid gap-5 md:grid-cols-2">
+            {shown.map((t) => (
+              <TakePane key={t.id} take={t} n={n(t)} />
+            ))}
+          </div>
+          <div role="group" aria-label="All takes" className="flex flex-wrap gap-3">
+            {list.map((t) => {
+              const on = shown.some((s) => s.id === t.id);
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggle(t.id)}
+                  className="flex w-[148px] flex-col gap-1.5 text-left text-[13px]"
+                >
+                  <span
+                    className={`relative block aspect-video w-full overflow-hidden rounded bg-[#262837] ${on ? 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]' : ''}`}
+                  >
+                    {clipOf(t) && (
+                      <video
+                        src={clipOf(t)!.url}
+                        muted
+                        preload="metadata"
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </span>
+                  <span>Take {n(t)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      <div className="flex flex-wrap gap-6 border-t border-line pt-5">
+        <PromptBox shot={shot} onSaved={refresh} />
+        <NextTake shot={shot} frame={frame} takes={list} onQueued={refresh} />
+      </div>
+    </main>
+  );
+}
+
+function TakePane({ take, n }: { take: Job; n: number }) {
+  const qc = useQueryClient();
+  const [note, setNote] = useState(take.note);
+  const save = useMutation({
+    mutationFn: () => api.noteJob(take.id, note),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['takes'] }),
+  });
+  const clip = clipOf(take);
+  const facts = [
+    `${take.width}×${take.height}`,
+    `seed ${take.seed}`,
+    take.workflow_name && `${take.workflow_name} v${take.workflow_version}`,
+    take.gpu_seconds != null && `${Math.round(take.gpu_seconds)} s on ${take.pod_name ?? 'a pod'}`,
+    take.cost != null && `$${take.cost.toFixed(2)}`,
+  ].filter(Boolean);
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="relative aspect-video overflow-hidden rounded-lg bg-[#262837]">
+        {clip && (
+          <video
+            src={clip.url}
+            controls
+            className="h-full w-full object-cover"
+            aria-label={`Take ${n}`}
+          />
+        )}
+      </div>
+      <h2 className="m-0 min-h-11 text-[15px] font-medium">Take {n}</h2>
+      <p className="m-0 text-[13px] text-muted tabular-nums">{facts.join(', ')}</p>
+      <label className="flex flex-col gap-1 text-[13px] text-muted">
+        Your note
+        <input
+          className={input}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onBlur={() => note !== take.note && save.mutate()}
+          placeholder="What works, what doesn’t"
+        />
+      </label>
+    </div>
+  );
+}
+
+function PromptBox({ shot, onSaved }: { shot: Shot; onSaved: () => void }) {
+  const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  const [ask, setAsk] = useState('');
+  const write = useMutation({
+    mutationFn: () => api.writePrompt(shot.id),
+    onSuccess: (r) => setEdit(r.prompt_sections),
+  });
+  const save = useMutation({
+    mutationFn: (sections: Record<string, string>) =>
+      api.patchShot(shot.id, { expected_revision: shot.revision, prompt_sections: sections }),
+    onSuccess: () => {
+      setEdit(null);
+      onSaved();
+    },
+  });
+  const assist = useMutation({
+    mutationFn: () => api.assistShot(shot.id, ask),
+  });
+  const keepAssist = useMutation({
+    mutationFn: (description: string) =>
+      api.patchShot(shot.id, { expected_revision: shot.revision, description }),
+    onSuccess: () => {
+      assist.reset();
+      setAsk('');
+      onSaved();
+    },
+  });
+  const sections = edit ?? shot.prompt_sections ?? {};
+  const text = joinPromptSections(sections);
+  const missing = H3_SECTIONS.filter((s) => !sections[s.key]?.trim()).map((s) =>
+    s.header.toLowerCase(),
+  );
+  const status = !text
+    ? 'Not written yet. Renders send the description until it is.'
+    : missing.length
+      ? `Missing: ${missing.join(', ')}.`
+      : `All six sections are there. ${text.length.toLocaleString()} of 7,000 characters.`;
+
+  return (
+    <section aria-label="Prompt" className="flex min-w-0 flex-[999_1_520px] flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
+          <h2 className="m-0 text-[15px] font-medium">H3 prompt</h2>
+          <span className={`text-[13px] ${text.length > 7000 ? 'text-warn' : 'text-muted'}`}>
+            {status}
+          </span>
+        </div>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            className={btnLink}
+            disabled={write.isPending}
+            onClick={() => write.mutate()}
+          >
+            {write.isPending ? 'Writing…' : text ? 'Write it again' : 'Write it'}
+          </button>
+          {edit ? (
+            <>
+              <button type="button" className={btnLink} onClick={() => setEdit(null)}>
+                Discard
+              </button>
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={save.isPending}
+                onClick={() => save.mutate(edit)}
+              >
+                Save prompt
+              </button>
+            </>
+          ) : (
+            <button type="button" className={btnLink} onClick={() => setEdit({ ...sections })}>
+              Edit
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="flex max-h-[480px] flex-col gap-4 overflow-y-auto rounded-lg bg-[#232532] px-4.5 py-4">
+        {H3_SECTIONS.map((s) => (
+          <div key={s.key} className="flex flex-col gap-1">
+            <h3 className={`m-0 text-[13px] font-medium text-accent ${mono}`}>[{s.header}]</h3>
+            {edit ? (
+              <textarea
+                aria-label={s.header}
+                value={edit[s.key] ?? ''}
+                onChange={(e) => setEdit({ ...edit, [s.key]: e.target.value })}
+                rows={Math.min(12, Math.max(2, (edit[s.key] ?? '').split('\n').length + 1))}
+                className="w-full resize-y rounded-md border border-[#75798c] bg-ground p-2.5 text-sm leading-relaxed text-ink"
+              />
+            ) : (
+              <p className="m-0 text-sm leading-relaxed whitespace-pre-wrap">
+                {sections[s.key] || <span className="text-faint">Empty</span>}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+      {edit && <p className="m-0 text-[13px] text-muted">Not saved until you press Save prompt.</p>}
+      <ErrorText error={write.error ?? save.error} />
+
+      <div className="mt-3 flex flex-col gap-2">
+        <label htmlFor="assist" className="text-[13px] text-muted">
+          Quick fix to what happens in {shot.code}
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <input
+            id="assist"
+            className={`${input} flex-1`}
+            value={ask}
+            onChange={(e) => setAsk(e.target.value)}
+            placeholder="For example: make the rain heavier"
+          />
+          <button
+            type="button"
+            className={btnQuiet}
+            disabled={!ask.trim() || assist.isPending}
+            onClick={() => assist.mutate()}
+          >
+            {assist.isPending ? 'Asking…' : 'Ask'}
+          </button>
+        </div>
+        {assist.data && (
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-[#232532] p-3.5">
+            <p className="m-0 text-sm text-faint line-through">{shot.description}</p>
+            <p className="m-0 text-sm">{assist.data.description}</p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className={btnQuiet}
+                onClick={() => keepAssist.mutate(assist.data.description)}
+              >
+                Accept change
+              </button>
+              <button type="button" className={btnLink} onClick={() => assist.reset()}>
+                Keep mine
+              </button>
+            </div>
+          </div>
+        )}
+        <ErrorText error={assist.error ?? keepAssist.error} />
+      </div>
+    </section>
+  );
+}
+
+function NextTake({
+  shot,
+  frame,
+  takes,
+  onQueued,
+}: {
+  shot: Shot;
+  frame: keyof typeof SIZE_PRESETS;
+  takes: Job[];
+  onQueued: () => void;
+}) {
+  const sizes = SIZE_PRESETS[frame];
+  const [seed, setSeed] = useState<'new' | number>('new');
+  const [size, setSize] = useState(0);
+  const go = useMutation({
+    mutationFn: () =>
+      api.submitShot(shot.id, {
+        ...(seed !== 'new' && { seed }),
+        size: { width: sizes[size]!.width, height: sizes[size]!.height },
+      }),
+    onSuccess: onQueued,
+  });
+  const busy = shot.status === 'queued' || shot.status === 'running';
+  const radio = 'flex min-h-11 cursor-pointer items-center gap-2.5';
+  return (
+    <section aria-label="Next take" className="flex min-w-0 flex-[1_1_300px] flex-col gap-3.5">
+      <h2 className="m-0 flex min-h-11 items-center text-[15px] font-medium">Next take</h2>
+      <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
+        <legend className="pb-1 text-[13px] text-muted">Seed</legend>
+        <label className={radio}>
+          <input
+            type="radio"
+            name="seed"
+            checked={seed === 'new'}
+            onChange={() => setSeed('new')}
+            className="h-[18px] w-[18px] accent-accent"
+          />
+          A new seed
+        </label>
+        {takes.slice(0, 3).map((t, i) => (
+          <label key={t.id} className={radio}>
+            <input
+              type="radio"
+              name="seed"
+              checked={seed === t.seed}
+              onChange={() => setSeed(t.seed)}
+              className="h-[18px] w-[18px] accent-accent"
+            />
+            Same as take {takes.length - i} ({t.seed})
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
+        <legend className="pb-1 text-[13px] text-muted">Size</legend>
+        {sizes.map((s, i) => (
+          <label key={s.label} className={radio}>
+            <input
+              type="radio"
+              name="size"
+              checked={size === i}
+              onChange={() => setSize(i)}
+              className="h-[18px] w-[18px] accent-accent"
+            />
+            {s.label}, {s.width}×{s.height}
+          </label>
+        ))}
+      </fieldset>
+      <button
+        type="button"
+        className={btnPrimary}
+        disabled={busy || go.isPending}
+        onClick={() => go.mutate()}
+      >
+        {busy ? 'Rendering' : `Render take ${takes.length + 1}`}
+      </button>
+      <p className="m-0 text-[13px] text-muted">The takes you have stay as they are.</p>
+      <ErrorText error={go.error} />
+    </section>
+  );
+}

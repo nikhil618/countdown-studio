@@ -49,6 +49,10 @@ export type FakeComfy = {
   models: string[];
   /** What the pod sends back: clips, or pictures (each one different). */
   ext: 'mp4' | 'png';
+  /** Picks the output per prompt, when set. */
+  extFor?: (graph: Record<string, { inputs: Record<string, unknown> }>) => 'mp4' | 'png';
+  /** Bytes for a picture, when set; else a stand-in. */
+  pngFor?: (filename: string) => Buffer;
 };
 
 export const CLIP = Buffer.from('fake mp4 bytes');
@@ -69,6 +73,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
     ext: 'mp4',
   };
   const polls = new Map<string, number>();
+  const exts = new Map<string, 'mp4' | 'png'>();
   const failing = new Set<string>();
 
   app.addHook('onRequest', async (req, reply) => {
@@ -108,6 +113,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
     const id = `p${state.prompts.length + 1}`;
     state.prompts.push({ id, graph: body.prompt });
     polls.set(id, 0);
+    if (state.extFor) exts.set(id, state.extFor(body.prompt));
     if (state.failNext) {
       failing.add(id);
       state.failNext = false;
@@ -142,7 +148,13 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
         status: { status_str: 'success', completed: true, messages: [] },
         outputs: {
           '8': {
-            images: [{ filename: `studio_${id}.${state.ext}`, subfolder: '', type: 'output' }],
+            images: [
+              {
+                filename: `studio_${id}.${exts.get(id) ?? state.ext}`,
+                subfolder: '',
+                type: 'output',
+              },
+            ],
             animated: [true],
           },
         },
@@ -162,7 +174,8 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
   });
   app.get('/view', async (req, reply) => {
     const f = (req.query as { filename?: string }).filename ?? '';
-    if (f.endsWith('.png')) return reply.type('image/png').send(Buffer.from(`png ${f}`));
+    if (f.endsWith('.png'))
+      return reply.type('image/png').send(state.pngFor?.(f) ?? Buffer.from(`png ${f}`));
     return reply.type('video/mp4').send(CLIP);
   });
 

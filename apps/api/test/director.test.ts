@@ -158,6 +158,25 @@ describe('director', () => {
     expect(req.messages.map((m) => m.role).join(',')).toMatch(/^user(,assistant,user)*$/);
   });
 
+  it('streams every event over a real connection', async () => {
+    const fake = fakeLlm(async (p) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return lastUserText(p).includes('tool_result')
+        ? { content: [{ type: 'text', text: 'Done.' }] }
+        : { content: [toolUse('a', 'get_storyboard', {})] };
+    });
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const url = await app.listen({ port: 0, host: '127.0.0.1' });
+    const res = await fetch(`${url}/api/projects/${id}/chat/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'hi' }),
+    });
+    const events = sse(await res.text());
+    expect(events.map((e) => e.type)).toEqual(['turn', 'step', 'text', 'done']);
+  });
+
   it('marks a stale proposal when the shot changed', async () => {
     const fake = fakeLlm((p) =>
       lastUserText(p).includes('tighten')

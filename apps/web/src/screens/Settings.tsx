@@ -152,7 +152,7 @@ function CloudModel() {
               <input
                 className={`${input} ${mono}`}
                 value={keyEnv ?? s.key_env}
-                placeholder="Empty uses ant auth login"
+                placeholder="ANTHROPIC_API_KEY"
                 spellCheck={false}
                 onChange={(e) => setKeyEnv(e.target.value.toUpperCase())}
                 onBlur={() => {

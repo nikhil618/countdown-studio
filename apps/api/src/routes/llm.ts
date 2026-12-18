@@ -134,7 +134,6 @@ export async function llmRoutes(
   /** Streams a run's events as server-sent events until its turn ends. */
   const pipe = (
     run: NonNullable<ReturnType<typeof currentRun>>,
-    req: import('fastify').FastifyRequest,
     reply: import('fastify').FastifyReply,
   ) => {
     reply.hijack();
@@ -157,7 +156,8 @@ export async function llmRoutes(
     };
     for (const e of run.events) listener(e);
     if (open) run.listeners.add(listener);
-    req.raw.on('close', () => {
+    // The response closing (not the request: its body is read already) means the client left.
+    res.on('close', () => {
       open = false;
       run.listeners.delete(listener);
     });
@@ -168,13 +168,15 @@ export async function llmRoutes(
     const { id } = parse(ProjectId, req.params);
     const b = parse(ChatBody, req.body);
     const run = startTurn(deps, id, b.text, b.shot_id);
-    pipe(run, req, reply);
+    pipe(run, reply);
+    return reply;
   });
   /** Reattaches to a running turn; 204 when nothing is running. */
   app.get('/projects/:id/chat/stream', async (req, reply) => {
     const run = currentRun(parse(ProjectId, req.params).id);
     if (!run) return reply.status(204).send();
-    pipe(run, req, reply);
+    pipe(run, reply);
+    return reply;
   });
   app.get('/projects/:id/chat/history', async (req) =>
     chatHistory(db, parse(ProjectId, req.params).id),

@@ -1,0 +1,715 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import {
+  LLM_MODELS,
+  joinPromptSections,
+  type ChatEvent,
+  type ChatStep,
+  type ChatTurn,
+  type ProjectDetail,
+  type Proposal,
+  type Shot,
+} from '@studio/shared';
+import { api, streamChat } from '../api';
+import { useCurrent } from '../state';
+import { ErrorText, VoiceIcon, btnLink, btnPrimary, btnQuiet } from '../components/ui';
+
+const MAX_PICTURES = 9;
+const MAX_VOICES = 3;
+
+/** The turn being streamed, shown under the saved ones until it ends. */
+type Live = { user: string; reply: string; steps: ChatStep[]; proposals: Proposal[] };
+
+export function DirectScreen() {
+  const { projectId, shotByProject, setShot } = useCurrent();
+  const project = useQuery({
+    queryKey: ['project', projectId],
+    queryFn: () => api.project(projectId!),
+    enabled: !!projectId,
+    retry: false,
+  });
+  if (!projectId || project.isError)
+    return (
+      <main className="mx-auto flex max-w-xl flex-col gap-3 px-6 pt-16 text-center">
+        <h1 className="m-0 text-2xl font-medium">Open a project first</h1>
+        <p className="m-0 text-muted">
+          The Director works on one project at a time. <Link to="/">Choose a project</Link>.
+        </p>
+      </main>
+    );
+  if (!project.data) return null;
+  const d = project.data;
+  const shot = d.shots.find((s) => s.id === shotByProject[projectId]) ?? d.shots[0];
+  return (
+    <main className="flex min-h-0 flex-1 flex-wrap xl:h-[calc(100vh-56px)] xl:flex-nowrap">
+      <Chat detail={d} shot={shot} />
+      <section aria-label="Shot" className="flex min-w-0 flex-[999_1_620px] flex-col">
+        {shot ? (
+          <ShotPane key={shot.id} detail={d} shot={shot} onPick={(id) => setShot(projectId, id)} />
+        ) : (
+          <div className="flex flex-1 items-center justify-center p-8">
+            <p className="m-0 max-w-md text-center text-[17px] text-muted">
+              No shots yet. Ask the Director to break the story into shots.
+            </p>
+          </div>
+        )}
+        <Strip detail={d} current={shot?.id} onPick={(id) => setShot(projectId, id)} />
+      </section>
+    </main>
+  );
+}
+
+const tokens = (n: number) =>
+  n >= 1_000_000
+    ? `${(n / 1_000_000).toFixed(1)}M`
+    : n >= 1000
+      ? `${Math.round(n / 1000)}k`
+      : String(n);
+const runtime = (s: number) =>
+  s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
+
+// ---------- Chat ----------
+
+function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
+  const pid = detail.project.id;
+  const qc = useQueryClient();
+  const history = useQuery({ queryKey: ['chat', pid], queryFn: () => api.chatHistory(pid) });
+  const llm = useQuery({ queryKey: ['llm'], queryFn: api.llmSettings });
+  const [draft, setDraft] = useState('');
+  const [live, setLive] = useState<Live | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [modelOpen, setModelOpen] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['chat', pid] });
+    void qc.invalidateQueries({ queryKey: ['project', pid] });
+  };
+  const onEvent = (e: ChatEvent) => {
+    setLive((l) => {
+      if (!l) return l;
+      if (e.type === 'text') return { ...l, reply: l.reply + e.text };
+      if (e.type === 'step') return { ...l, steps: [...l.steps, e.step] };
+      if (e.type === 'proposal') return { ...l, proposals: [...l.proposals, e.proposal] };
+      return l;
+    });
+    if (e.type === 'shots_changed') void qc.invalidateQueries({ queryKey: ['project', pid] });
+    if (e.type === 'error') setError(new Error(e.message));
+  };
+  const run = async (body: { text: string; shot_id?: string } | null, user: string) => {
+    setError(null);
+    setLive({ user, reply: '', steps: [], proposals: [] });
+    try {
+      await streamChat(pid, body, onEvent);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setLive(null);
+      refresh();
+    }
+  };
+  // Pick up a turn that was running when this page opened.
+  const reattached = useRef(false);
+  useEffect(() => {
+    if (history.data?.running && !live && !reattached.current) {
+      reattached.current = true;
+      void run(null, '');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history.data?.running]);
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+  }, [history.data, live]);
+
+  const send = (text: string) => {
+    const t = text.trim();
+    if (!t || live) return;
+    setDraft('');
+    void run({ text: t, shot_id: shot?.id }, t);
+  };
+  const setModel = useMutation({
+    mutationFn: (model: string) => api.setLlmSettings({ model }),
+    onSuccess: (v) => {
+      qc.setQueryData(['llm'], v);
+      setModelOpen(false);
+    },
+  });
+  const modelName = LLM_MODELS.find((m) => m.id === llm.data?.model)?.label ?? llm.data?.model;
+  const chips = shot
+    ? [
+        `Write the prompt for ${shot.code}`,
+        `Check ${shot.code} for continuity`,
+        'Plan the next shots',
+      ]
+    : ['Break the story into shots'];
+
+  return (
+    <section
+      aria-label="Director chat"
+      className="flex max-w-full min-w-0 flex-[1_1_380px] flex-col border-r border-line bg-[#1b1d2c] xl:flex-[0_0_392px]"
+    >
+      <div className="relative flex items-center justify-between gap-3 border-b border-line px-5 py-3">
+        <h2 className="m-0 text-[15px] font-medium">Director</h2>
+        <button
+          type="button"
+          aria-expanded={modelOpen}
+          onClick={() => setModelOpen((o) => !o)}
+          className="inline-flex min-h-11 items-center gap-2 px-1 text-[13px] text-muted"
+        >
+          {modelName ?? 'Cloud model'}
+          <svg aria-hidden="true" width="10" height="6" viewBox="0 0 10 6">
+            <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+        </button>
+        {modelOpen && (
+          <div className="absolute top-14 right-4 z-10 flex w-[300px] flex-col gap-0.5 rounded-lg bg-[#2b2d3d] p-2 shadow-[0_0_0_1px_#595d6c,0_16px_40px_rgba(0,0,0,0.55)]">
+            {LLM_MODELS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={llm.data?.model === m.id}
+                onClick={() => setModel.mutate(m.id)}
+                className={`flex flex-col items-start rounded-md px-3 py-2.5 text-left text-sm font-medium ${llm.data?.model === m.id ? 'bg-accent/15' : 'hover:bg-white/5'}`}
+              >
+                {m.label}
+              </button>
+            ))}
+            <Link to="/settings" hash="llm" className="px-3 py-2 text-[13px]">
+              More in Settings
+            </Link>
+          </div>
+        )}
+      </div>
+
+      <div
+        ref={scroller}
+        className="flex min-h-[360px] flex-[1_1_0] flex-col gap-5 overflow-y-auto p-5"
+        aria-live="polite"
+      >
+        {history.data?.turns.length === 0 && !live && (
+          <p className="m-0 text-muted">
+            Tell the Director what you want. It reads the story and the storyboard, adds shots,
+            writes prompts and suggests changes you can accept or keep.
+          </p>
+        )}
+        {history.data?.turns.map((t) => (
+          <Turn key={t.turn_id} turn={t} pid={pid} />
+        ))}
+        {live && (
+          <Turn
+            pid={pid}
+            live
+            turn={{
+              turn_id: 'live',
+              user: live.user,
+              shot_id: null,
+              reply: live.reply,
+              steps: live.steps,
+              proposals: live.proposals,
+              note: null,
+              created_at: '',
+              compacted: false,
+            }}
+          />
+        )}
+        <ErrorText error={error ?? history.error} />
+      </div>
+
+      <div className="flex flex-col gap-2.5 border-t border-line px-5 pt-3.5 pb-5">
+        <div className="flex flex-wrap gap-2">
+          {!live &&
+            chips.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => send(c)}
+                className="min-h-9 rounded-lg border border-line px-3 text-[13px] text-[#cfd3e5]"
+              >
+                {c}
+              </button>
+            ))}
+        </div>
+        <div className="flex flex-col gap-1 rounded-[14px] border border-[#75798c] bg-ground px-3.5 pt-3 pb-2">
+          <label htmlFor="say" className="text-[13px] text-muted">
+            {shot ? `About ${shot.code}, ${shot.title}` : `About ${detail.project.name}`}
+          </label>
+          <textarea
+            id="say"
+            rows={2}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                send(draft);
+              }
+            }}
+            placeholder="Tell the Director what to change"
+            className="w-full resize-none border-0 bg-transparent p-0 text-[15px] leading-normal text-ink outline-offset-4"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] text-faint">
+              {history.data && history.data.tokens.input > 0
+                ? `${tokens(history.data.tokens.input)} tokens in, ${tokens(history.data.tokens.output)} out so far`
+                : ''}
+            </span>
+            {live ? (
+              <button type="button" className={btnQuiet} onClick={() => api.cancelChat(pid)}>
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={!draft.trim()}
+                onClick={() => send(draft)}
+              >
+                Send
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Turn({ turn, pid, live }: { turn: ChatTurn; pid: string; live?: boolean }) {
+  return (
+    <div className={`flex flex-col gap-2.5 ${turn.compacted ? 'opacity-60' : ''}`}>
+      {turn.user && (
+        <p className="m-0 max-w-[88%] self-end rounded-[14px_14px_4px_14px] bg-[#423a6a] px-3.5 py-2.5 [overflow-wrap:anywhere]">
+          {turn.user}
+        </p>
+      )}
+      {turn.steps.length > 0 && (
+        <p className="m-0 text-[13px] text-muted">
+          {turn.steps.map((s, i) => (
+            <span key={i} className={s.ok ? '' : 'text-faint'}>
+              {i ? ' · ' : ''}
+              {s.label}
+            </span>
+          ))}
+        </p>
+      )}
+      {(turn.reply || live) && (
+        <p className="m-0 whitespace-pre-wrap">{turn.reply || (live ? 'Thinking…' : '')}</p>
+      )}
+      {turn.proposals.map((p) => (
+        <ProposalCard key={p.id} p={p} pid={pid} />
+      ))}
+      {turn.note && <p className="m-0 text-sm text-warn">{turn.note}</p>}
+    </div>
+  );
+}
+
+const FIELD_LABEL: Record<string, string> = {
+  title: 'Title',
+  description: 'What happens',
+  duration_s: 'Length',
+  part: 'Part',
+};
+
+function show(p: Proposal, side: 'before' | 'after'): string {
+  const v = p[side];
+  if (p.kind === 'set_prompt') {
+    const t = joinPromptSections(v.prompt_sections as Record<string, string> | null);
+    return t.length > 600 ? `${t.slice(0, 600)}…` : t;
+  }
+  if (p.kind === 'set_refs') {
+    const r = v as { pictures: string[]; voices: string[] };
+    return [
+      r.pictures.join(', ') || 'No pictures',
+      r.voices.length ? `Voices: ${r.voices.join(', ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('. ');
+  }
+  return Object.entries(v)
+    .map(
+      ([k, x]) =>
+        `${Object.keys(v).length > 1 ? `${FIELD_LABEL[k] ?? k}: ` : ''}${k === 'duration_s' ? `${String(x)} s` : String(x)}`,
+    )
+    .join('\n');
+}
+
+function ProposalCard({ p, pid }: { p: Proposal; pid: string }) {
+  const qc = useQueryClient();
+  const decide = useMutation({
+    mutationFn: (accept: boolean) => api.decideProposal(pid, p.id, accept),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['chat', pid] });
+      void qc.invalidateQueries({ queryKey: ['project', pid] });
+    },
+  });
+  const render = useMutation({
+    mutationFn: () => api.submitShot(p.shot_id),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['project', pid] }),
+  });
+  const mark = {
+    pending: ['Suggested', 'text-accent'],
+    accepted: ['Accepted', 'text-accent-soft'],
+    declined: ['Not used', 'text-faint'],
+    stale: ['Out of date', 'text-warn'],
+  }[p.status];
+  const what = { revise_shot: '', set_refs: ', refs', set_prompt: ', prompt' }[p.kind];
+  return (
+    <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-[#232532] p-3.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm font-medium">
+          {p.shot_code}
+          {what}
+        </span>
+        <span className={`text-[13px] ${mark[1]}`}>{mark[0]}</span>
+      </div>
+      {p.reason && <p className="m-0 text-[13px] text-muted">{p.reason}</p>}
+      {p.status !== 'accepted' && (
+        <p className="m-0 text-sm whitespace-pre-wrap text-faint line-through decoration-[#75798c]">
+          {show(p, 'before') || '(empty)'}
+        </p>
+      )}
+      <p className="m-0 text-sm whitespace-pre-wrap">{show(p, 'after')}</p>
+      {p.status === 'pending' && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={btnQuiet}
+            disabled={decide.isPending}
+            onClick={() => decide.mutate(true)}
+          >
+            Accept change
+          </button>
+          <button
+            type="button"
+            className={btnLink}
+            disabled={decide.isPending}
+            onClick={() => decide.mutate(false)}
+          >
+            Keep mine
+          </button>
+        </div>
+      )}
+      {p.status === 'accepted' && (
+        <div>
+          <button
+            type="button"
+            className={btnQuiet}
+            disabled={render.isPending || render.isSuccess}
+            onClick={() => render.mutate()}
+          >
+            {render.isSuccess ? `${p.shot_code} is queued` : `Render ${p.shot_code}`}
+          </button>
+        </div>
+      )}
+      <ErrorText error={decide.error ?? render.error} />
+    </div>
+  );
+}
+
+// ---------- Shot pane ----------
+
+function ShotPane({
+  detail,
+  shot,
+  onPick,
+}: {
+  detail: ProjectDetail;
+  shot: Shot;
+  onPick: (id: string) => void;
+}) {
+  const qc = useQueryClient();
+  const pid = detail.project.id;
+  const i = detail.shots.findIndex((s) => s.id === shot.id);
+  const [desc, setDesc] = useState(shot.description);
+  const [picking, setPicking] = useState(false);
+  const takes = useQuery({ queryKey: ['takes', shot.id], queryFn: () => api.takes(shot.id) });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['project', pid] });
+    void qc.invalidateQueries({ queryKey: ['takes', shot.id] });
+  };
+  const save = useMutation({
+    mutationFn: (description: string) =>
+      api.patchShot(shot.id, { expected_revision: shot.revision, description }),
+    onSettled: refresh,
+  });
+  const refs = useMutation({
+    mutationFn: (next: { asset_id: string; role: 'picture' | 'voice' }[]) =>
+      api.setMaterials(shot.id, { expected_revision: shot.revision, refs: next }),
+    onSettled: refresh,
+  });
+  const submit = useMutation({ mutationFn: () => api.submitShot(shot.id), onSettled: refresh });
+
+  const pictures = shot.refs.filter((r) => r.role === 'picture');
+  const voices = shot.refs.filter((r) => r.role === 'voice');
+  const take = takes.data?.[0];
+  const clip = take?.outputs.find((o) => o.mime.startsWith('video/')) ?? take?.outputs[0];
+  const busy = shot.status === 'queued' || shot.status === 'running';
+  const prompt = joinPromptSections(shot.prompt_sections);
+  const checks = [
+    [shot.duration_s >= 4 && shot.duration_s <= 15, `${shot.duration_s} s, within H3’s 4 to 15`],
+    [
+      pictures.length > 0,
+      pictures.length ? `${pictures.length} of ${MAX_PICTURES} pictures` : 'No picture refs yet',
+    ],
+    [
+      !voices.length || pictures.length > 0,
+      voices.length ? `${voices.length} of ${MAX_VOICES} voices` : 'No voices',
+    ],
+    [
+      !!prompt,
+      prompt
+        ? `Prompt written, ${prompt.length.toLocaleString()} characters`
+        : 'No prompt yet, the description is sent',
+    ],
+    [prompt.length <= 7000, 'Under H3’s 7,000 characters'],
+  ] as const;
+
+  const toggle = (asset_id: string, role: 'picture' | 'voice') => {
+    const on = shot.refs.some((r) => r.asset_id === asset_id);
+    const next = on
+      ? shot.refs.filter((r) => r.asset_id !== asset_id)
+      : [...shot.refs, { asset_id, role }];
+    refs.mutate(next.map((r) => ({ asset_id: r.asset_id, role: r.role })));
+  };
+
+  return (
+    <div className="flex flex-1 flex-wrap gap-6 px-6 pt-5 pb-4">
+      <div className="flex min-w-0 flex-[999_1_440px] flex-col gap-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <div className="flex items-baseline gap-3">
+            <h1 className="m-0 text-2xl font-medium tracking-tight">{shot.title}</h1>
+            <span className="text-sm text-muted">{shot.code}</span>
+          </div>
+          <div className="flex">
+            <button
+              type="button"
+              aria-label="Previous shot"
+              disabled={i <= 0}
+              onClick={() => onPick(detail.shots[i - 1]!.id)}
+              className={`${btnLink} w-11 px-0`}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              aria-label="Next shot"
+              disabled={i >= detail.shots.length - 1}
+              onClick={() => onPick(detail.shots[i + 1]!.id)}
+              className={`${btnLink} w-11 px-0`}
+            >
+              ›
+            </button>
+          </div>
+        </div>
+        <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#262837]">
+          {clip ? (
+            <video
+              key={clip.url}
+              src={clip.url}
+              controls
+              className="absolute inset-0 h-full w-full object-cover"
+              aria-label={`Latest take of ${shot.code}`}
+            />
+          ) : (
+            <p className="absolute inset-0 m-0 flex items-center justify-center text-muted">
+              {busy ? 'Rendering on a pod' : 'Not rendered yet'}
+            </p>
+          )}
+          {busy && (
+            <div className="absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-surface">
+              <div className="h-full w-[30%] animate-[sweep_1.8s_ease-in-out_infinite] bg-accent motion-reduce:w-full motion-reduce:animate-none" />
+            </div>
+          )}
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="happens" className="text-[13px] text-muted">
+            What happens. Edit it here, or ask the Director.
+          </label>
+          <textarea
+            id="happens"
+            rows={3}
+            value={desc}
+            onChange={(e) => setDesc(e.target.value)}
+            onBlur={() => desc !== shot.description && save.mutate(desc)}
+            className="w-full resize-y rounded-lg border border-transparent bg-[#232532] px-3.5 py-3 text-base leading-normal text-ink"
+          />
+          <ErrorText error={save.error} />
+        </div>
+      </div>
+
+      <aside
+        aria-label="References and checks"
+        className="flex min-w-0 flex-[1_1_280px] flex-col gap-3.5"
+      >
+        <div className="flex min-h-11 items-center justify-between">
+          <h2 className="m-0 text-[15px] font-medium">References</h2>
+          <button
+            type="button"
+            aria-expanded={picking}
+            onClick={() => setPicking((x) => !x)}
+            className={`${btnLink} px-0`}
+          >
+            {picking ? 'Done' : 'Add or remove'}
+          </button>
+        </div>
+        {picking ? (
+          <div className="flex max-h-[560px] min-h-[200px] flex-col gap-0.5 overflow-y-auto">
+            {detail.assets.map((a) => {
+              const role = a.kind === 'voice' ? 'voice' : 'picture';
+              const on = shot.refs.some((r) => r.asset_id === a.asset_id);
+              const full =
+                !on &&
+                (role === 'voice' ? voices.length >= MAX_VOICES : pictures.length >= MAX_PICTURES);
+              return (
+                <label
+                  key={a.asset_id}
+                  className={`flex min-h-13 cursor-pointer items-center gap-3 rounded-md py-1 pr-2 pl-1 ${on ? 'bg-accent/10' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    disabled={full || refs.isPending}
+                    onChange={() => toggle(a.asset_id, role)}
+                    className="ml-1.5 h-[18px] w-[18px] accent-accent"
+                  />
+                  {role === 'voice' ? (
+                    <VoiceIcon />
+                  ) : (
+                    <img src={a.url} alt="" className="h-9 w-16 rounded object-cover" />
+                  )}
+                  <span className="text-sm">
+                    {a.name}
+                    <br />
+                    <span className="text-xs text-muted">{a.kind}</span>
+                  </span>
+                </label>
+              );
+            })}
+            <p className="m-0 text-[13px] text-muted">
+              Up to {MAX_PICTURES} pictures and {MAX_VOICES} voices, in the order they load.
+            </p>
+            <Link to="/library/build" className={btnQuiet}>
+              Build something new
+            </Link>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-x-2.5 gap-y-3">
+              {pictures.map((r, n) => (
+                <figure key={r.asset_id} className="m-0 flex flex-col gap-1">
+                  <img src={r.url} alt="" className="aspect-video w-full rounded object-cover" />
+                  <figcaption className="text-[13px]">
+                    {r.name}
+                    <br />
+                    <span className="text-faint">Picture {n + 1}</span>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+            {voices.map((v, n) => (
+              <div key={v.asset_id} className="flex items-center gap-2.5 text-[13px]">
+                <span>{v.name}</span>
+                <span className="ml-auto text-faint">Voice {n + 1}</span>
+              </div>
+            ))}
+            <div className="flex flex-col gap-2 border-t border-line pt-3.5">
+              <h2 className="m-0 text-[15px] font-medium">Before it renders</h2>
+              {checks.map(([ok, text]) => (
+                <div
+                  key={text}
+                  className={`flex gap-2 text-[13px] ${ok ? 'text-accent' : 'text-warn'}`}
+                >
+                  <span aria-hidden="true">{ok ? '✓' : '!'}</span>
+                  <span>{text}</span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        <ErrorText error={refs.error ?? submit.error} />
+        <div className="mt-auto flex flex-col gap-2">
+          <button
+            type="button"
+            className={btnPrimary}
+            disabled={busy || submit.isPending}
+            onClick={() => submit.mutate()}
+          >
+            {busy
+              ? shot.status === 'queued'
+                ? 'Waiting for a pod'
+                : 'Rendering'
+              : take
+                ? 'Render another take'
+                : 'Render this shot'}
+          </button>
+          <Link to="/direct/$shotId/takes" params={{ shotId: shot.id }} className={btnQuiet}>
+            {takes.data?.length
+              ? `See ${takes.data.length} ${takes.data.length === 1 ? 'take' : 'takes'}`
+              : 'Takes and prompt'}
+          </Link>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+// ---------- Filmstrip ----------
+
+function Strip({
+  detail,
+  current,
+  onPick,
+}: {
+  detail: ProjectDetail;
+  current?: string;
+  onPick: (id: string) => void;
+}) {
+  const parts = useMemo(() => {
+    const out: { name: string; shots: Shot[] }[] = [];
+    for (const s of detail.shots) {
+      const last = out.at(-1);
+      if (last && last.name === s.part) last.shots.push(s);
+      else out.push({ name: s.part, shots: [s] });
+    }
+    return out;
+  }, [detail.shots]);
+  const rendered = detail.shots.filter((s) => s.status === 'succeeded').length;
+  const total = detail.shots.reduce((a, s) => a + s.duration_s, 0);
+  return (
+    <div className="flex flex-col gap-2.5 border-t border-line bg-[#1b1d2c] pt-3 pb-3.5">
+      <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1 px-6">
+        <h2 className="m-0 text-[15px] font-medium">{detail.project.name}</h2>
+        <span className="text-[13px] text-muted">
+          {detail.shots.length} {detail.shots.length === 1 ? 'shot' : 'shots'}, {runtime(total)},{' '}
+          {rendered} rendered. Outlined frames are planned, filled ones are rendered.
+        </span>
+      </div>
+      <div className="flex gap-4.5 overflow-x-auto px-6 pt-1 pb-2.5">
+        {parts.map((p, n) => (
+          <div key={n} className="flex flex-none flex-col gap-1.5">
+            <span className="text-[13px] whitespace-nowrap text-muted">{p.name || 'No part'}</span>
+            <div className="flex gap-[3px]">
+              {p.shots.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-pressed={s.id === current}
+                  aria-label={`${s.code}, ${s.title}, ${s.duration_s} seconds`}
+                  onClick={() => onPick(s.id)}
+                  style={{ width: `${Math.max(36, s.duration_s * 9)}px` }}
+                  className="flex flex-none flex-col gap-1.5 text-left"
+                >
+                  <span
+                    className={`block h-14 w-full rounded ${s.status === 'succeeded' ? 'bg-accent/60' : s.status === 'queued' || s.status === 'running' ? 'bg-accent/25' : 'border border-muted/50'} ${s.id === current ? 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]' : ''}`}
+                  />
+                  <span className="text-xs text-muted">{s.code}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
