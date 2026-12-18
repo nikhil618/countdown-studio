@@ -3,6 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
   ChatBody,
+  ShotAssistBody,
+  WritePromptBody,
   type ChatEvent,
   ActivatePromptBody,
   PatchLlmSettings,
@@ -27,6 +29,7 @@ import {
   isRunning,
   startTurn,
 } from '../llm/director.js';
+import { analyzeStory, assistShot, writeShotPrompt } from '../llm/jobs.js';
 import { acceptProposal, declineProposal } from '../llm/proposals.js';
 import { conflict } from '../lib/http.js';
 import {
@@ -173,4 +176,16 @@ export async function llmRoutes(
     const p = parse(ProposalId, req.params);
     return declineProposal(db, p.id, p.pid);
   });
+
+  // ---------- One-off jobs ----------
+
+  app.post('/projects/:id/story-analysis', async (req) =>
+    analyzeStory(deps, parse(ProjectId, req.params).id),
+  );
+  app.post('/shots/:id/assist', async (req) =>
+    assistShot(deps, parse(ProjectId, req.params).id, parse(ShotAssistBody, req.body).request),
+  );
+  app.post('/shots/:id/write-prompt', async (req) =>
+    writeShotPrompt(deps, parse(ProjectId, req.params).id, parse(WritePromptBody, req.body).notes),
+  );
 }

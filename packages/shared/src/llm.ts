@@ -189,3 +189,28 @@ export type ChatEvent =
   | { type: 'shots_changed' }
   | { type: 'done'; note: string | null }
   | { type: 'error'; message: string };
+
+// ---------- One-off model jobs ----------
+
+export const StoryAnalysis = z.object({
+  parts: z.array(z.object({ title: z.string(), summary: z.string() })),
+  needs: z.array(
+    z.object({
+      name: z.string(),
+      kind: z.enum(['character', 'scene', 'prop', 'voice']),
+      /** The library asset it matches, by exact name, or null when it must be built. */
+      library_name: z.string().nullable(),
+      description: z.string(),
+    }),
+  ),
+});
+export type StoryAnalysis = z.infer<typeof StoryAnalysis>;
+
+export const ShotAssistBody = z.object({ request: z.string().trim().min(1).max(4000) });
+export const ShotAssistResult = z.object({ description: z.string() });
+
+export const WritePromptBody = z.object({ notes: z.string().max(4000).default('') });
+export const WritePromptResult = z.object({
+  prompt_sections: z.record(z.string(), z.string()),
+  chars: z.number().int(),
+});

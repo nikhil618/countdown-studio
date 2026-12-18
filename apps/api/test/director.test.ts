@@ -263,3 +263,64 @@ describe('director', () => {
     expect(c.map((b) => b.type)).toEqual(['tool_result', 'text']);
   });
 });
+
+describe('model jobs', () => {
+  it('analyzes the story, assists a shot and writes a prompt', async () => {
+    const fake = fakeLlm((p) => {
+      const sys = p.system as string;
+      if (sys.startsWith('Read this story'))
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                parts: [{ title: 'Opening', summary: 'Kai wakes.' }],
+                needs: [
+                  { name: 'Kai', kind: 'character', library_name: null, description: 'A boy.' },
+                ],
+              }),
+            },
+          ],
+        };
+      if (sys.startsWith('Change shot'))
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ description: 'Kai sprints.' }) }],
+        };
+      if (sys.startsWith('You write MiniMax'))
+        return { content: [{ type: 'text', text: JSON.stringify(SECTIONS) }] };
+      return { content: [], stop_reason: 'refusal' };
+    });
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const a = await inject('POST', `/api/projects/${id}/story-analysis`);
+    expect(a.json().needs[0].name).toBe('Kai');
+    const shot = Shot.parse(
+      (
+        await inject('POST', `/api/projects/${id}/shots`, {
+          request_id: 'x',
+          shots: [{ title: 'Kai runs', duration_s: 6 }],
+        })
+      ).json().shots[0],
+    );
+    const as = await inject('POST', `/api/shots/${shot.id}/assist`, { request: 'faster' });
+    expect(as.json()).toEqual({ description: 'Kai sprints.' });
+    expect(fake.requests[1]!.system).toContain('Asked: faster');
+    const w = await inject('POST', `/api/shots/${shot.id}/write-prompt`, {});
+    expect(w.json().prompt_sections).toEqual(SECTIONS);
+    expect(w.json().chars).toBeGreaterThan(50);
+
+    await inject('PUT', '/api/director/model', { small_model: 'claude-haiku-5-5' });
+    await inject('POST', `/api/shots/${shot.id}/assist`, { request: 'x' });
+    const last = fake.requests.at(-1)!;
+    expect(last.model).toBe('claude-haiku-5-5');
+    expect(last.fallbacks).toBeUndefined();
+  });
+
+  it('reports a missing key without calling out', async () => {
+    app = await makeApp();
+    const id = await project();
+    const r = await inject('POST', `/api/projects/${id}/story-analysis`);
+    expect(r.statusCode).toBe(502);
+    expect(r.json().detail.message).toContain('ANTHROPIC_API_KEY is not set');
+  });
+});
