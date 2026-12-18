@@ -1,0 +1,166 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import fastifyMultipart from '@fastify/multipart';
+
+export const SAMPLE_GRAPH = {
+  '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'model.safetensors' } },
+  '2': {
+    class_type: 'CLIPTextEncode',
+    inputs: { text: 'a cat', clip: ['1', 1] },
+    _meta: { title: 'Positive' },
+  },
+  '3': {
+    class_type: 'CLIPTextEncode',
+    inputs: { text: 'blurry', clip: ['1', 1] },
+    _meta: { title: 'Negative' },
+  },
+  '4': {
+    class_type: 'EmptyHunyuanLatentVideo',
+    inputs: { width: 848, height: 480, length: 73, batch_size: 1 },
+  },
+  '5': {
+    class_type: 'KSampler',
+    inputs: {
+      seed: 1,
+      model: ['1', 0],
+      positive: ['2', 0],
+      negative: ['3', 0],
+      latent_image: ['4', 0],
+    },
+  },
+  '6': { class_type: 'LoadImage', inputs: { image: 'ref.png' }, _meta: { title: 'Start frame' } },
+  '7': { class_type: 'StartFrameEncode', inputs: { image: ['6', 0], latent: ['5', 0] } },
+  '8': { class_type: 'SaveVideo', inputs: { video: ['7', 0], filename_prefix: 'studio' } },
+};
+
+export type FakeComfy = {
+  url: string;
+  close: () => Promise<void>;
+  prompts: {
+    id: string;
+    graph: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+  }[];
+  uploads: string[];
+  /** Polls of /history before a prompt finishes. */
+  pollsToFinish: number;
+  /** Make the next prompt fail on the pod. */
+  failNext: boolean;
+  interrupted: number;
+  classes: string[];
+  models: string[];
+};
+
+export const CLIP = Buffer.from('fake mp4 bytes');
+
+export async function startFakeComfy(opts: { password?: string } = {}): Promise<FakeComfy> {
+  const app: FastifyInstance = Fastify();
+  await app.register(fastifyMultipart);
+  const state: FakeComfy = {
+    url: '',
+    close: () => app.close(),
+    prompts: [],
+    uploads: [],
+    pollsToFinish: 1,
+    failNext: false,
+    interrupted: 0,
+    classes: Object.values(SAMPLE_GRAPH).map((n) => n.class_type),
+    models: ['model.safetensors'],
+  };
+  const polls = new Map<string, number>();
+  const failing = new Set<string>();
+
+  app.addHook('onRequest', async (req, reply) => {
+    if (!opts.password) return;
+    const want = 'Basic ' + Buffer.from(`studio:${opts.password}`).toString('base64');
+    if (req.headers.authorization !== want) return reply.status(401).send('no');
+  });
+
+  app.get('/system_stats', async () => ({
+    system: { comfyui_version: '0.3.0' },
+    devices: [{ name: 'cuda:0 NVIDIA H100 80GB HBM3 : cudaMallocAsync', vram_total: 1 }],
+  }));
+  app.get('/object_info', async () =>
+    Object.fromEntries(
+      state.classes.map((c) => [
+        c,
+        {
+          input: { required: c === 'CheckpointLoaderSimple' ? { ckpt_name: [state.models] } : {} },
+        },
+      ]),
+    ),
+  );
+  app.post('/upload/image', async (req) => {
+    let name = '';
+    let subfolder = '';
+    for await (const part of req.parts()) {
+      if (part.type === 'file') {
+        name = part.filename;
+        await part.toBuffer();
+      } else if (part.fieldname === 'subfolder') subfolder = String(part.value);
+    }
+    state.uploads.push(`${subfolder}/${name}`);
+    return { name, subfolder, type: 'input' };
+  });
+  app.post('/prompt', async (req) => {
+    const body = req.body as { prompt: FakeComfy['prompts'][number]['graph'] };
+    const id = `p${state.prompts.length + 1}`;
+    state.prompts.push({ id, graph: body.prompt });
+    polls.set(id, 0);
+    if (state.failNext) {
+      failing.add(id);
+      state.failNext = false;
+    }
+    return { prompt_id: id, number: state.prompts.length, node_errors: {} };
+  });
+  app.get('/history/:id', async (req) => {
+    const id = (req.params as { id: string }).id;
+    if (!polls.has(id)) return {};
+    const n = polls.get(id)! + 1;
+    polls.set(id, n);
+    if (n <= state.pollsToFinish) return {};
+    if (failing.has(id)) {
+      return {
+        [id]: {
+          status: {
+            status_str: 'error',
+            completed: false,
+            messages: [
+              [
+                'execution_error',
+                { node_id: '5', node_type: 'KSampler', exception_message: 'CUDA out of memory' },
+              ],
+            ],
+          },
+          outputs: {},
+        },
+      };
+    }
+    return {
+      [id]: {
+        status: { status_str: 'success', completed: true, messages: [] },
+        outputs: {
+          '8': {
+            images: [{ filename: `studio_${id}.mp4`, subfolder: '', type: 'output' }],
+            animated: [true],
+          },
+        },
+      },
+    };
+  });
+  app.get('/queue', async () => ({
+    queue_running: [...polls.entries()]
+      .filter(([, n]) => n <= state.pollsToFinish)
+      .map(([id], i) => [i, id]),
+    queue_pending: [],
+  }));
+  app.post('/queue', async () => ({}));
+  app.post('/interrupt', async () => {
+    state.interrupted++;
+    return {};
+  });
+  app.get('/view', async (_req, reply) => reply.type('video/mp4').send(CLIP));
+
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const addr = app.server.address() as { port: number };
+  state.url = `http://127.0.0.1:${addr.port}`;
+  return state;
+}

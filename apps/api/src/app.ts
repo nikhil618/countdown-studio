@@ -1,0 +1,91 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
+import fastifyStatic from '@fastify/static';
+import type { HealthResponse } from '@studio/shared';
+import fastifyMultipart from '@fastify/multipart';
+import type { Config } from './config.js';
+import { openDb, type Db } from './db/index.js';
+import { BlobStore } from './lib/blobs.js';
+import { HttpError } from './lib/http.js';
+import { fileRoutes } from './routes/files.js';
+import { libraryRoutes } from './routes/library.js';
+import { projectRoutes } from './routes/projects.js';
+import { renderRoutes } from './routes/render.js';
+import { Dispatcher, type DispatcherOptions } from './render/dispatcher.js';
+import { podCounts } from './store/pods.js';
+import { syncBuiltins } from './store/workflows.js';
+
+export const VERSION = '0.0.0';
+
+/** Largest upload accepted (images and voice references). */
+export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+export async function buildApp(
+  config: Config,
+  deps: { db?: Db; dispatcher?: DispatcherOptions & { autostart?: boolean } } = {},
+): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: { level: config.logLevel },
+  });
+  const db = deps.db ?? openDb(path.join(config.dataDir, 'studio.db'));
+  const blobs = new BlobStore(path.join(config.dataDir, 'blobs'));
+  syncBuiltins(db, config.builtinWorkflowsDir, (m) => app.log.warn(m));
+  const dispatcher = new Dispatcher(db, blobs, app.log, deps.dispatcher);
+  if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => dispatcher.start());
+  app.decorate('dispatcher', dispatcher);
+  app.addHook('onClose', async () => {
+    await dispatcher.stop();
+    if (!deps.db) db.$client.close();
+  });
+
+  app.setErrorHandler((err: FastifyError | HttpError, _req, reply) => {
+    if (err instanceof HttpError) return reply.status(err.statusCode).send({ detail: err.detail });
+    const status = err.statusCode ?? 500;
+    if (status >= 500) app.log.error(err);
+    return reply
+      .status(status)
+      .send({ detail: status >= 500 ? 'Internal server error' : err.message });
+  });
+
+  await app.register(fastifyMultipart, {
+    limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 20 },
+  });
+
+  await app.register(
+    async (api) => {
+      api.get('/health', async (): Promise<HealthResponse> => ({
+        ok: true,
+        service: 'countdown-studio',
+        version: VERSION,
+        uptime_s: process.uptime(),
+        pods: podCounts(db),
+      }));
+      await api.register(projectRoutes, { db });
+      await api.register(libraryRoutes, { db, blobs });
+      await api.register(fileRoutes, { db, blobs });
+      await api.register(renderRoutes, { db, dispatcher });
+    },
+    { prefix: '/api' },
+  );
+
+  // Serve the built web app at `/`, with client-side routes falling back to index.html.
+  const webDist = config.webDist ?? path.resolve(import.meta.dirname, '../../web/dist');
+  if (existsSync(path.join(webDist, 'index.html'))) {
+    await app.register(fastifyStatic, { root: webDist, wildcard: false });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.method === 'GET' && !req.url.startsWith('/api/')) return reply.sendFile('index.html');
+      return reply.status(404).send({ detail: 'Not found' });
+    });
+  } else {
+    app.setNotFoundHandler((_req, reply) => reply.status(404).send({ detail: 'Not found' }));
+  }
+
+  return app;
+}
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    dispatcher: Dispatcher;
+  }
+}

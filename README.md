@@ -1,1 +1,151 @@
-# countdown-studio
+# Countdown Studio
+
+A local studio for directing AI video. A cloud LLM (the Director) turns a story into shots,
+and the shots render on your own ComfyUI workflows running on rented RunPod GPUs. Everything
+except the rendering and the LLM calls stays on your machine.
+
+Plans: [build plan](docs/plans/build-plan-cloud-gpu-harness.md) ·
+[API shortlist](docs/plans/lean-api-cloud-gpu-harness.md)
+
+## Layout
+
+| Folder              | What it is                                                             |
+| ------------------- | ---------------------------------------------------------------------- |
+| `apps/api`          | Fastify server: the `/api` routes, and serves the built web app at `/` |
+| `apps/web`          | React + Vite single-page app (TanStack Router and Query, Tailwind)     |
+| `packages/shared`   | zod schemas shared by the API and the web app                          |
+| `workflows/builtin` | Built-in ComfyUI workflows (read-only in the studio)                   |
+| `docs/plans`        | The build plan and API shortlist                                       |
+
+## Local installation
+
+### 1. Install the tools
+
+You need **Git**, **Node.js 22** and **pnpm 10**.
+
+| OS      | Node 22                                                                                                                                                                                           |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows | Installer from [nodejs.org](https://nodejs.org) (22 LTS), or `winget install OpenJS.NodeJS.LTS`, or [nvm-windows](https://github.com/coreybutler/nvm-windows) then `nvm install 22 && nvm use 22` |
+| macOS   | `brew install node@22`, or `nvm install` in the repo (reads `.nvmrc`)                                                                                                                             |
+| Linux   | `nvm install` in the repo (reads `.nvmrc`), or your distro's Node 22 package                                                                                                                      |
+
+Then turn on pnpm (it ships with Node through Corepack):
+
+```bash
+corepack enable
+node -v    # v22.x
+pnpm -v    # 10.x
+```
+
+On Windows, run `corepack enable` in a terminal opened **as Administrator** once.
+
+### 2. Get the code and install dependencies
+
+```bash
+git clone https://github.com/nikhil618/countdown-studio.git
+cd countdown-studio
+pnpm install
+```
+
+`pnpm install` downloads a prebuilt SQLite driver (`better-sqlite3`) for Windows x64, macOS
+and Linux. If it ever has to compile one instead and fails, install the C++ build tools
+(Windows: "Desktop development with C++" from Visual Studio Build Tools; macOS:
+`xcode-select --install`; Linux: `build-essential` and `python3`) and run `pnpm install` again.
+
+### 3. Create your `.env`
+
+```bash
+cp .env.example .env            # macOS / Linux
+Copy-Item .env.example .env     # Windows PowerShell
+```
+
+Open `.env` and fill in what you have. It is git-ignored and never leaves your machine.
+
+| Variable                | What it is                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------ |
+| `HOST`, `PORT`          | Where the studio listens. Default `127.0.0.1:8790`                                   |
+| `DATA_DIR`              | Database, library files and finished clips. Default `./data`, inside `apps/api/`     |
+| `LOG_LEVEL`             | `info` by default; `debug` for more detail                                           |
+| `ANTHROPIC_API_KEY`     | Key for the Director (milestone 3). Leave empty until then                           |
+| `POD_1_PASSWORD`, …     | One variable per pod password or token. Any name works, for example `POD_2_PASSWORD` |
+| `BUILTIN_WORKFLOWS_DIR` | Optional. Another folder of built-in workflows                                       |
+
+Use an absolute `DATA_DIR` (for example `D:\Studio\data`) to keep your data outside the repo.
+After changing `.env`, restart the studio.
+
+### 4. Run it
+
+For day-to-day use, build once and run a single process:
+
+```bash
+pnpm build
+pnpm start
+```
+
+Then open <http://127.0.0.1:8790>. Run `pnpm build` again after pulling new code.
+
+For working on the code, run the dev servers with live reload instead:
+
+```bash
+pnpm dev
+```
+
+The web app is on <http://localhost:5173> (it forwards `/api` to the API on port 8790).
+
+## Setting up
+
+### Add a RunPod pod
+
+1. Start a pod in RunPod with ComfyUI on it and port **8188** exposed over HTTP.
+2. Copy its address, for example `https://<pod id>-8188.proxy.runpod.net`.
+3. Put the pod's password (or token) in `.env` under a name of your choice, for example
+   `POD_1_PASSWORD=...`, and restart the studio.
+4. In the studio, open **Settings → Pods**, paste the address, pick how the pod signs in
+   (user name and password, token, or none), type the variable **name** (`POD_1_PASSWORD`),
+   and click **Add pod**. Optionally set its dollars an hour to see costs.
+5. Click **Check**. The pod should show **Working**, and the check lists any nodes or models
+   your workflows need that the pod is missing.
+
+The studio never stores or shows the password itself, only the variable's name.
+
+### Add your ComfyUI workflows
+
+1. In ComfyUI, open your workflow and use **Workflow → Export (API)**. The regular save file
+   is refused.
+2. In the studio, open **Workflows**, pick the purpose (Shot video, Character, Scene or Prop)
+   and click **Upload a custom workflow**.
+3. Check the table of where each thing goes (prompt, size, frames, seed, pictures, audio,
+   finished clip). The studio guesses from the node names; fix any row that is wrong.
+4. Click **Run a test render**. When it comes back, click **Make default for …**.
+
+To ship a workflow with the studio for everyone, put it in `workflows/builtin/` instead.
+The file format is in [workflows/builtin/README.md](workflows/builtin/README.md).
+
+### Render a shot
+
+Create a project, add shots, then submit a shot (`POST /api/shots/:id/submit`; the Direct and
+Render screens arrive in later milestones). Clips are saved under `DATA_DIR` as soon as the
+pod finishes.
+
+## Troubleshooting
+
+| You see                       | Try                                                                                    |
+| ----------------------------- | -------------------------------------------------------------------------------------- |
+| `Password not in .env`        | The variable name on the pod doesn't exist in `.env`, or the studio wasn't restarted   |
+| `Password refused`            | The value in `.env` is wrong, or the pod uses a different sign-in (token vs user name) |
+| `Not answering`               | The pod is stopped or still starting. It rejoins by itself once it answers             |
+| "This is a ComfyUI save file" | Export the workflow again with **Export (API)**                                        |
+| Port 8790 in use              | Set another `PORT` in `.env`                                                           |
+| Blank page after `pnpm start` | Run `pnpm build` first; the API serves the built web app                               |
+
+## Checks
+
+```bash
+pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
+```
+
+## Secrets
+
+Pod passwords and API keys live only in `.env`. A pod is registered with the **name** of its
+password variable (for example `POD_1_PASSWORD`); the value is read when needed and is never
+stored in the database or returned by the API.

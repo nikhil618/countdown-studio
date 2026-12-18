@@ -1,0 +1,292 @@
+import { createHash } from 'node:crypto';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import type {
+  AssetKind,
+  CreateShotsBody,
+  PatchShotBody,
+  Shot,
+  ShotMaterialsBody,
+  ShotStatus,
+} from '@studio/shared';
+import type { Db } from '../db/index.js';
+import {
+  assets,
+  assetVersions,
+  idempotency,
+  projectAssets,
+  projects,
+  shotRefs,
+  shots,
+} from '../db/schema.js';
+import { badRequest, conflict, notFound, now } from '../lib/http.js';
+import { newId } from '../lib/ids.js';
+import { codesFor } from './codes.js';
+import { fileUrl } from './library.js';
+import { touch } from './projects.js';
+
+type ShotRow = typeof shots.$inferSelect;
+
+/** Every shot of a project, in order, with codes and resolved refs. */
+export function shotDtos(db: Db, projectId: string): Shot[] {
+  const rows = db
+    .select()
+    .from(shots)
+    .where(eq(shots.projectId, projectId))
+    .orderBy(asc(shots.position))
+    .all();
+  if (rows.length === 0) return [];
+  const codes = codesFor(rows);
+  const refs = db
+    .select({ ref: shotRefs, asset: assets, pin: projectAssets, version: assetVersions })
+    .from(shotRefs)
+    .innerJoin(assets, eq(assets.id, shotRefs.assetId))
+    .leftJoin(
+      projectAssets,
+      and(eq(projectAssets.assetId, shotRefs.assetId), eq(projectAssets.projectId, projectId)),
+    )
+    .innerJoin(
+      assetVersions,
+      and(
+        eq(assetVersions.assetId, shotRefs.assetId),
+        // Refs resolve to the version the project pins (unpinning is refused while used).
+        eq(assetVersions.version, projectAssets.version),
+      ),
+    )
+    .where(
+      inArray(
+        shotRefs.shotId,
+        rows.map((r) => r.id),
+      ),
+    )
+    .orderBy(asc(shotRefs.position))
+    .all();
+  return rows.map((r) =>
+    toDto(
+      r,
+      codes.get(r.id)!,
+      refs.filter((x) => x.ref.shotId === r.id),
+    ),
+  );
+}
+
+function toDto(
+  r: ShotRow,
+  code: string,
+  refs: {
+    ref: typeof shotRefs.$inferSelect;
+    asset: typeof assets.$inferSelect;
+    version: typeof assetVersions.$inferSelect;
+  }[],
+): Shot {
+  return {
+    id: r.id,
+    project_id: r.projectId,
+    code,
+    position: r.position,
+    part: r.part,
+    title: r.title,
+    description: r.description,
+    duration_s: r.durationS,
+    status: r.status as ShotStatus,
+    prompt_sections: r.promptSections ?? null,
+    refs: refs.map((x) => ({
+      asset_id: x.asset.id,
+      role: x.ref.role as 'picture' | 'voice',
+      name: x.asset.name,
+      kind: x.asset.kind as AssetKind,
+      version: x.version.version,
+      url: fileUrl(x.version.sha256),
+    })),
+    revision: r.revision,
+    created_at: r.createdAt,
+    updated_at: r.updatedAt,
+  };
+}
+
+function shotRow(db: Db, id: string): ShotRow {
+  const r = db.select().from(shots).where(eq(shots.id, id)).get();
+  if (!r) throw notFound('Shot');
+  return r;
+}
+
+export function getShot(db: Db, id: string): Shot {
+  const r = shotRow(db, id);
+  return shotDtos(db, r.projectId).find((s) => s.id === id)!;
+}
+
+function checkRevision(r: ShotRow, expected: number) {
+  if (r.revision !== expected) {
+    throw conflict({
+      code: 'STALE_REVISION',
+      message: 'The shot changed since you loaded it.',
+      revision: r.revision,
+    });
+  }
+}
+
+/** Renumbers positions 0..n-1 in the given order. */
+function writeOrder(db: Db, ids: string[]) {
+  ids.forEach((id, i) => db.update(shots).set({ position: i }).where(eq(shots.id, id)).run());
+}
+
+function orderedIds(db: Db, projectId: string): string[] {
+  return db
+    .select({ id: shots.id })
+    .from(shots)
+    .where(eq(shots.projectId, projectId))
+    .orderBy(asc(shots.position))
+    .all()
+    .map((r) => r.id);
+}
+
+/**
+ * Creates one or more shots. Idempotent on `request_id`: repeating the same request returns
+ * the same shots; reusing the id with different input is a 409.
+ */
+export function createShots(
+  db: Db,
+  projectId: string,
+  body: CreateShotsBody & {
+    shots: { part: string; title: string; description: string; duration_s: number }[];
+  },
+) {
+  const key = `${projectId}:shots:${body.request_id}`;
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify({ a: body.after_shot_id ?? null, s: body.shots }))
+    .digest('hex');
+  const ids = db.transaction((tx) => {
+    const prior = tx.select().from(idempotency).where(eq(idempotency.key, key)).get();
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) {
+        throw conflict({
+          code: 'REQUEST_ID_REUSED',
+          message: 'This request_id was used with different input.',
+        });
+      }
+      return { ids: prior.response as string[], deduplicated: true };
+    }
+    if (!tx.select().from(projects).where(eq(projects.id, projectId)).get())
+      throw notFound('Project');
+    const order = orderedIds(tx as unknown as Db, projectId);
+    let at = order.length;
+    if (body.after_shot_id) {
+      const i = order.indexOf(body.after_shot_id);
+      if (i < 0) throw badRequest('after_shot_id is not a shot in this project');
+      at = i + 1;
+    }
+    const t = now();
+    const created = body.shots.map((s) => {
+      const id = newId('shot');
+      tx.insert(shots)
+        .values({
+          id,
+          projectId,
+          position: 0,
+          part: s.part,
+          title: s.title,
+          description: s.description,
+          durationS: s.duration_s,
+          createdAt: t,
+          updatedAt: t,
+        })
+        .run();
+      return id;
+    });
+    order.splice(at, 0, ...created);
+    writeOrder(tx as unknown as Db, order);
+    tx.insert(idempotency).values({ key, fingerprint, response: created, createdAt: t }).run();
+    touch(tx as unknown as Db, projectId);
+    return { ids: created, deduplicated: false };
+  });
+  const all = shotDtos(db, projectId);
+  return {
+    shots: ids.ids.map((id) => all.find((s) => s.id === id)!),
+    deduplicated: ids.deduplicated,
+  };
+}
+
+export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
+  db.transaction((tx) => {
+    const r = shotRow(tx as unknown as Db, id);
+    checkRevision(r, body.expected_revision);
+    tx.update(shots)
+      .set({
+        ...(body.part !== undefined && { part: body.part }),
+        ...(body.title !== undefined && { title: body.title }),
+        ...(body.description !== undefined && { description: body.description }),
+        ...(body.duration_s !== undefined && { durationS: body.duration_s }),
+        ...(body.status !== undefined && { status: body.status }),
+        ...(body.prompt_sections !== undefined && { promptSections: body.prompt_sections }),
+        revision: r.revision + 1,
+        updatedAt: now(),
+      })
+      .where(eq(shots.id, id))
+      .run();
+    if (body.position !== undefined) {
+      const order = orderedIds(tx as unknown as Db, r.projectId).filter((x) => x !== id);
+      order.splice(Math.min(body.position, order.length), 0, id);
+      writeOrder(tx as unknown as Db, order);
+    }
+    touch(tx as unknown as Db, r.projectId);
+  });
+  return getShot(db, id);
+}
+
+export function deleteShot(db: Db, id: string, expectedRevision: number) {
+  db.transaction((tx) => {
+    const r = shotRow(tx as unknown as Db, id);
+    checkRevision(r, expectedRevision);
+    tx.delete(shots).where(eq(shots.id, id)).run();
+    writeOrder(tx as unknown as Db, orderedIds(tx as unknown as Db, r.projectId));
+    touch(tx as unknown as Db, r.projectId);
+  });
+}
+
+/** Replaces a shot's ordered refs. Every asset must already be brought into the project. */
+export function setMaterials(db: Db, id: string, body: ShotMaterialsBody): Shot {
+  db.transaction((tx) => {
+    const r = shotRow(tx as unknown as Db, id);
+    checkRevision(r, body.expected_revision);
+    const ids = [...new Set(body.refs.map((x) => x.asset_id))];
+    if (ids.length) {
+      const pinned = tx
+        .select({ id: projectAssets.assetId, kind: assets.kind })
+        .from(projectAssets)
+        .innerJoin(assets, eq(assets.id, projectAssets.assetId))
+        .where(and(eq(projectAssets.projectId, r.projectId), inArray(projectAssets.assetId, ids)))
+        .all();
+      const missing = ids.filter((x) => !pinned.some((p) => p.id === x));
+      if (missing.length) {
+        throw badRequest({
+          code: 'ASSET_NOT_IN_PROJECT',
+          message: 'Bring these assets into the project first.',
+          asset_ids: missing,
+        });
+      }
+      for (const ref of body.refs) {
+        const isVoice = pinned.find((p) => p.id === ref.asset_id)!.kind === 'voice';
+        if (isVoice !== (ref.role === 'voice')) {
+          throw badRequest({
+            code: 'ROLE_MISMATCH',
+            message: 'Voice assets use the voice role; everything else is a picture.',
+            asset_id: ref.asset_id,
+          });
+        }
+      }
+    }
+    tx.delete(shotRefs).where(eq(shotRefs.shotId, id)).run();
+    if (body.refs.length) {
+      tx.insert(shotRefs)
+        .values(
+          body.refs.map((x, i) => ({ shotId: id, position: i, assetId: x.asset_id, role: x.role })),
+        )
+        .run();
+    }
+    tx.update(shots)
+      .set({ revision: r.revision + 1, updatedAt: now() })
+      .where(eq(shots.id, id))
+      .run();
+    touch(tx as unknown as Db, r.projectId);
+  });
+  return getShot(db, id);
+}
