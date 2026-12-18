@@ -46,3 +46,12 @@
     transform: translateX(350%);
   }
 }
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

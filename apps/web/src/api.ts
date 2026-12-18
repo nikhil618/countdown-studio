@@ -18,6 +18,7 @@ import {
   WorkflowDetail,
   WorkflowFamily,
   type CreatePodBody,
+  type JobStatus,
   type CreateWorkflowBody,
   type PatchPodBody,
   type SubmitShotBody,
@@ -160,13 +161,24 @@ export const api = {
     }),
 
   job: (id: string) => call('GET', `/api/jobs/${id}`, Job),
-  jobs: (q: { project_id?: string; shot_id?: string } = {}) => {
+  jobs: (
+    q: {
+      project_id?: string;
+      shot_id?: string;
+      status?: JobStatus;
+      active?: 'true';
+      limit?: string;
+    } = {},
+  ) => {
     const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]);
     return call('GET', `/api/jobs${qs.size ? `?${qs}` : ''}`, z.array(Job));
   },
   submitShot: (shotId: string, body: SubmitShotBody = {}) =>
     call('POST', `/api/shots/${shotId}/submit`, Job, body),
   cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),
+  /** Render on the pod named, or on any pod but its current one. */
+  moveJob: (id: string, pod_id: string | null = null) =>
+    call('POST', `/api/jobs/${id}/move`, Job, { pod_id }),
   noteJob: (id: string, note: string) => call('PATCH', `/api/jobs/${id}`, Job, { note }),
 
   llmSettings: () => call('GET', '/api/director/model', LlmSettingsView),

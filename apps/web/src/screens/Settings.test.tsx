@@ -30,6 +30,8 @@ const pod = {
   gpu: null,
   active_jobs: 0,
   checks: null,
+  files_cached: 0,
+  down_since: null,
   created_at: t,
 };
 const mapping = {

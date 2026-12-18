@@ -1,5 +1,6 @@
 // Dev helper: the whole studio with a scripted model and a fake pod, for checking screens.
 // Run: pnpm --filter @studio/api exec tsx test/run-demo.ts  (API on 8790)
+// DEMO_POOL=1 adds two more pods and a dozen shots in flight; pod 3 goes away mid-render.
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -175,7 +176,7 @@ const app = await buildApp(
     PORT: '8790',
     BUILTIN_WORKFLOWS_DIR: '/nonexistent',
   }),
-  { llm: () => fake.client, dispatcher: { tickMs: 500 } },
+  { llm: () => fake.client, dispatcher: { tickMs: 500, lostAfterMs: 5000, downPingMs: 2000 } },
 );
 await app.listen({ port: 8790, host: '127.0.0.1' });
 const call = async (method: string, url: string, payload?: unknown) =>
@@ -230,4 +231,52 @@ await app.inject({
   payload: body,
   headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
 });
+
+if (process.env.DEMO_POOL) {
+  const kai = (await call('GET', `/library?project_id=${proj.project.id}`)) as { id: string }[];
+  pod.pollsToFinish = 24;
+  for (const i of [2, 3]) {
+    const extra = await startFakeComfy();
+    extra.pollsToFinish = i === 2 ? 18 : 30;
+    await call('POST', '/pods', {
+      name: `H100 #${i}`,
+      url: extra.url,
+      auth: 'none',
+      max_concurrent: 2,
+      hourly_rate: 2.99,
+    });
+    // Pod 3 stops answering partway through its first render.
+    if (i === 3) setTimeout(() => (extra.down = true), 9000);
+  }
+  const titles = [
+    'The stalk',
+    'The grab',
+    'Into the sewer',
+    'At the tear',
+    'The late shift',
+    'The trunk wakes',
+    'The needle moves',
+    'The Voice',
+    'Past the red line',
+    'Face to face',
+    'The sand rises',
+    'Taking its time',
+  ];
+  const made = await call('POST', `/projects/${proj.project.id}/shots`, {
+    request_id: 'demo-pool',
+    shots: titles.map((title, i) => ({
+      part: `Part ${Math.floor(i / 3) + 1}`,
+      title,
+      description: `${title}. Kai in the rain-soaked city.`,
+      duration_s: 6 + (i % 5),
+    })),
+  });
+  for (const s of made.shots as { id: string; revision: number }[]) {
+    await call('PUT', `/shots/${s.id}/materials`, {
+      expected_revision: s.revision,
+      refs: [{ asset_id: kai[0]!.id, role: 'picture' }],
+    });
+    await call('POST', `/shots/${s.id}/submit`, {});
+  }
+}
 console.log(JSON.stringify({ project: proj.project.id }));
