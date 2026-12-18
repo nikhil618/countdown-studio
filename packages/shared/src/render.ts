@@ -208,7 +208,7 @@ export const SetWorkflowDefaultBody = z.object({
 
 // ---------- Jobs ----------
 
-export const JobKind = z.enum(['shot_video', 'test']);
+export const JobKind = z.enum(['shot_video', 'test', 'asset_look', 'asset_view']);
 export const JobStatus = z.enum([
   'queued',
   'uploading',

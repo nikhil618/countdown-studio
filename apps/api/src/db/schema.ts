@@ -65,6 +65,11 @@ export const assetVersions = sqliteTable(
       .references(() => blobs.sha256),
     filename: text('filename').notNull(),
     createdAt: text('created_at').notNull(),
+    /** Extra views made by the asset builder: front, side and so on. */
+    views: text('views', { mode: 'json' })
+      .notNull()
+      .default([])
+      .$type<{ name: string; sha256: string }[]>(),
   },
   (t) => [
     primaryKey({ columns: [t.assetId, t.version] }),
@@ -268,3 +273,28 @@ export const proposals = sqliteTable(
   },
   (t) => [index('proposals_project').on(t.projectId, t.status)],
 );
+
+export const assetBuilds = sqliteTable('asset_builds', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  name: text('name').notNull().default(''),
+  exactWords: text('exact_words').notNull().default(''),
+  editAssetId: text('edit_asset_id').references(() => assets.id, { onDelete: 'set null' }),
+  /** Anthropic messages, exactly as sent and received. */
+  messages: text('messages', { mode: 'json' }).notNull().$type<unknown[]>(),
+  /** The chat as shown. */
+  log: text('log', { mode: 'json' })
+    .notNull()
+    .$type<{ you: boolean; text: string; round?: number }[]>(),
+  rounds: text('rounds', { mode: 'json' })
+    .notNull()
+    .$type<{ note: string; prompt: string; job_ids: string[] }[]>(),
+  look: text('look', { mode: 'json' }).$type<{ job_id: string; prompt: string } | null>(),
+  views: text('views', { mode: 'json' })
+    .notNull()
+    .$type<{ name: string; job_id: string; accepted: boolean }[]>(),
+  savedAssetId: text('saved_asset_id').references(() => assets.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});

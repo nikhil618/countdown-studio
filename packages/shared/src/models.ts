@@ -13,6 +13,7 @@ export const AssetVersion = z.object({
   bytes: z.number().int().nonnegative(),
   url: z.string(),
   created_at: z.string(),
+  views: z.array(z.object({ name: z.string(), url: z.string() })).default([]),
 });
 export type AssetVersion = z.infer<typeof AssetVersion>;
 

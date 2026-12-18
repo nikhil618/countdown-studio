@@ -207,4 +207,23 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX proposals_project ON proposals(project_id, status);
   `,
+  `
+  ALTER TABLE asset_versions ADD COLUMN views TEXT NOT NULL DEFAULT '[]';
+  CREATE TABLE asset_builds (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    exact_words TEXT NOT NULL DEFAULT '',
+    edit_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+    messages TEXT NOT NULL DEFAULT '[]',
+    log TEXT NOT NULL DEFAULT '[]',
+    rounds TEXT NOT NULL DEFAULT '[]',
+    look TEXT,
+    views TEXT NOT NULL DEFAULT '[]',
+    saved_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];

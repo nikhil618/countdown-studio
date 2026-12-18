@@ -9,6 +9,7 @@ export const LLM_MODELS = [
 ] as const;
 
 export const LlmEffort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+export type LlmEffort = z.infer<typeof LlmEffort>;
 
 export const LlmSettings = z.object({
   provider: z.literal('anthropic').default('anthropic'),
@@ -214,3 +215,76 @@ export const WritePromptResult = z.object({
   prompt_sections: z.record(z.string(), z.string()),
   chars: z.number().int(),
 });
+
+// ---------- Asset builder ----------
+
+export const BuildKind = z.enum(['character', 'scene', 'prop']);
+export type BuildKind = z.infer<typeof BuildKind>;
+
+/** Views made once a look is accepted, so H3 keeps the asset the same in every shot. */
+export const BUILD_VIEWS: Record<BuildKind, { name: string; ask: string }[]> = {
+  character: [
+    { name: 'Front', ask: 'full body, seen from the front' },
+    { name: 'Side', ask: 'full body, seen from the side' },
+    { name: 'Back', ask: 'full body, seen from behind' },
+    { name: 'Face', ask: 'a close-up of the face, looking at the camera' },
+  ],
+  prop: [
+    { name: 'Front', ask: 'seen from the front' },
+    { name: 'Back', ask: 'seen from the back' },
+    { name: 'In a hand, for size', ask: 'held in a hand, to show its size' },
+    { name: 'Close detail', ask: 'a close-up of its surface detail' },
+  ],
+  scene: [
+    { name: 'Wide', ask: 'a wide view of the whole place' },
+    { name: 'From the other side', ask: 'the same place seen from the opposite side' },
+    { name: 'Where people stand', ask: 'at eye level, where people would stand' },
+    { name: 'Close detail', ask: 'a close-up of a telling detail of the place' },
+  ],
+};
+
+export const BuildPicture = z.object({
+  job_id: z.string(),
+  status: z.enum(['making', 'ready', 'failed']),
+  url: z.string().nullable(),
+  error: z.string().nullable(),
+});
+export type BuildPicture = z.infer<typeof BuildPicture>;
+
+export const AssetBuild = z.object({
+  id: z.string(),
+  project_id: z.string().nullable(),
+  kind: BuildKind,
+  name: z.string(),
+  exact_words: z.string(),
+  edit_asset_id: z.string().nullable(),
+  chat: z.array(
+    z.object({ you: z.boolean(), text: z.string(), round: z.number().int().optional() }),
+  ),
+  rounds: z.array(
+    z.object({ note: z.string(), prompt: z.string(), options: z.array(BuildPicture) }),
+  ),
+  look: BuildPicture.extend({ prompt: z.string() }).nullable(),
+  views: z.array(BuildPicture.extend({ name: z.string(), accepted: z.boolean() })),
+  saved_asset_id: z.string().nullable(),
+  running: z.boolean(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type AssetBuild = z.infer<typeof AssetBuild>;
+
+export const CreateBuildBody = z.object({
+  kind: BuildKind,
+  name: z.string().trim().max(200).default(''),
+  project_id: z.string().optional(),
+  /** Make a new version of this library asset. */
+  edit_asset_id: z.string().optional(),
+});
+export const BuildMessageBody = z.object({ text: z.string().trim().min(1).max(20_000) });
+export const PatchBuildBody = z.object({
+  name: z.string().trim().max(200).optional(),
+  exact_words: z.string().max(10_000).optional(),
+});
+export const AcceptLookBody = z.object({ job_id: z.string() });
+export const RetryViewBody = z.object({ note: z.string().max(2000).default('') });
+export const SaveBuildBody = z.object({ add_to_project: z.boolean().default(true) });

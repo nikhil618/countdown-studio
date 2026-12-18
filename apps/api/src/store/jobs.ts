@@ -319,3 +319,42 @@ export function cancelableJob(db: Db, id: string): JobRow {
   }
   return r;
 }
+
+/** Queues one picture from an image workflow, for the asset builder. */
+export function queueImageJob(
+  db: Db,
+  o: {
+    workflowId: string;
+    kind: 'asset_look' | 'asset_view';
+    projectId: string | null;
+    prompt: string;
+    pictures: FileRef[];
+    size?: { width: number; height: number };
+  },
+): string {
+  const w = loadWorkflow(db, o.workflowId);
+  const problems = checkMapping(w.mapping, w.graph, 'image');
+  if (problems.length) {
+    throw badRequest({ code: 'MAPPING_INCOMPLETE', message: problems.join('. '), problems });
+  }
+  const id = newId('job');
+  const size = o.size ?? { width: 1024, height: 1024 };
+  db.insert(jobs)
+    .values({
+      id,
+      kind: o.kind,
+      projectId: o.projectId,
+      workflowId: o.workflowId,
+      status: 'queued',
+      seed: newSeed(),
+      width: size.width,
+      height: size.height,
+      frames: null,
+      prompt: o.prompt,
+      inputs: { pictures: o.pictures.slice(0, w.mapping.pictures.length), audios: [] },
+      outputs: [],
+      createdAt: now(),
+    })
+    .run();
+  return id;
+}

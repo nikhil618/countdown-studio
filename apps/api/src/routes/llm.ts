@@ -2,6 +2,12 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  AcceptLookBody,
+  BuildMessageBody,
+  CreateBuildBody,
+  PatchBuildBody,
+  RetryViewBody,
+  SaveBuildBody,
   ChatBody,
   ShotAssistBody,
   WritePromptBody,
@@ -29,6 +35,18 @@ import {
   isRunning,
   startTurn,
 } from '../llm/director.js';
+import {
+  acceptLook,
+  acceptViews,
+  builderMessage,
+  createBuild,
+  dropLook,
+  getBuild,
+  listBuilds,
+  patchBuild,
+  remakeView,
+  saveBuild,
+} from '../llm/builder.js';
 import { analyzeStory, assistShot, writeShotPrompt } from '../llm/jobs.js';
 import { acceptProposal, declineProposal } from '../llm/proposals.js';
 import { conflict } from '../lib/http.js';
@@ -187,5 +205,36 @@ export async function llmRoutes(
   );
   app.post('/shots/:id/write-prompt', async (req) =>
     writeShotPrompt(deps, parse(ProjectId, req.params).id, parse(WritePromptBody, req.body).notes),
+  );
+
+  // ---------- Asset builder ----------
+
+  const BuildId = z.object({ id: z.string() });
+  const ViewId = z.object({ id: z.string(), name: z.string() });
+  app.get('/asset-builds', async (req) => listBuilds(db, parse(Q, req.query).project_id));
+  app.post('/asset-builds', async (req, reply) =>
+    reply.status(201).send(createBuild(db, parse(CreateBuildBody, req.body))),
+  );
+  app.get('/asset-builds/:id', async (req) => getBuild(db, parse(BuildId, req.params).id));
+  app.patch('/asset-builds/:id', async (req) =>
+    patchBuild(db, parse(BuildId, req.params).id, parse(PatchBuildBody, req.body)),
+  );
+  app.post('/asset-builds/:id/messages', async (req) =>
+    builderMessage(deps, parse(BuildId, req.params).id, parse(BuildMessageBody, req.body).text),
+  );
+  app.post('/asset-builds/:id/look', async (req) =>
+    acceptLook(deps, parse(BuildId, req.params).id, parse(AcceptLookBody, req.body).job_id),
+  );
+  app.delete('/asset-builds/:id/look', async (req) => dropLook(db, parse(BuildId, req.params).id));
+  app.post('/asset-builds/:id/views/:name/retry', async (req) => {
+    const p = parse(ViewId, req.params);
+    return remakeView(deps, p.id, p.name, parse(RetryViewBody, req.body).note);
+  });
+  app.post('/asset-builds/:id/views/:name/accept', async (req) => {
+    const p = parse(ViewId, req.params);
+    return acceptViews(db, p.id, p.name === 'all' ? 'all' : [p.name]);
+  });
+  app.post('/asset-builds/:id/save', async (req) =>
+    saveBuild(db, parse(BuildId, req.params).id, parse(SaveBuildBody, req.body).add_to_project),
   );
 }
