@@ -178,4 +178,33 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX llm_calls_project ON llm_calls(project_id);
   CREATE INDEX llm_calls_prompt ON llm_calls(purpose, prompt_version);
   `,
+  `
+  CREATE TABLE chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    shot_id TEXT REFERENCES shots(id) ON DELETE SET NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX chat_messages_project ON chat_messages(project_id, id);
+  CREATE TABLE proposals (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    shot_id TEXT NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    before TEXT NOT NULL,
+    after TEXT NOT NULL,
+    base_revision INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    reported INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+  );
+  CREATE INDEX proposals_project ON proposals(project_id, status);
+  `,
 ];

@@ -33,7 +33,9 @@ export function modelFor(s: LlmSettings, purpose: PromptPurpose): string {
   return small && s.small_model !== 'same' ? s.small_model : s.model;
 }
 
-export class LlmNotConfigured extends Error {}
+export class LlmNotConfigured extends Error {
+  override name = 'LlmNotConfigured';
+}
 
 /**
  * An Anthropic client. With a key name set, the key comes from that .env variable; with none,

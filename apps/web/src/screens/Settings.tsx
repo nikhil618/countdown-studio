@@ -194,7 +194,10 @@ function CloudModel() {
               {test.isPending ? 'Testing…' : 'Test the connection'}
             </button>
             {test.data && (
-              <p role="status" className={`m-0 text-sm ${test.data.ok ? 'text-accent-soft' : 'text-warn'}`}>
+              <p
+                role="status"
+                className={`m-0 text-sm ${test.data.ok ? 'text-accent-soft' : 'text-warn'}`}
+              >
                 {test.data.message}
               </p>
             )}

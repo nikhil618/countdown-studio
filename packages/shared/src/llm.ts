@@ -120,3 +120,72 @@ export function joinPromptSections(sections: Record<string, string> | null): str
   }
   return parts.join('\n\n');
 }
+
+// ---------- Director chat ----------
+
+export const ProposalKind = z.enum(['revise_shot', 'set_refs', 'set_prompt']);
+export type ProposalKind = z.infer<typeof ProposalKind>;
+export const ProposalStatus = z.enum(['pending', 'accepted', 'declined', 'stale']);
+
+/** A change the Director suggests to a shot the filmmaker already has. */
+export const Proposal = z.object({
+  id: z.string(),
+  shot_id: z.string(),
+  shot_code: z.string(),
+  turn_id: z.string(),
+  kind: ProposalKind,
+  reason: z.string(),
+  /** The fields as they were when proposed, and the Director's version. */
+  before: z.record(z.string(), z.unknown()),
+  after: z.record(z.string(), z.unknown()),
+  status: ProposalStatus,
+  created_at: z.string(),
+  decided_at: z.string().nullable(),
+});
+export type Proposal = z.infer<typeof Proposal>;
+
+export const ChatStep = z.object({
+  tool: z.string(),
+  label: z.string(),
+  ok: z.boolean(),
+});
+export type ChatStep = z.infer<typeof ChatStep>;
+
+/** One turn of the chat as shown: what the filmmaker said and what the Director did. */
+export const ChatTurn = z.object({
+  turn_id: z.string(),
+  user: z.string(),
+  shot_id: z.string().nullable(),
+  reply: z.string(),
+  steps: z.array(ChatStep),
+  proposals: z.array(Proposal),
+  /** Set when the turn ended badly: refused, cut off, cancelled or failed. */
+  note: z.string().nullable(),
+  created_at: z.string(),
+  /** Older turns the model now sees only as a summary. */
+  compacted: z.boolean(),
+});
+export type ChatTurn = z.infer<typeof ChatTurn>;
+
+export const ChatHistory = z.object({
+  turns: z.array(ChatTurn),
+  running: z.boolean(),
+  tokens: z.object({ input: z.number(), output: z.number() }),
+});
+export type ChatHistory = z.infer<typeof ChatHistory>;
+
+export const ChatBody = z.object({
+  text: z.string().trim().min(1).max(50_000),
+  /** The shot on screen, if any. */
+  shot_id: z.string().optional(),
+});
+
+/** Server-sent events from POST /projects/:id/chat/stream. */
+export type ChatEvent =
+  | { type: 'turn'; turn_id: string }
+  | { type: 'text'; text: string }
+  | { type: 'step'; step: ChatStep }
+  | { type: 'proposal'; proposal: Proposal }
+  | { type: 'shots_changed' }
+  | { type: 'done'; note: string | null }
+  | { type: 'error'; message: string };

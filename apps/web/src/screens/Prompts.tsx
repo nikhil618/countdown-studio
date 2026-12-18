@@ -204,7 +204,8 @@ function Editor({
           </label>
           {preview.data?.unknown.length ? (
             <p role="alert" className="m-0 text-sm text-warn">
-              Not a variable this job knows: {preview.data.unknown.map((u) => `{{${u}}}`).join(', ')}
+              Not a variable this job knows:{' '}
+              {preview.data.unknown.map((u) => `{{${u}}}`).join(', ')}
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
@@ -264,11 +265,7 @@ function Editor({
           >
             {preview.data?.pieces.map((p, i) =>
               p.variable ? (
-                <mark
-                  key={i}
-                  title={`{{${p.variable}}}`}
-                  className="rounded bg-accent/15 text-ink"
-                >
+                <mark key={i} title={`{{${p.variable}}}`} className="rounded bg-accent/15 text-ink">
                   {p.text || `(${p.variable} is empty)`}
                 </mark>
               ) : (

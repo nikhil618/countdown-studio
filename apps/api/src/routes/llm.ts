@@ -2,6 +2,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  ChatBody,
+  type ChatEvent,
   ActivatePromptBody,
   PatchLlmSettings,
   PreviewPromptBody,
@@ -18,6 +20,16 @@ import {
   type ClientFactory,
 } from '../llm/settings.js';
 import {
+  chatHistory,
+  cancelTurn,
+  compactChat,
+  currentRun,
+  isRunning,
+  startTurn,
+} from '../llm/director.js';
+import { acceptProposal, declineProposal } from '../llm/proposals.js';
+import { conflict } from '../lib/http.js';
+import {
   activatePrompt,
   buildVars,
   fill,
@@ -30,8 +42,15 @@ import {
 const P = z.object({ purpose: PromptPurpose });
 const Q = z.object({ project_id: z.string().optional() });
 
-export async function llmRoutes(app: FastifyInstance, opts: { db: Db; llm: ClientFactory }) {
+const ProjectId = z.object({ id: z.string() });
+const ProposalId = z.object({ id: z.string(), pid: z.string() });
+
+export async function llmRoutes(
+  app: FastifyInstance,
+  opts: { db: Db; llm: ClientFactory; kick: () => void },
+) {
   const { db } = opts;
+  const deps = { db, llm: opts.llm, kick: opts.kick };
 
   app.get('/director/model', async () => llmSettingsView(db));
   app.put('/director/model', async (req) => setLlmSettings(db, parse(PatchLlmSettings, req.body)));
@@ -87,5 +106,71 @@ export async function llmRoutes(app: FastifyInstance, opts: { db: Db; llm: Clien
       buildVars(db, { projectId: b.project_id, shotId: b.shot_id }),
     );
     return { pieces, unknown };
+  });
+
+  // ---------- Director chat ----------
+
+  /** Streams a run's events as server-sent events until its turn ends. */
+  const pipe = (
+    run: NonNullable<ReturnType<typeof currentRun>>,
+    req: import('fastify').FastifyRequest,
+    reply: import('fastify').FastifyReply,
+  ) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    });
+    const send = (e: ChatEvent) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+    let open = true;
+    const listener = (e: ChatEvent) => {
+      if (!open) return;
+      send(e);
+      if (e.type === 'done' || e.type === 'error') {
+        open = false;
+        run.listeners.delete(listener);
+        res.end();
+      }
+    };
+    for (const e of run.events) listener(e);
+    if (open) run.listeners.add(listener);
+    req.raw.on('close', () => {
+      open = false;
+      run.listeners.delete(listener);
+    });
+  };
+
+  /** Sends a message to the Director. The turn keeps running if the connection drops. */
+  app.post('/projects/:id/chat/stream', async (req, reply) => {
+    const { id } = parse(ProjectId, req.params);
+    const b = parse(ChatBody, req.body);
+    const run = startTurn(deps, id, b.text, b.shot_id);
+    pipe(run, req, reply);
+  });
+  /** Reattaches to a running turn; 204 when nothing is running. */
+  app.get('/projects/:id/chat/stream', async (req, reply) => {
+    const run = currentRun(parse(ProjectId, req.params).id);
+    if (!run) return reply.status(204).send();
+    pipe(run, req, reply);
+  });
+  app.get('/projects/:id/chat/history', async (req) =>
+    chatHistory(db, parse(ProjectId, req.params).id),
+  );
+  app.post('/projects/:id/chat/cancel', async (req) => cancelTurn(parse(ProjectId, req.params).id));
+  app.post('/projects/:id/chat/compact', async (req) => {
+    const { id } = parse(ProjectId, req.params);
+    if (isRunning(id))
+      throw conflict({ code: 'CHAT_BUSY', message: 'Wait for the Director to finish.' });
+    return compactChat(deps, id);
+  });
+  app.post('/projects/:id/chat/proposals/:pid/accept', async (req) => {
+    const p = parse(ProposalId, req.params);
+    return acceptProposal(db, p.id, p.pid);
+  });
+  app.post('/projects/:id/chat/proposals/:pid/decline', async (req) => {
+    const p = parse(ProposalId, req.params);
+    return declineProposal(db, p.id, p.pid);
   });
 }

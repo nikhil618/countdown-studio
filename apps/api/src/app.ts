@@ -75,7 +75,7 @@ export async function buildApp(
       await api.register(libraryRoutes, { db, blobs });
       await api.register(fileRoutes, { db, blobs });
       await api.register(renderRoutes, { db, dispatcher });
-      await api.register(llmRoutes, { db, llm });
+      await api.register(llmRoutes, { db, llm, kick: () => void dispatcher.tick() });
     },
     { prefix: '/api' },
   );

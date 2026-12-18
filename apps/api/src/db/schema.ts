@@ -225,3 +225,46 @@ export const llmCalls = sqliteTable('llm_calls', {
   cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
   createdAt: text('created_at').notNull(),
 });
+
+export const chatMessages = sqliteTable(
+  'chat_messages',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    turnId: text('turn_id').notNull(),
+    /** user, assistant, or summary (a compacted stretch of older chat). */
+    role: text('role').notNull(),
+    /** Anthropic content blocks, exactly as sent or received. */
+    content: text('content', { mode: 'json' }).notNull().$type<unknown[]>(),
+    shotId: text('shot_id').references(() => shots.id, { onDelete: 'set null' }),
+    archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [index('chat_messages_project').on(t.projectId, t.id)],
+);
+
+export const proposals = sqliteTable(
+  'proposals',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    shotId: text('shot_id')
+      .notNull()
+      .references(() => shots.id, { onDelete: 'cascade' }),
+    turnId: text('turn_id').notNull(),
+    kind: text('kind').notNull(),
+    reason: text('reason').notNull().default(''),
+    before: text('before', { mode: 'json' }).notNull().$type<Record<string, unknown>>(),
+    after: text('after', { mode: 'json' }).notNull().$type<Record<string, unknown>>(),
+    baseRevision: integer('base_revision').notNull(),
+    status: text('status').notNull().default('pending'),
+    reported: integer('reported', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+    decidedAt: text('decided_at'),
+  },
+  (t) => [index('proposals_project').on(t.projectId, t.status)],
+);
