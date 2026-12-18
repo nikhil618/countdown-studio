@@ -4,16 +4,34 @@ Dec 18, 2026 · @Nikhil Hukkerikar
 
 ## Summary
 
-The legacy Director Studio backend has 146 endpoints. A harness whose job is to submit clip jobs to rented cloud GPUs at scale needs about **48 of them** in the first build, a further handful later, including the Director agent that uses a cloud LLM to author and direct shots, and none of the local GPU sharing routes.
+The legacy Director Studio backend has 146 endpoints. A harness whose job is to submit clip jobs to rented cloud GPUs at scale needs about **72 of them** in the first build, a further handful later, including the Director agent that uses a cloud LLM to author and direct shots, and none of the local GPU sharing routes.
 
 The recommended spine is: **projects → shots that reference library assets → preflight → stage many jobs → send to a pool of GPUs → poll or stream job status**. Numbers in brackets below (like #85) are row numbers from the legacy endpoint index.
 
 | Tier | What | Legacy routes | Lean routes |
 | --- | --- | --- | --- |
-| 1. Build first | Projects, shots, library, H3 jobs, batch dispatch, ComfyUI workflows, Director LLM | \~66 | \~48 |
-| 2. Add when needed | Workflow profiles, asset generation, continuity, Layouts | \~45 | \~12 |
+| 1. Build first | Projects, shots, library, H3 jobs, batch dispatch, ComfyUI workflows, Director LLM, pods, asset builder, versioned library | \~66 | \~72 |
+| 2. Add when needed | Workflow profiles, asset generation, continuity, Layouts | \~20 | \~8 |
 | 3. Only with an agent | Agent tools API | 11 | 4 or an MCP server |
 | Drop | Director runtime, local VRAM sharing, music, library extras | \~25 | 0 |
+
+## Screens in the Countdown Studio design
+
+Each screen in the [Countdown Studio design](https://claude.ai/artifact/R9qpUNyhqYo9AF18BXUiwJ) and the routes it calls. Routes marked **new** are not in the legacy backend; they are listed under Tier 1, “Added for the design”.
+
+| Screen | What the person does there | Routes it needs |
+| --- | --- | --- |
+| Top bar | Switch screens, see the project and how many pods are working | `GET /projects/{id}`, `GET /pods`, `GET /events` |
+| Projects | See the current project’s progress, open another, start a new one | `GET /projects` (with planned and rendered counts), `GET /projects/{id}` |
+| New project | Name, paste a story or idea, set the direction (look and feel, or copy another project’s), bring in library references, see the cast and voices the story needs, build what’s missing | `POST /projects`, **new** `POST /story-analysis`, `GET /library`, **new** `PUT /projects/{id}/assets/{asset_id}` |
+| Direct | Chat with the Director; accept or keep your own version of a proposed change; browse the shot strip by part; edit a shot’s description, refs and voices; see preflight checks; render one shot or stage all; stop a render | `POST /projects/{id}/chat/stream`, `GET …/chat/history`, **new** `POST …/chat/proposals/{id}/accept` and `/decline`, `GET/PATCH /shots/{id}`, `PUT /shots/{id}/materials`, `GET /shots/{id}/preflight`, `POST /projects/{id}/batch/stage`, `POST /jobs/{id}/cancel`, `GET/PUT /director/model` |
+| Takes and prompt | Play takes, choose the one in the cut, note a take, read or edit the six-section H3 prompt, make the next take with a seed and size | `GET /shots/{id}/video-generations`, **new** `PUT /shots/{id}/cut`, **new** `PATCH /jobs/{id}` (note), `POST /shots/{id}/prompt`, `PATCH /shots/{id}`, `POST /jobs/{id}/redo`, `GET /meta/h3` |
+| Render | Watch the batch, stop it or keep going, see finished clips on disk, see pod health, move a stuck render to another pod or discard it, add a pod (URL, password name in `.env`, shots at once), see GPU time and Director tokens per shot | `GET /projects/{id}/batch`, `POST …/batch/stop`, **new** `POST …/batch/resume`, **new** `POST /jobs/{id}/move`, `POST /jobs/{id}/cancel`, **new** `GET/POST/PATCH/DELETE /pods`, **new** `GET /projects/{id}/costs`, `GET /files/{path}` |
+| Library | Filter by kind or this project, import files, see where an asset is used, replace its file (a new version), lock its exact prompt words, bring it into or out of this project, remove it (refused while shots use it) | `GET /library`, `POST /library/import`, `GET/PATCH/DELETE /library/{kind}/{id}`, **new** `GET/POST /library/{kind}/{id}/versions`, **new** `PUT/DELETE /projects/{id}/assets/{asset_id}` |
+| Build an asset | Describe an asset to the Director, get looks generated on the pods, try again or accept, see everything tried, name it, set the exact prompt words, pass the checks, save it to the library | **new** `/asset-builds` routes (create, read, chat stream, make variants, accept, save) |
+| Workflows | See versions, upload a new one, map studio inputs to nodes with a live example for a shot, test render, use a version, check each pod has the nodes and models | `GET/POST /workflows`, `PUT /workflows/{id}/mapping`, **new** `GET /workflows/{id}/preview?shot_id`, `POST /workflows/{id}/test`, `POST /workflows/{id}/activate`, **new** `GET /pods/{id}/check` |
+
+Two things in the design change the data model: library assets are **versioned**, and a project **pins** the version it started with until you switch it. The Director’s token use is also counted per shot, next to GPU time.
 
 ## Tier 1: build first
 
@@ -71,7 +89,7 @@ The recommended spine is: **projects → shots that reference library assets →
 | `POST /projects/{id}/batch/send` | #86 | Fan out across the GPU pool instead of one endpoint. |
 | `POST /projects/{id}/batch/stop` | #87 |  |
 | `DELETE /projects/{id}/batch/{job_id}` | #88 |  |
-| `GET /gpus` | #84 | Replaces the per-project gpu-status with a pool view. |
+| `GET /pods` | #84 | Replaces the per-project gpu-status with a pool view. |
 
 ### ComfyUI workflows
 
@@ -107,13 +125,38 @@ The Director agent is part of the MVP. A cloud LLM writes the screenplay into sh
 
 Keep the legacy agent rules: propose then confirm for destructive or costly actions, `expected_*` guards on every write, and `concludes_turn` to end a turn without another model call.
 
+### Added for the design
+
+Routes the design needs that the legacy backend never had.
+
+| Route | Screen | Notes |
+| --- | --- | --- |
+| `GET/POST /pods`, `PATCH/DELETE /pods/{id}` | Render, Top bar | A pod is a ComfyUI URL, the name of its password variable in `.env`, shots at once, and an optional hourly rate. |
+| `GET /pods/{id}/check` | Workflows | Confirms the pod has the custom nodes and models the active workflow needs. |
+| `POST /jobs/{id}/move` | Render | Render on another pod. |
+| `PATCH /jobs/{id}` | Takes | A note on a take. |
+| `POST /projects/{id}/batch/resume` | Render | Keep going after a stop; stop lets running shots finish and holds the rest. |
+| `GET /projects/{id}/costs` | Render | GPU time, Director tokens and dollars per shot and in total. |
+| `PUT /shots/{id}/cut` | Takes | Which take is in the cut. |
+| `POST /projects/{id}/chat/proposals/{pid}/accept`, `/decline` | Direct | Accept change or Keep mine on a change the Director proposed. |
+| `GET/POST /library/{kind}/{id}/versions` | Library | Replace file makes a new version; old ones are kept. |
+| `PUT/DELETE /projects/{id}/assets/{asset_id}` | Library, New project | Bring an asset into a project at a pinned version, switch the version, or take it out. |
+| `POST /story-analysis` | New project | The LLM reads the story and returns the cast, places, props and voices it needs, matched against the library. |
+| `POST /asset-builds`, `GET /asset-builds/{id}` | Build an asset | One build per asset being designed, with every look tried so far. |
+| `POST /asset-builds/{id}/chat/stream` | Build an asset | The Director chat scoped to this asset. |
+| `POST /asset-builds/{id}/variants`, `POST …/variants/{vid}/accept` | Build an asset | Make looks on the pods with an image workflow (Try again makes more), then accept one. |
+| `POST /asset-builds/{id}/save` | Build an asset | Runs the checks and saves the asset to the library with its exact prompt words. |
+| `GET /workflows/{id}/preview?shot_id` | Workflows | Shows the values the studio would put in each mapped node for that shot. |
+| `GET /events` | All screens | One SSE stream for job, batch, pod and chat updates. |
+
+Workflows also get a `kind` (`video` for H3 shots, `image` for asset looks), since Build an asset renders images on the same pods.
+
 Keep the legacy guard model throughout: `expected_*` revisions for writes that can race, `request_id` for idempotent creates, and the `draft → queued → uploading → running → succeeded | failed | cancelled` job lifecycle.
 
 ## Tier 2: add when needed
 
 | Feature | Legacy routes | Lean version | Add it when |
 | --- | --- | --- | --- |
-| Asset generation (actors, scenes, props) | #42–65 (24) | `POST /pipelines/{id}/jobs`, `GET …/jobs/{id}`, `POST …/cancel`, `POST …/save` | You want the GPUs to also generate character sheets and set images. `save` is where a finished job auto-registers into the library. |
 | Managed runs (tail-frame chaining) | #90–94 (5) | Same 4–5 routes | Shots must continue from the previous shot’s last frame. |
 | Video context | #39–41 (3) | Same | You continue clips from earlier video. Still experimental in legacy. |
 | Layouts (reference frames, gate 1) | #26–34 (9) | `POST/DELETE /shots/{id}/layouts`, `POST …/layouts/{id}/select` | You generate a still first and approve it before spending on video. |

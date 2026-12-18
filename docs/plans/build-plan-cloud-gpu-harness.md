@@ -24,17 +24,38 @@ Build a new Node.js harness in seven milestones (0 to 6), proving one GPU end to
 | GPU talk | ComfyUI HTTP + WebSocket API | `/upload/image`, `/prompt`, `/ws` progress, `/history`, `/view`. |
 | Director LLM | Cloud LLM behind a small provider adapter (default: Anthropic Claude via the official TypeScript SDK); keys in .env | Tool calling and streaming are what the agent needs; the adapter keeps the model and provider swappable at runtime. |
 
+## Frontend stack
+
+The [Countdown Studio design](https://claude.ai/artifact/R9qpUNyhqYo9AF18BXUiwJ) has eight desktop screens, a streaming chat, a live render dashboard and video playback, all for one person on one machine. A single-page React app served by the local API fits that best; nothing needs server rendering.
+
+| Piece | Choice | Why |
+| --- | --- | --- |
+| Framework | React 19 + TypeScript, built with Vite | Fast local dev; the design’s screens are client-side and interactive. Next.js adds server rendering this app doesn’t need. |
+| Routing | TanStack Router | Type-safe routes for the eight screens and shot or take deep links (for example `/direct/S4-C1`). |
+| Server state | TanStack Query | Caching, refetch and optimistic updates for shots, takes and library; `GET /events` messages invalidate the right queries. |
+| Live updates | One `EventSource` on `GET /events`; `fetch` streaming for chat turns | Chat is a POST with a streamed reply, which `EventSource` can’t send. |
+| Types | zod schemas from `packages/shared` | The same request and event types as the API, so a renamed field fails the build. |
+| UI primitives | Radix UI | Accessible dialogs, menus, tabs and popovers without imposing a look. |
+| Styling | Tailwind CSS with the design’s colors and type as tokens | Matches the design quickly and keeps spacing consistent. |
+| Local UI state | Zustand | Small: selected shot, filters, chat draft. |
+| Video | Native `<video>` playing clips from `GET /files/{path}` | Clips are local MP4s; no player library needed. |
+| Tests | Vitest for components, Playwright for screen flows | Playwright also covers chat streaming and the render dashboard end to end. |
+
+The API serves the built app at `/`, so the whole studio is one local process. If you later want a desktop app, Tauri can wrap the same build.
+
 ## Milestones
 
-| # | Milestone | What gets built | Done when |
-| --- | --- | --- | --- |
-| 0 | Skeleton | Monorepo (`api`, `shared`, `dispatcher`, `director`), lint, tests, CI, config and `.env` loading | `GET /health` passes in CI. |
-| 1 | Projects, shots, library | Project and shot CRUD with `expected_*` guards; library import with sha256 dedupe; edit and remove assets; file serving | You can create a project, import assets and build shots that reference them. |
-| 2 | One GPU end to end | Register one RunPod pod by URL; upload a workflow, map it, test render; submit one shot; poll; store the clip | A real clip comes back from a rented GPU and is attached to its shot. |
-| 3 | Director agent | Cloud LLM provider adapter; in-process agent loop with the MVP tool set; chat SSE stream, history, session lock and cancel, compaction; shot assist, ref suggestions and H3 prompt writing | From a screenplay, the agent builds the storyboard, picks refs, writes prompts and stages a render that comes back from the GPU. |
-| 4 | GPU pool and dispatcher | Many pods with per-pod concurrency and health checks; asset sync cached by sha256; retry on another pod when one dies; resume | 20 shots spread across 3 pods, surviving one pod being killed mid-run. |
-| 5 | Batch and feedback | Preflight; stage, send, stop, discard; redo; job history; `GET /events` SSE stream | A whole storyboard stages and sends in two calls, with live progress. |
-| 6 | Cost and hardening | GPU-seconds and LLM tokens per job, turn and batch; timeouts; logging | A batch report shows clips, failures and what the run cost. |
+| # | Milestone | What gets built | Screens it unlocks | Done when |
+| --- | --- | --- | --- | --- |
+| 0 | Skeleton | pnpm monorepo (`apps/api`, `apps/web`, `packages/shared`), lint, tests, CI, `.env` loading | App shell and top bar | `GET /health` passes in CI and the web shell loads. |
+| 1 | Projects, shots, library | Project and shot CRUD with `expected_*` guards; versioned library with sha256 dedupe; project pins asset versions; edit, replace and remove assets; file serving | Projects, Library, New project (without story analysis) | You can create a project, bring in pinned assets and build shots that reference them. |
+| 2 | One pod end to end | Pods (URL, password name in `.env`, shots at once); workflow upload, mapping, preview, test render, use; submit one shot; poll; save the clip to disk | Workflows | A real clip comes back from a RunPod pod and is attached to its shot. |
+| 3 | Director and asset builder | Cloud LLM adapter; in-process agent loop with the MVP tool set; chat stream, history, session lock, proposals (accept or keep mine); story analysis; H3 prompt writing; asset builds with image-workflow looks | Direct, Takes and prompt, Build an asset, New project (complete) | From a story, the Director builds the shots and missing assets, writes prompts and stages a render that comes back from a pod. |
+| 4 | Pod pool and dispatcher | Many pods with per-pod concurrency and health; node and model check; asset sync cached by sha256; move a render to another pod; retry when a pod dies; resume | Render (pods panel) | 20 shots spread across 3 pods, surviving one pod being killed mid-run. |
+| 5 | Batch, takes and costs | Preflight; stage, send, stop, keep going, discard; redo; takes with cut and notes; GPU time and Director tokens per shot; `GET /events` | Render (complete), Takes (complete) | A whole storyboard stages and sends in two calls, with live progress and a cost table. |
+| 6 | Hardening | Timeouts, logging, backups of the local database, error reporting in the UI | All | A week of real use without lost work. |
+
+Milestones 0 to 5 are the MVP. Backend and frontend for a milestone ship together, so each screen is usable as soon as its routes exist.
 
 Milestones 0 to 5 are the MVP.
 
@@ -69,5 +90,6 @@ Settled on 18 Dec 2026.
 | Interface | API first. You build the frontend later, and new routes (batch queue views, job history, editing and removing assets) are added as the UI needs them. |
 | Code location | The GitHub repo countdown-studio, set up for this work. |
 | Shot authoring | The Director agent, using a cloud LLM to author shots and direct them, is part of the MVP (milestone 3). |
+| Frontend | Built from your Countdown Studio design: eight screens, served by the local API. Stack under Frontend stack (proposed, awaiting sign-off). |
 
 Open question: which cloud LLM provider or providers should the Director use first?
