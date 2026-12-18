@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import type { Job, Pod, Shot } from '@studio/shared';
+import type { Batch, Costs, Job, Pod, Shot } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
 import { AddPodForm, STATE } from '../components/pods';
-import { ErrorText, Working, btnLink, btnPrimary } from '../components/ui';
+import { ErrorText, Working, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 
 /** "3 min 10 s" */
 export function lasts(seconds: number) {
@@ -62,6 +62,19 @@ export function RenderScreen() {
     queryFn: () => api.project(projectId!),
     enabled: !!projectId,
   });
+  const batch = useQuery({
+    queryKey: ['batch', projectId],
+    queryFn: () => api.batches(projectId!),
+    enabled: !!projectId,
+    refetchInterval: 15_000,
+  });
+  const current = batch.data?.current ?? null;
+  const draft = batch.data?.draft ?? null;
+  const costs = useQuery({
+    queryKey: ['costs', projectId, current?.id],
+    queryFn: () => api.costs(projectId!, current!.id),
+    enabled: !!projectId && !!current,
+  });
   const shots: Names = new Map((project.data?.shots ?? []).map((s) => [s.id, s]));
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['jobs'] });
@@ -72,7 +85,39 @@ export function RenderScreen() {
     onSuccess: refresh,
   });
   const cancel = useMutation({ mutationFn: api.cancelJob, onSuccess: refresh });
+  const refreshBatch = () => {
+    refresh();
+    void qc.invalidateQueries({ queryKey: ['batch', projectId] });
+    void qc.invalidateQueries({ queryKey: ['project', projectId] });
+  };
+  const stage = useMutation({
+    mutationFn: () => api.stage(projectId!),
+    onSuccess: (r) => {
+      setNews(
+        r.skipped.length
+          ? `${r.skipped.length} shot${r.skipped.length === 1 ? '' : 's'} left out: ${r.skipped
+              .map((p) => `${p.code} (${p.problems[0]?.message ?? 'not ready'})`)
+              .join('; ')}`
+          : undefined,
+      );
+      refreshBatch();
+    },
+  });
+  const send = useMutation({
+    mutationFn: () => api.sendBatch(projectId!),
+    onSuccess: refreshBatch,
+  });
+  const stopGo = useMutation({
+    mutationFn: () =>
+      current?.state === 'stopped' ? api.resumeBatch(projectId!) : api.stopBatch(projectId!),
+    onSuccess: refreshBatch,
+  });
+  const unstage = useMutation({
+    mutationFn: (jobId: string) => api.unstage(projectId!, jobId),
+    onSuccess: refreshBatch,
+  });
   const [news, setNews] = useState<string>();
+  const [podNews, setPodNews] = useState<string>();
 
   const podList = pods.data ?? [];
   const jobs = active.data ?? [];
@@ -90,12 +135,28 @@ export function RenderScreen() {
     `${jobs.length - lost.length - started} waiting`,
     ...(lost.length ? [`${lost.length} need${lost.length === 1 ? 's' : ''} you`] : []),
   ];
+  const c = current?.counts;
+  const total = c ? c.done + c.failed + c.lost + c.rendering + c.waiting : 0;
+  const batchSummary = !current
+    ? undefined
+    : current.state === 'done'
+      ? `All ${total} shot${total === 1 ? '' : 's'} are back${c!.failed ? `, ${c!.failed} failed` : ''}.`
+      : current.state === 'stopped'
+        ? `Stopped. ${c!.rendering ? `The ${c!.rendering} already rendering will finish; ` : ''}${c!.waiting} wait for Keep going.${c!.lost ? ` ${c!.lost} need${c!.lost === 1 ? 's' : ''} you.` : ''}`
+        : [
+            `${c!.done} of ${total} shots are back`,
+            ...(c!.rendering ? [`${c!.rendering} rendering`] : []),
+            ...(c!.waiting ? [`${c!.waiting} waiting`] : []),
+            ...(c!.lost ? [`${c!.lost} need${c!.lost === 1 ? 's' : ''} you`] : []),
+            ...(c!.failed ? [`${c!.failed} failed`] : []),
+          ].join(', ') + '.';
   const summary =
-    podList.length === 0
+    batchSummary ??
+    (podList.length === 0
       ? 'Add a pod to start rendering.'
       : jobs.length === 0
         ? 'Nothing is rendering right now.'
-        : parts.join(', ') + '.';
+        : parts.join(', ') + '.');
 
   const controls = {
     move: (id: string, pod: string | null = null) => move.mutate({ id, pod }),
@@ -105,13 +166,125 @@ export function RenderScreen() {
 
   return (
     <main className="mx-auto box-border flex w-full max-w-[1560px] flex-col gap-7 px-6 pt-5 pb-10">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h1 className="m-0 text-2xl font-medium tracking-tight">Render</h1>
-        <p aria-live="polite" className="m-0 text-[15px] text-[#cfd3e5]">
-          {summary}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <h1 className="m-0 text-2xl font-medium tracking-tight">
+            {current ? `Batch ${current.number}` : 'Render'}
+          </h1>
+          <p aria-live="polite" className="m-0 text-[15px] text-[#cfd3e5]">
+            {summary}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {current && (current.state === 'running' || current.state === 'stopped') && (
+            <button
+              type="button"
+              className={btnQuiet}
+              disabled={stopGo.isPending}
+              onClick={() => stopGo.mutate()}
+            >
+              {current.state === 'stopped' ? 'Keep going' : 'Stop the batch'}
+            </button>
+          )}
+          {projectId && !draft?.counts.staged && (
+            <button
+              type="button"
+              className={btnQuiet}
+              disabled={stage.isPending}
+              onClick={() => stage.mutate()}
+            >
+              Stage every shot
+            </button>
+          )}
+        </div>
       </div>
-      <ErrorText error={pods.error ?? active.error ?? move.error ?? cancel.error} />
+      <ErrorText
+        error={
+          pods.error ??
+          active.error ??
+          move.error ??
+          cancel.error ??
+          stage.error ??
+          send.error ??
+          stopGo.error ??
+          unstage.error
+        }
+      />
+
+      {draft && draft.counts.staged > 0 && (
+        <section
+          aria-labelledby="draft-h"
+          className="flex flex-col gap-3 rounded-[10px] bg-[#1b1d2c] px-5 py-4.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
+              <h2 id="draft-h" className="m-0 text-[15px] font-medium">
+                Batch {draft.number} is staged
+              </h2>
+              <span className="text-[13px] text-muted">
+                {draft.counts.staged} shot{draft.counts.staged === 1 ? '' : 's'},{' '}
+                {lasts(
+                  draft.jobs
+                    .filter((j) => j.status === 'staged')
+                    .reduce((n, j) => n + (shots.get(j.shot_id ?? '')?.duration_s ?? 0), 0),
+                )}{' '}
+                of film. Nothing renders until you send it.
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={btnQuiet}
+                disabled={stage.isPending}
+                onClick={() => stage.mutate()}
+              >
+                Stage every shot
+              </button>
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={send.isPending}
+                onClick={() => send.mutate()}
+              >
+                Send the batch
+              </button>
+            </div>
+          </div>
+          <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
+            {draft.jobs
+              .filter((j) => j.status === 'staged')
+              .map((j) => (
+                <li
+                  key={j.id}
+                  className="flex items-center gap-1 rounded-full border border-line py-0.5 pr-0.5 pl-3 text-[13px]"
+                >
+                  {jobName(j, shots)}
+                  <button
+                    type="button"
+                    aria-label={`Take ${j.shot_code ?? 'this shot'} out of the batch`}
+                    className="inline-flex size-9 items-center justify-center rounded-full text-muted hover:bg-white/5"
+                    disabled={unstage.isPending}
+                    onClick={() => unstage.mutate(j.id)}
+                  >
+                    <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12">
+                      <path
+                        d="M1.5 1.5l9 9M10.5 1.5l-9 9"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
+      {news && (
+        <p role="status" className="m-0 text-sm text-warn">
+          {news}
+        </p>
+      )}
 
       <div className="flex flex-wrap gap-x-10 gap-y-7">
         <section
@@ -243,18 +416,20 @@ export function RenderScreen() {
           <AddPodForm
             nextN={podList.length + 1}
             onAdded={(p) => {
-              setNews(`${p.name} was added. Checking that it has your nodes and models.`);
+              setPodNews(`${p.name} was added. Checking that it has your nodes and models.`);
               refresh();
               setTimeout(refresh, 3000);
             }}
           />
-          {news && (
+          {podNews && (
             <p role="status" className="m-0 mt-3 text-sm text-[#cfd3e5]">
-              {news}
+              {podNews}
             </p>
           )}
         </section>
       </div>
+
+      {current && costs.data && <CostTable costs={costs.data} batch={current} shots={shots} />}
     </main>
   );
 }
@@ -472,5 +647,107 @@ function LostJob({
         </button>
       </div>
     </div>
+  );
+}
+
+const RESULT: Record<string, [string, string]> = {
+  succeeded: ['Back', 'text-ink'],
+  failed: ['Failed', 'text-warn'],
+  lost: ['Lost', 'text-warn'],
+  canceled: ['Discarded', 'text-muted'],
+  queued: ['Waiting', 'text-muted'],
+  uploading: ['On a pod', 'text-accent'],
+  running: ['On a pod', 'text-accent'],
+  downloading: ['On a pod', 'text-accent'],
+};
+
+function CostTable({ costs, batch, shots }: { costs: Costs; batch: Batch; shots: Names }) {
+  const dollars = costs.total.dollars !== null;
+  const money = (n: number | null) => (n === null ? '' : `$${n.toFixed(2)}`);
+  const n = (x: number) => x.toLocaleString('en-US');
+  return (
+    <section aria-labelledby="cost-h" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
+        <h2 id="cost-h" className="m-0 text-[15px] font-medium">
+          What Batch {batch.number} has cost so far
+        </h2>
+        <span className="text-[13px] text-muted">
+          GPU time is from sending to saving the clip. Director tokens are each shot’s whole
+          history.{dollars ? '' : ' Add an hourly rate to a pod to see dollars.'}
+        </span>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[860px] border-separate border-spacing-0 text-sm tabular-nums [&_td]:border-b [&_td]:border-line [&_td]:py-2.5 [&_td]:pr-4 [&_th]:border-b [&_th]:border-line [&_th]:py-2.5 [&_th]:pr-4 [&_th]:font-normal">
+          <thead className="text-[13px] text-muted">
+            <tr>
+              <th scope="col" className="w-[30%] text-left">
+                Shot
+              </th>
+              <th scope="col" className="text-left">
+                Result
+              </th>
+              <th scope="col" className="text-left">
+                Pod
+              </th>
+              <th scope="col" className="text-left">
+                Workflow
+              </th>
+              <th scope="col" className="text-left">
+                Seed
+              </th>
+              <th scope="col" className="text-right">
+                GPU time
+              </th>
+              {dollars && (
+                <th scope="col" className="text-right">
+                  Dollars
+                </th>
+              )}
+              <th scope="col" className="text-right">
+                Director tokens
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {costs.rows.map((r) => {
+              const [label, tone] = RESULT[r.last?.status ?? ''] ?? ['', ''];
+              return (
+                <tr key={r.shot_id}>
+                  <th scope="row" className="text-left">
+                    {r.code}, {shots.get(r.shot_id)?.title ?? r.title}
+                  </th>
+                  <td className={tone}>
+                    {label}
+                    {r.takes > 1 ? ` (${r.takes} takes)` : ''}
+                  </td>
+                  <td>{r.last?.pod_name ?? ''}</td>
+                  <td>{r.last ? `v${r.last.workflow_version}` : ''}</td>
+                  <td>{r.last?.seed ?? ''}</td>
+                  <td className="text-right">{r.gpu_seconds ? lasts(r.gpu_seconds) : ''}</td>
+                  {dollars && <td className="text-right">{money(r.dollars)}</td>}
+                  <td className="text-right">{r.tokens.total ? n(r.tokens.total) : ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot className="font-medium">
+            <tr>
+              <th scope="row" className="border-0! text-left font-medium!">
+                Total so far
+              </th>
+              <td className="border-0!">
+                {costs.total.takes} clip{costs.total.takes === 1 ? '' : 's'}
+              </td>
+              <td className="border-0!" />
+              <td className="border-0!" />
+              <td className="border-0!" />
+              <td className="border-0! text-right">{lasts(costs.total.gpu_seconds)}</td>
+              {dollars && <td className="border-0! text-right">{money(costs.total.dollars)}</td>}
+              <td className="border-0! text-right">{n(costs.total.tokens.total)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
   );
 }

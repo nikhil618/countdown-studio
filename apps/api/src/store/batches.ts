@@ -29,12 +29,15 @@ function projectRow(db: Db, id: string) {
   return p;
 }
 
-function counts(statuses: string[]): BatchCounts {
+function counts(rows: { status: string; renderStartedAt: string | null }[]): BatchCounts {
+  const statuses = rows.map((r) => r.status);
   const n = (...s: JobStatus[]) => statuses.filter((x) => s.includes(x as JobStatus)).length;
+  // Sent to a pod but waiting behind another render there counts as waiting.
+  const behind = rows.filter((r) => r.status === 'running' && !r.renderStartedAt).length;
   return {
     staged: n('staged'),
-    waiting: n('queued'),
-    rendering: n('uploading', 'running', 'downloading'),
+    waiting: n('queued') + behind,
+    rendering: n('uploading', 'running', 'downloading') - behind,
     done: n('succeeded'),
     failed: n('failed'),
     lost: n('lost'),
@@ -62,7 +65,7 @@ function batchDto(db: Db, r: BatchRow): Batch {
     project_id: r.projectId,
     number: r.number,
     state: stateOf(r, statuses),
-    counts: counts(statuses),
+    counts: counts(rows),
     jobs: jobDtos(db, rows),
     created_at: r.createdAt,
     sent_at: r.sentAt ?? null,

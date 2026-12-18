@@ -56,6 +56,7 @@ const job = (id: string, extra: object) => ({
   finished_at: null,
   attempts: 0,
   pinned_pod_id: null,
+  batch_id: null,
   ...extra,
 });
 

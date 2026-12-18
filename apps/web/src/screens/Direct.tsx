@@ -676,14 +676,39 @@ function Strip({
   }, [detail.shots]);
   const rendered = detail.shots.filter((s) => s.status === 'succeeded').length;
   const total = detail.shots.reduce((a, s) => a + s.duration_s, 0);
+  const qc = useQueryClient();
+  const stage = useMutation({
+    mutationFn: () => api.stage(detail.project.id),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['batch', detail.project.id] }),
+  });
   return (
     <div className="flex flex-col gap-2.5 border-t border-line bg-[#1b1d2c] pt-3 pb-3.5">
-      <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1 px-6">
-        <h2 className="m-0 text-[15px] font-medium">{detail.project.name}</h2>
-        <span className="text-[13px] text-muted">
-          {detail.shots.length} {detail.shots.length === 1 ? 'shot' : 'shots'}, {runtime(total)},{' '}
-          {rendered} rendered. Outlined frames are planned, filled ones are rendered.
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-6">
+        <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
+          <h2 className="m-0 text-[15px] font-medium">{detail.project.name}</h2>
+          <span className="text-[13px] text-muted">
+            {detail.shots.length} {detail.shots.length === 1 ? 'shot' : 'shots'}, {runtime(total)},{' '}
+            {rendered} rendered. Outlined frames are planned, filled ones are rendered.
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {stage.data && (
+            <span role="status" className="text-[13px] text-[#cfd3e5]">
+              Batch {stage.data.batch.number}: {stage.data.batch.counts.staged} staged
+              {stage.data.skipped.length ? `, ${stage.data.skipped.length} left out` : ''}.{' '}
+              <Link to="/render">Send it from Render</Link>
+            </span>
+          )}
+          <ErrorText error={stage.error} />
+          <button
+            type="button"
+            className={`${btnQuiet} min-h-9`}
+            disabled={stage.isPending || detail.shots.length === 0}
+            onClick={() => stage.mutate()}
+          >
+            Stage every shot
+          </button>
+        </div>
       </div>
       <div className="flex gap-4.5 overflow-x-auto px-6 pt-1 pb-2.5">
         {parts.map((p, n) => (

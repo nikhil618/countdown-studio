@@ -276,7 +276,9 @@ if (process.env.DEMO_POOL) {
       expected_revision: s.revision,
       refs: [{ asset_id: kai[0]!.id, role: 'picture' }],
     });
-    await call('POST', `/shots/${s.id}/submit`, {});
   }
+  // The whole storyboard in two calls.
+  await call('POST', `/projects/${proj.project.id}/batch/stage`, {});
+  await call('POST', `/projects/${proj.project.id}/batch/send`);
 }
 console.log(JSON.stringify({ project: proj.project.id }));
