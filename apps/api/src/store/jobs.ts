@@ -1,0 +1,323 @@
+import { randomInt } from 'node:crypto';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import {
+  ACTIVE_JOB_STATUSES,
+  SIZE_PRESETS,
+  type FrameShape,
+  type Job,
+  type JobStatus,
+  type ShotStatus,
+  type SubmitShotBody,
+  type TestWorkflowBody,
+  SubmitShotBody as SubmitSchema,
+  TestWorkflowBody as TestSchema,
+} from '@studio/shared';
+import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
+import type { ComfyGraph } from '../comfy/graph.js';
+import type { Db } from '../db/index.js';
+import { blobs, jobs, pods, projects, shots, workflows } from '../db/schema.js';
+import { badRequest, conflict, notFound, now } from '../lib/http.js';
+import { newId } from '../lib/ids.js';
+import { shotCodes } from './codes.js';
+import { fileUrl } from './library.js';
+import { getShot } from './shots.js';
+import { loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
+
+export type JobRow = typeof jobs.$inferSelect;
+type FileRef = { sha256: string; filename: string; mime: string };
+
+export function jobDtos(db: Db, rows: JobRow[]): Job[] {
+  if (rows.length === 0) return [];
+  const wf = db
+    .select({ id: workflows.id, name: workflows.name, version: workflows.version })
+    .from(workflows)
+    .where(inArray(workflows.id, [...new Set(rows.map((r) => r.workflowId))]))
+    .all();
+  const podIds = [...new Set(rows.map((r) => r.podId).filter((x): x is string => !!x))];
+  const podRows = podIds.length ? db.select().from(pods).where(inArray(pods.id, podIds)).all() : [];
+  const codes = shotCodes(db, [
+    ...new Set(rows.map((r) => r.projectId).filter((x): x is string => !!x)),
+  ]);
+  return rows.map((r) => {
+    const w = wf.find((x) => x.id === r.workflowId);
+    const p = podRows.find((x) => x.id === r.podId);
+    const gpu_seconds =
+      r.startedAt && r.finishedAt
+        ? Math.max(0, (Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 1000)
+        : null;
+    return {
+      id: r.id,
+      kind: r.kind as Job['kind'],
+      project_id: r.projectId ?? null,
+      shot_id: r.shotId ?? null,
+      shot_code: (r.shotId && codes.get(r.shotId)) || null,
+      workflow_id: r.workflowId,
+      workflow_name: w?.name ?? '',
+      workflow_version: w?.version ?? 0,
+      pod_id: r.podId ?? null,
+      pod_name: p?.name ?? null,
+      status: r.status as JobStatus,
+      seed: r.seed,
+      width: r.width,
+      height: r.height,
+      frames: r.frames ?? null,
+      prompt: r.prompt,
+      error: r.error ?? null,
+      outputs: r.outputs.map((o) => ({ ...o, url: fileUrl(o.sha256) })),
+      note: r.note,
+      gpu_seconds,
+      cost:
+        gpu_seconds !== null && p?.hourlyRate != null
+          ? Math.round((gpu_seconds / 3600) * p.hourlyRate * 10000) / 10000
+          : null,
+      created_at: r.createdAt,
+      started_at: r.startedAt ?? null,
+      finished_at: r.finishedAt ?? null,
+    };
+  });
+}
+
+export function jobRow(db: Db, id: string): JobRow {
+  const r = db.select().from(jobs).where(eq(jobs.id, id)).get();
+  if (!r) throw notFound('Job');
+  return r;
+}
+
+export const getJob = (db: Db, id: string) => jobDtos(db, [jobRow(db, id)])[0]!;
+
+export function listJobs(
+  db: Db,
+  q: { project_id?: string; shot_id?: string; status?: JobStatus; limit?: number },
+): Job[] {
+  const conds = [
+    q.project_id ? eq(jobs.projectId, q.project_id) : undefined,
+    q.shot_id ? eq(jobs.shotId, q.shot_id) : undefined,
+    q.status ? eq(jobs.status, q.status) : undefined,
+  ].filter((c) => c !== undefined);
+  const rows = db
+    .select()
+    .from(jobs)
+    .where(conds.length ? and(...conds) : undefined)
+    .orderBy(desc(jobs.createdAt))
+    .limit(q.limit ?? 200)
+    .all();
+  return jobDtos(db, rows);
+}
+
+/** Finished clips of a shot, newest first. */
+export const listTakes = (db: Db, shotId: string) => {
+  getShot(db, shotId);
+  return listJobs(db, { shot_id: shotId, status: 'succeeded' });
+};
+
+/** The text sent as the prompt: the written prompt sections, or the shot description. */
+export function promptText(sections: Record<string, string> | null, description: string): string {
+  const parts = Object.values(sections ?? {})
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return (parts.length ? parts.join('\n\n') : description).trim();
+}
+
+const newSeed = () => randomInt(0, 2 ** 32);
+
+export type ShotPlan = {
+  workflow: LoadedWorkflow;
+  values: Omit<RunInputs, 'pictures' | 'audios'>;
+  pictures: FileRef[];
+  audios: FileRef[];
+  projectId: string;
+};
+
+function filesFor(db: Db, refs: { url: string; name: string }[]): FileRef[] {
+  if (refs.length === 0) return [];
+  const shas = refs.map((r) => r.url.split('/').pop()!);
+  const rows = db.select().from(blobs).where(inArray(blobs.sha256, shas)).all();
+  return refs.map((r, i) => ({
+    sha256: shas[i]!,
+    filename: r.name,
+    mime: rows.find((b) => b.sha256 === shas[i])?.mime ?? 'application/octet-stream',
+  }));
+}
+
+/** Works out exactly what a shot render would send, or why it can't run. */
+export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPlan {
+  const b = SubmitSchema.parse(input);
+  const shot = getShot(db, shotId);
+  const project = db.select().from(projects).where(eq(projects.id, shot.project_id)).get()!;
+  const workflowId = b.workflow_id ?? projectDefaults(db, project.id).effective.shot_video;
+  if (!workflowId) {
+    throw badRequest({
+      code: 'NO_WORKFLOW',
+      message: 'Choose a shot video workflow, or set a default in Settings.',
+    });
+  }
+  const workflow = loadWorkflow(db, workflowId);
+  if (workflow.purpose !== 'shot_video') {
+    throw badRequest({
+      code: 'PURPOSE_MISMATCH',
+      message: 'That workflow does not make shot videos.',
+    });
+  }
+  const problems = checkMapping(workflow.mapping, workflow.graph, 'video');
+  if (problems.length) {
+    throw badRequest({ code: 'MAPPING_INCOMPLETE', message: problems.join('. '), problems });
+  }
+  const prompt = promptText(shot.prompt_sections, shot.description);
+  if (!prompt) {
+    throw badRequest({ code: 'NO_PROMPT', message: 'The shot has no prompt or description yet.' });
+  }
+  const size = b.size ?? SIZE_PRESETS[project.frameShape as FrameShape][0]!;
+  return {
+    workflow,
+    projectId: project.id,
+    values: {
+      prompt,
+      width: size.width,
+      height: size.height,
+      frames: frameCount(workflow.mapping, shot.duration_s),
+      seed: b.seed ?? newSeed(),
+    },
+    pictures: filesFor(
+      db,
+      shot.refs.filter((r) => r.role === 'picture'),
+    ).slice(0, workflow.mapping.pictures.length),
+    audios: filesFor(
+      db,
+      shot.refs.filter((r) => r.role === 'voice'),
+    ).slice(0, workflow.mapping.audios.length),
+  };
+}
+
+/** The graph a shot would send, with stand-in names for files not uploaded yet. */
+export function previewShot(db: Db, workflowId: string, shotId: string) {
+  const plan = planShot(db, shotId, { workflow_id: workflowId });
+  const name = (f: FileRef) => `studio/${f.sha256.slice(0, 16)}${ext(f)}`;
+  const graph: ComfyGraph = applyMapping(plan.workflow.graph, plan.workflow.mapping, {
+    ...plan.values,
+    pictures: plan.pictures.map(name),
+    audios: plan.audios.map(name),
+  });
+  return {
+    workflow_id: plan.workflow.id,
+    inputs: { ...plan.values, pictures: plan.pictures, audios: plan.audios },
+    graph,
+  };
+}
+
+export const ext = (f: { mime: string; filename: string }) => {
+  const fromName = /\.[a-z0-9]{2,5}$/i.exec(f.filename)?.[0];
+  if (fromName) return fromName.toLowerCase();
+  const sub = f.mime.split('/')[1] ?? 'bin';
+  return '.' + (sub === 'jpeg' ? 'jpg' : sub === 'mpeg' ? 'mp3' : sub);
+};
+
+function setShotStatus(db: Db, shotId: string, status: ShotStatus) {
+  db.update(shots).set({ status, updatedAt: now() }).where(eq(shots.id, shotId)).run();
+}
+
+export function submitShot(db: Db, shotId: string, input: SubmitShotBody): Job {
+  const plan = planShot(db, shotId, input);
+  const id = newId('job');
+  db.transaction((tx) => {
+    tx.insert(jobs)
+      .values({
+        id,
+        kind: 'shot_video',
+        projectId: plan.projectId,
+        shotId,
+        workflowId: plan.workflow.id,
+        status: 'queued',
+        seed: plan.values.seed,
+        width: plan.values.width,
+        height: plan.values.height,
+        frames: plan.values.frames ?? null,
+        prompt: plan.values.prompt,
+        inputs: { pictures: plan.pictures, audios: plan.audios },
+        outputs: [],
+        createdAt: now(),
+      })
+      .run();
+    setShotStatus(tx as unknown as Db, shotId, 'queued');
+  });
+  return getJob(db, id);
+}
+
+export function testWorkflow(db: Db, workflowId: string, input: TestWorkflowBody): Job {
+  const b = TestSchema.parse(input);
+  const w = loadWorkflow(db, workflowId);
+  const kind = w.purpose === 'shot_video' ? 'video' : 'image';
+  const problems = checkMapping(w.mapping, w.graph, kind);
+  if (problems.length) {
+    throw badRequest({ code: 'MAPPING_INCOMPLETE', message: problems.join('. '), problems });
+  }
+  const size =
+    b.size ?? (kind === 'video' ? SIZE_PRESETS['16:9'][2]! : { width: 1024, height: 1024 });
+  const id = newId('job');
+  db.insert(jobs)
+    .values({
+      id,
+      kind: 'test',
+      workflowId,
+      status: 'queued',
+      seed: b.seed ?? newSeed(),
+      width: size.width,
+      height: size.height,
+      frames: kind === 'video' ? frameCount(w.mapping, b.duration_s) : null,
+      prompt: b.prompt,
+      inputs: { pictures: [], audios: [] },
+      outputs: [],
+      createdAt: now(),
+    })
+    .run();
+  return getJob(db, id);
+}
+
+export function patchJob(db: Db, id: string, note: string): Job {
+  jobRow(db, id);
+  db.update(jobs).set({ note }).where(eq(jobs.id, id)).run();
+  return getJob(db, id);
+}
+
+/** Records a job's end and moves its shot's status along. */
+export function finishJob(
+  db: Db,
+  id: string,
+  status: 'succeeded' | 'failed' | 'canceled',
+  patch: Partial<Pick<JobRow, 'error' | 'outputs'>> = {},
+) {
+  const r = jobRow(db, id);
+  if (!ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)) return;
+  db.update(jobs)
+    .set({ status, finishedAt: now(), ...patch })
+    .where(eq(jobs.id, id))
+    .run();
+  if (r.shotId) refreshShotStatus(db, r.shotId);
+}
+
+/** A shot shows the state of its newest job: queued or running while any is, else its latest result. */
+export function refreshShotStatus(db: Db, shotId: string) {
+  const list = db
+    .select({ status: jobs.status })
+    .from(jobs)
+    .where(and(eq(jobs.shotId, shotId), ne(jobs.status, 'canceled')))
+    .orderBy(desc(jobs.createdAt))
+    .all();
+  let status: ShotStatus;
+  if (
+    list.some((j) => j.status !== 'queued' && ACTIVE_JOB_STATUSES.includes(j.status as JobStatus))
+  )
+    status = 'running';
+  else if (list.some((j) => j.status === 'queued')) status = 'queued';
+  else if (list.some((j) => j.status === 'succeeded')) status = 'succeeded';
+  else if (list[0]?.status === 'failed') status = 'failed';
+  else status = 'approved';
+  setShotStatus(db, shotId, status);
+}
+
+export function cancelableJob(db: Db, id: string): JobRow {
+  const r = jobRow(db, id);
+  if (!ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)) {
+    throw conflict({ code: 'JOB_FINISHED', message: `The job already ${r.status}.` });
+  }
+  return r;
+}

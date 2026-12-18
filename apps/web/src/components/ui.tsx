@@ -96,3 +96,26 @@ export function ErrorText({ error }: { error: unknown }) {
     </p>
   );
 }
+
+export const PURPOSE_LABEL = {
+  shot_video: 'Shot video',
+  character: 'Character',
+  scene: 'Scene',
+  prop: 'Prop',
+} as const;
+
+export const select =
+  'min-h-11 w-full rounded-lg border border-[#75798c] bg-[#232532] px-2.5 text-sm text-ink disabled:opacity-70';
+export const input =
+  'min-h-11 w-full rounded-lg border border-[#75798c] bg-ground px-3.5 text-[15px] text-ink placeholder:text-faint disabled:opacity-60';
+export const mono = 'font-mono text-[13px]';
+
+/** An indeterminate progress line, for work running on a pod. */
+export function Working() {
+  return (
+    <div className="relative h-[3px] overflow-hidden rounded-sm bg-surface">
+      <div className="absolute inset-y-0 left-0 w-[30%] animate-[sweep_1.8s_ease-in-out_infinite] rounded-sm bg-accent motion-reduce:w-full motion-reduce:animate-none motion-reduce:opacity-50" />
+    </div>
+  );
+}
+export const btnLink = `${btn} border border-transparent bg-transparent text-accent! hover:bg-white/5`;

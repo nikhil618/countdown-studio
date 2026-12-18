@@ -1,0 +1,112 @@
+import { WorkflowMapping } from '@studio/shared';
+import { type ComfyGraph, type Analysis, isLink } from './graph.js';
+
+/** Where each studio input goes in a workflow. Every list may target several nodes. */
+export const Mapping = WorkflowMapping;
+export type Mapping = WorkflowMapping;
+
+/** A first guess at the mapping from the node names, for the person to adjust. */
+export function suggestMapping(a: Analysis): Mapping {
+  const ports = (pred: (input: string, n: Analysis['nodes'][number]) => boolean) =>
+    a.nodes.flatMap((n) =>
+      Object.keys(n.literals)
+        .filter((k) => pred(k, n))
+        .map((input) => ({ node_id: n.id, input })),
+    );
+  const textNodes = a.nodes.filter(
+    (n) => typeof n.literals.text === 'string' || typeof n.literals.prompt === 'string',
+  );
+  const positive = textNodes.find((n) => !/neg/i.test(n.title)) ?? textNodes[0];
+  return Mapping.parse({
+    prompt: positive
+      ? [{ node_id: positive.id, input: 'text' in positive.literals ? 'text' : 'prompt' }]
+      : [],
+    size: a.nodes
+      .filter((n) => typeof n.literals.width === 'number' && typeof n.literals.height === 'number')
+      .slice(0, 1)
+      .map((n) => ({ node_id: n.id })),
+    frames: ports(
+      (k, n) =>
+        /^(length|frames|num_frames|frame_count|video_length)$/.test(k) &&
+        typeof n.literals[k] === 'number',
+    ).slice(0, 1),
+    seed: ports((k, n) => /^(seed|noise_seed)$/.test(k) && typeof n.literals[k] === 'number'),
+    pictures: a.image_loaders.map((l) => ({ node_id: l.node_id, input: 'image' })),
+    audios: a.audio_loaders.map((l) => ({ node_id: l.node_id, input: 'audio' })),
+    batch: ports((k) => k === 'batch_size').slice(0, 1),
+    output_node_id:
+      a.outputs.find((o) => !/preview/i.test(o.title))?.node_id ?? a.outputs[0]?.node_id ?? null,
+  });
+}
+
+/** Problems that stop a mapping from being used. */
+export function checkMapping(m: Mapping, graph: ComfyGraph, kind: 'video' | 'image'): string[] {
+  const errs: string[] = [];
+  const has = (p: { node_id: string }, input?: string) => {
+    const n = graph[p.node_id];
+    if (!n) return (errs.push(`Node ${p.node_id} is not in the workflow`), false);
+    if (input && !(input in n.inputs))
+      return (errs.push(`Node ${p.node_id} has no input “${input}”`), false);
+    return true;
+  };
+  m.prompt.forEach((p) => has(p, p.input));
+  m.size.forEach((p) => has(p, p.width_input) && has(p, p.height_input));
+  [...m.frames, ...m.seed, ...m.batch, ...m.pictures, ...m.audios].forEach((p) => has(p, p.input));
+  if (m.prompt.length === 0) errs.push('Choose where the prompt goes');
+  if (!m.output_node_id)
+    errs.push(`Choose the node that saves the finished ${kind === 'video' ? 'clip' : 'picture'}`);
+  else has({ node_id: m.output_node_id });
+  if (kind === 'video' && m.frames.length === 0) errs.push('Choose where the frame count goes');
+  return errs;
+}
+
+export function frameCount(m: Mapping, durationS: number): number {
+  return Math.round((durationS * m.fps) / m.frame_multiple) * m.frame_multiple + m.frame_offset;
+}
+
+export type RunInputs = {
+  prompt: string;
+  width: number;
+  height: number;
+  frames?: number;
+  seed: number;
+  /** File names already uploaded to the pod, in slot order. */
+  pictures: string[];
+  audios: string[];
+  batch?: number;
+};
+
+/** Returns a copy of the graph with the studio's values written into the mapped inputs. */
+export function applyMapping(graph: ComfyGraph, m: Mapping, v: RunInputs): ComfyGraph {
+  const g: ComfyGraph = structuredClone(graph);
+  const set = (p: { node_id: string; input: string }, value: unknown) => {
+    const n = g[p.node_id];
+    if (n) n.inputs[p.input] = value;
+  };
+  m.prompt.forEach((p) => set(p, v.prompt));
+  m.size.forEach((p) => {
+    set({ node_id: p.node_id, input: p.width_input }, v.width);
+    set({ node_id: p.node_id, input: p.height_input }, v.height);
+  });
+  if (v.frames !== undefined) m.frames.forEach((p) => set(p, v.frames));
+  m.seed.forEach((p) => set(p, v.seed));
+  if (v.batch !== undefined) m.batch.forEach((p) => set(p, v.batch));
+  const fill = (slots: { node_id: string; input: string }[], files: string[]) => {
+    slots.forEach((p, i) => {
+      if (files[i] !== undefined) set(p, files[i]);
+      else removeNode(g, p.node_id);
+    });
+  };
+  fill(m.pictures, v.pictures);
+  fill(m.audios, v.audios);
+  return g;
+}
+
+/** Removes a node and every input that links to it (an unused, "switched off" slot). */
+function removeNode(g: ComfyGraph, id: string) {
+  delete g[id];
+  for (const n of Object.values(g)) {
+    for (const [k, val] of Object.entries(n.inputs))
+      if (isLink(val) && val[0] === id) delete n.inputs[k];
+  }
+}

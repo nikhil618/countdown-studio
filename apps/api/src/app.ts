@@ -11,19 +11,31 @@ import { HttpError } from './lib/http.js';
 import { fileRoutes } from './routes/files.js';
 import { libraryRoutes } from './routes/library.js';
 import { projectRoutes } from './routes/projects.js';
+import { renderRoutes } from './routes/render.js';
+import { Dispatcher, type DispatcherOptions } from './render/dispatcher.js';
+import { podCounts } from './store/pods.js';
+import { syncBuiltins } from './store/workflows.js';
 
 export const VERSION = '0.0.0';
 
 /** Largest upload accepted (images and voice references). */
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 
-export async function buildApp(config: Config, deps: { db?: Db } = {}): Promise<FastifyInstance> {
+export async function buildApp(
+  config: Config,
+  deps: { db?: Db; dispatcher?: DispatcherOptions & { autostart?: boolean } } = {},
+): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: config.logLevel },
   });
   const db = deps.db ?? openDb(path.join(config.dataDir, 'studio.db'));
   const blobs = new BlobStore(path.join(config.dataDir, 'blobs'));
+  syncBuiltins(db, config.builtinWorkflowsDir, (m) => app.log.warn(m));
+  const dispatcher = new Dispatcher(db, blobs, app.log, deps.dispatcher);
+  if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => dispatcher.start());
+  app.decorate('dispatcher', dispatcher);
   app.addHook('onClose', async () => {
+    await dispatcher.stop();
     if (!deps.db) db.$client.close();
   });
 
@@ -47,11 +59,12 @@ export async function buildApp(config: Config, deps: { db?: Db } = {}): Promise<
         service: 'countdown-studio',
         version: VERSION,
         uptime_s: process.uptime(),
-        pods: { total: 0, working: 0 },
+        pods: podCounts(db),
       }));
       await api.register(projectRoutes, { db });
       await api.register(libraryRoutes, { db, blobs });
       await api.register(fileRoutes, { db, blobs });
+      await api.register(renderRoutes, { db, dispatcher });
     },
     { prefix: '/api' },
   );
@@ -69,4 +82,10 @@ export async function buildApp(config: Config, deps: { db?: Db } = {}): Promise<
   }
 
   return app;
+}
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    dispatcher: Dispatcher;
+  }
 }

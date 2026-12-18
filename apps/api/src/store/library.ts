@@ -122,7 +122,7 @@ export function listAssets(db: Db, opts: { kind?: AssetKind; projectId?: string 
   return assetDtos(db, rows).map(({ versions: _v, ...a }) => a);
 }
 
-function ensureBlob(db: Db, f: StoredFile) {
+export function ensureBlob(db: Db, f: StoredFile) {
   db.insert(blobs)
     .values({ sha256: f.sha256, mime: f.mime, bytes: f.bytes, createdAt: now() })
     .onConflictDoNothing()

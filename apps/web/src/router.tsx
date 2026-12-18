@@ -5,6 +5,8 @@ import { Placeholder } from './components/Placeholder';
 import { ProjectsScreen } from './screens/Projects';
 import { NewProjectScreen } from './screens/NewProject';
 import { LibraryScreen } from './screens/Library';
+import { WorkflowsScreen } from './screens/Workflows';
+import { SettingsScreen } from './screens/Settings';
 import { api } from './api';
 import { useCurrent } from './state';
 
@@ -44,9 +46,9 @@ const routeTree = rootRoute.addChildren([
   route('/direct/$shotId/takes', later('Takes and prompt', 3)),
   route('/render', later('Render', 4)),
   route('/library/build', later('Build an asset', 3)),
-  route('/workflows', later('Workflows', 2)),
+  route('/workflows', WorkflowsScreen),
   route('/prompts', later('Prompts', 3)),
-  route('/settings', later('Settings', 2)),
+  route('/settings', SettingsScreen),
 ]);
 
 export function makeRouter() {

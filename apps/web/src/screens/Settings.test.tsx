@@ -1,0 +1,150 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
+import { makeRouter } from '../router';
+
+afterEach(() => vi.unstubAllGlobals());
+
+const health = {
+  ok: true,
+  service: 'countdown-studio',
+  version: '0',
+  uptime_s: 1,
+  pods: { total: 1, working: 0 },
+};
+const t = '2026-12-18T00:00:00Z';
+const pod = {
+  id: 'pod_1',
+  name: 'Pod 1',
+  url: 'https://abc-8188.proxy.runpod.net',
+  auth: 'basic',
+  username: 'studio',
+  password_env: 'POD_1_PASSWORD',
+  password_set: false,
+  max_concurrent: 1,
+  hourly_rate: null,
+  state: 'no_password',
+  last_error: 'POD_1_PASSWORD is not set in .env',
+  last_checked_at: t,
+  gpu: null,
+  active_jobs: 0,
+  checks: null,
+  created_at: t,
+};
+const mapping = {
+  prompt: [{ node_id: '2', input: 'text' }],
+  size: [],
+  frames: [{ node_id: '4', input: 'length' }],
+  fps: 24,
+  frame_multiple: 1,
+  frame_offset: 0,
+  seed: [],
+  pictures: [],
+  audios: [],
+  batch: [],
+  output_node_id: '8',
+};
+const wf = {
+  id: 'wf_1',
+  family: 'builtin:t2v',
+  version: 1,
+  name: 'Text to video',
+  purpose: 'shot_video',
+  kind: 'video',
+  source: 'builtin',
+  filename: 't2v.json',
+  from_family: null,
+  live: true,
+  tested: true,
+  mapping,
+  mapping_problems: [],
+  node_count: 3,
+  created_at: t,
+};
+const family = {
+  family: wf.family,
+  name: wf.name,
+  purpose: wf.purpose,
+  source: 'builtin',
+  from_family: null,
+  latest: wf,
+  live: wf,
+  versions: [{ id: 'wf_1', version: 1, live: true, tested: true, created_at: t }],
+  default_for: [{ scope: 'global', workflow_id: 'wf_1' }],
+};
+const defaults = { shot_video: 'wf_1', character: null, scene: null, prop: null };
+
+function serve(routes: Record<string, unknown>) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const path = url.split('?')[0]!;
+      return path in routes
+        ? Response.json(routes[path])
+        : Response.json({ detail: 'Not found' }, { status: 404 });
+    }),
+  );
+}
+
+function open(url: string) {
+  const router = createRouter({
+    routeTree: makeRouter().routeTree,
+    history: createMemoryHistory({ initialEntries: [url] }),
+  });
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+const routes = {
+  '/api/health': health,
+  '/api/pods': [pod],
+  '/api/workflows': [family],
+  '/api/workflow-defaults': defaults,
+  '/api/workflows/wf_1': {
+    ...wf,
+    graph: {},
+    analysis: {
+      nodes: [
+        { id: '2', title: 'Positive', class_type: 'CLIPTextEncode', literals: { text: 'x' } },
+        { id: '4', title: 'Latent', class_type: 'EmptyLatent', literals: { length: 5 } },
+      ],
+      class_types: [],
+      outputs: [{ node_id: '8', title: 'Save Video' }],
+      image_loaders: [],
+      audio_loaders: [],
+    },
+  },
+};
+
+describe('Settings screen', () => {
+  it('lists pods with a missing password and the workflow defaults', async () => {
+    serve(routes);
+    open('/settings');
+    expect(await screen.findByText('Password not in .env')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('POD_1_PASSWORD')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('combobox', {
+        name: 'Default Shot video workflow for every project',
+      }),
+    ).toHaveDisplayValue('Text to video, built-in');
+  });
+});
+
+describe('Workflows screen', () => {
+  it('shows a built-in workflow read-only with its connections', async () => {
+    serve(routes);
+    open('/workflows');
+    expect(await screen.findByRole('heading', { name: 'Text to video' })).toBeInTheDocument();
+    const prompt = await screen.findByRole('combobox', { name: 'Node for Prompt' });
+    expect(prompt).toBeDisabled();
+    expect(prompt).toHaveDisplayValue('Positive, text');
+    expect(screen.getByText('Everything is connected.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Default for shot video' })).toBeDisabled();
+  });
+});

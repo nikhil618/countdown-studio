@@ -11,6 +11,19 @@ import {
   Project,
   ProjectAsset,
   ProjectDetail,
+  Job,
+  Pod,
+  ProjectWorkflowDefaults,
+  WorkflowDefaults,
+  WorkflowDetail,
+  WorkflowFamily,
+  type CreatePodBody,
+  type CreateWorkflowBody,
+  type PatchPodBody,
+  type SubmitShotBody,
+  type TestWorkflowBody,
+  type WorkflowMapping,
+  type WorkflowPurpose,
 } from '@studio/shared';
 
 /** An API error carrying the server's `detail` (a string or a `{ code, message }` object). */
@@ -86,4 +99,58 @@ export const api = {
   replaceAsset: (kind: AssetKind, id: string, file: File) =>
     call('POST', `/api/library/${kind}/${id}/versions`, ImportResult, upload({}, file)),
   deleteAsset: (kind: AssetKind, id: string) => call('DELETE', `/api/library/${kind}/${id}`, null),
+
+  pods: () => call('GET', '/api/pods', z.array(Pod)),
+  createPod: (body: CreatePodBody) => call('POST', '/api/pods', Pod, body),
+  patchPod: (id: string, body: PatchPodBody) => call('PATCH', `/api/pods/${id}`, Pod, body),
+  deletePod: (id: string) => call('DELETE', `/api/pods/${id}`, null),
+  checkPod: (id: string) => call('POST', `/api/pods/${id}/check`, Pod, {}),
+
+  workflows: () => call('GET', '/api/workflows', z.array(WorkflowFamily)),
+  workflow: (id: string) => call('GET', `/api/workflows/${id}`, WorkflowDetail),
+  createWorkflow: (body: CreateWorkflowBody) =>
+    call('POST', '/api/workflows', WorkflowDetail, body),
+  setMapping: (id: string, m: WorkflowMapping) =>
+    call('PUT', `/api/workflows/${id}/mapping`, WorkflowDetail, m),
+  duplicateWorkflow: (id: string) =>
+    call('POST', `/api/workflows/${id}/duplicate`, WorkflowDetail, {}),
+  useWorkflow: (id: string) => call('POST', `/api/workflows/${id}/use`, WorkflowDetail),
+  deleteWorkflow: (id: string) => call('DELETE', `/api/workflows/${id}`, null),
+  testWorkflow: (id: string, body: TestWorkflowBody) =>
+    call('POST', `/api/workflows/${id}/test`, Job, body),
+  previewShot: (workflowId: string, shotId: string) =>
+    call(
+      'GET',
+      `/api/workflows/${workflowId}/preview?shot_id=${encodeURIComponent(shotId)}`,
+      z.object({
+        inputs: z.object({
+          prompt: z.string(),
+          width: z.number(),
+          height: z.number(),
+          frames: z.number().optional(),
+          seed: z.number(),
+          pictures: z.array(z.object({ filename: z.string() })),
+          audios: z.array(z.object({ filename: z.string() })),
+        }),
+      }),
+    ),
+  defaults: () => call('GET', '/api/workflow-defaults', WorkflowDefaults),
+  setDefault: (purpose: WorkflowPurpose, workflow_id: string | null) =>
+    call('PUT', '/api/workflow-defaults', WorkflowDefaults, { purpose, workflow_id }),
+  projectDefaults: (projectId: string) =>
+    call('GET', `/api/projects/${projectId}/workflow-defaults`, ProjectWorkflowDefaults),
+  setProjectDefault: (projectId: string, purpose: WorkflowPurpose, workflow_id: string | null) =>
+    call('PUT', `/api/projects/${projectId}/workflow-defaults`, ProjectWorkflowDefaults, {
+      purpose,
+      workflow_id,
+    }),
+
+  job: (id: string) => call('GET', `/api/jobs/${id}`, Job),
+  jobs: (q: { project_id?: string; shot_id?: string } = {}) => {
+    const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]);
+    return call('GET', `/api/jobs${qs.size ? `?${qs}` : ''}`, z.array(Job));
+  },
+  submitShot: (shotId: string, body: SubmitShotBody = {}) =>
+    call('POST', `/api/shots/${shotId}/submit`, Job, body),
+  cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),
 };

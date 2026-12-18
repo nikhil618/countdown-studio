@@ -75,4 +75,72 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  `
+  CREATE TABLE pods (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    auth TEXT NOT NULL DEFAULT 'basic',
+    username TEXT NOT NULL DEFAULT '',
+    password_env TEXT NOT NULL DEFAULT '',
+    max_concurrent INTEGER NOT NULL DEFAULT 1,
+    hourly_rate REAL,
+    state TEXT NOT NULL DEFAULT 'unknown',
+    last_error TEXT,
+    last_checked_at TEXT,
+    gpu TEXT,
+    checks TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE workflows (
+    id TEXT PRIMARY KEY,
+    family TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    source TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    graph TEXT NOT NULL,
+    mapping TEXT NOT NULL,
+    from_family TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (family, version)
+  );
+  CREATE TABLE workflow_defaults (
+    scope TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    workflow_id TEXT NOT NULL REFERENCES workflows(id),
+    PRIMARY KEY (scope, purpose)
+  );
+  CREATE TABLE jobs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    shot_id TEXT REFERENCES shots(id) ON DELETE SET NULL,
+    workflow_id TEXT NOT NULL REFERENCES workflows(id),
+    pod_id TEXT REFERENCES pods(id) ON DELETE SET NULL,
+    status TEXT NOT NULL,
+    seed INTEGER NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    frames INTEGER,
+    prompt TEXT NOT NULL,
+    inputs TEXT NOT NULL,
+    comfy_prompt_id TEXT,
+    error TEXT,
+    outputs TEXT NOT NULL DEFAULT '[]',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+  );
+  CREATE INDEX jobs_status ON jobs(status, created_at);
+  CREATE INDEX jobs_shot ON jobs(shot_id);
+  `,
+  `
+  ALTER TABLE workflows ADD COLUMN live INTEGER NOT NULL DEFAULT 0;
+  UPDATE workflows SET live = 1 WHERE id IN (
+    SELECT w.id FROM workflows w WHERE w.version = (SELECT max(version) FROM workflows x WHERE x.family = w.family)
+  );
+  `,
 ];

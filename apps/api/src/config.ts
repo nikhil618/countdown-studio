@@ -8,6 +8,8 @@ const EnvSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   /** Folder of the built web app to serve at `/`. Skipped when it doesn't exist. */
   WEB_DIST: z.string().optional(),
+  /** Folder of built-in workflow files (read-only in the studio). */
+  BUILTIN_WORKFLOWS_DIR: z.string().optional(),
 });
 
 export type Config = {
@@ -16,6 +18,7 @@ export type Config = {
   dataDir: string;
   logLevel: z.infer<typeof EnvSchema>['LOG_LEVEL'];
   webDist?: string;
+  builtinWorkflowsDir: string;
 };
 
 /**
@@ -36,6 +39,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir: path.resolve(e.DATA_DIR),
     logLevel: e.LOG_LEVEL,
     webDist: e.WEB_DIST ? path.resolve(e.WEB_DIST) : undefined,
+    // src/ and dist/ both sit two folders below the repo root.
+    builtinWorkflowsDir: path.resolve(
+      e.BUILTIN_WORKFLOWS_DIR ?? path.join(import.meta.dirname, '../../../workflows/builtin'),
+    ),
   };
 }
 

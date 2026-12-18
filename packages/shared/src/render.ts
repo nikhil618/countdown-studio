@@ -1,0 +1,319 @@
+import { z } from 'zod';
+import { FrameShape } from './models.js';
+
+// ---------- Pods ----------
+
+export const PodAuth = z.enum(['none', 'basic', 'bearer']);
+export type PodAuth = z.infer<typeof PodAuth>;
+
+export const PodState = z.enum(['unknown', 'ready', 'offline', 'auth_failed', 'no_password']);
+export type PodState = z.infer<typeof PodState>;
+
+export const WorkflowCheck = z.object({
+  workflow_id: z.string(),
+  name: z.string(),
+  missing_nodes: z.array(z.string()),
+  missing_models: z.array(z.string()),
+});
+export type WorkflowCheck = z.infer<typeof WorkflowCheck>;
+
+export const Pod = z.object({
+  id: z.string(),
+  name: z.string(),
+  url: z.string(),
+  auth: PodAuth,
+  username: z.string(),
+  /** Name of the .env variable that holds the password or token. The value is never returned. */
+  password_env: z.string(),
+  password_set: z.boolean(),
+  max_concurrent: z.number().int(),
+  hourly_rate: z.number().nullable(),
+  state: PodState,
+  last_error: z.string().nullable(),
+  last_checked_at: z.string().nullable(),
+  gpu: z.string().nullable(),
+  /** Jobs on this pod right now. */
+  active_jobs: z.number().int(),
+  /** Result of the last workflow check (POST /pods/:id/check). */
+  checks: z.array(WorkflowCheck).nullable(),
+  created_at: z.string(),
+});
+export type Pod = z.infer<typeof Pod>;
+
+const EnvName = z
+  .string()
+  .regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'Use the variable name from .env, like POD_1_PASSWORD');
+
+export const CreatePodBody = z.object({
+  name: z.string().trim().min(1).max(100),
+  url: z.url({ protocol: /^https?$/ }),
+  auth: PodAuth.default('basic'),
+  username: z.string().max(200).default(''),
+  password_env: z.union([EnvName, z.literal('')]).default(''),
+  max_concurrent: z.number().int().min(1).max(16).default(1),
+  hourly_rate: z.number().nonnegative().nullable().default(null),
+});
+export type CreatePodBody = z.input<typeof CreatePodBody>;
+
+/** Only the fields sent change (no defaults here, unlike CreatePodBody). */
+export const PatchPodBody = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  url: z.url({ protocol: /^https?$/ }).optional(),
+  auth: PodAuth.optional(),
+  username: z.string().max(200).optional(),
+  password_env: z.union([EnvName, z.literal('')]).optional(),
+  max_concurrent: z.number().int().min(1).max(16).optional(),
+  hourly_rate: z.number().nonnegative().nullable().optional(),
+});
+export type PatchPodBody = z.input<typeof PatchPodBody>;
+
+// ---------- Workflows ----------
+
+export const WorkflowPurpose = z.enum(['shot_video', 'character', 'scene', 'prop']);
+export type WorkflowPurpose = z.infer<typeof WorkflowPurpose>;
+
+export const purposeKind = (p: WorkflowPurpose): 'video' | 'image' =>
+  p === 'shot_video' ? 'video' : 'image';
+
+const Port = z.object({ node_id: z.string(), input: z.string() });
+
+/** Where each studio input goes in a workflow's graph. */
+export const WorkflowMapping = z.object({
+  prompt: z.array(Port).default([]),
+  size: z
+    .array(
+      z.object({
+        node_id: z.string(),
+        width_input: z.string().default('width'),
+        height_input: z.string().default('height'),
+      }),
+    )
+    .default([]),
+  frames: z.array(Port).default([]),
+  /** frames = round(duration × fps ÷ multiple) × multiple + offset */
+  fps: z.number().positive().default(24),
+  frame_multiple: z.number().int().positive().default(1),
+  frame_offset: z.number().int().default(0),
+  seed: z.array(Port).default([]),
+  /** Ordered picture slots (image loaders). Slots a shot doesn't fill are removed. */
+  pictures: z.array(Port).default([]),
+  audios: z.array(Port).default([]),
+  /** Image workflows: how many looks per run. */
+  batch: z.array(Port).default([]),
+  output_node_id: z.string().nullable().default(null),
+});
+export type WorkflowMapping = z.infer<typeof WorkflowMapping>;
+
+export const WorkflowNode = z.object({
+  id: z.string(),
+  title: z.string(),
+  class_type: z.string(),
+  /** Inputs with literal values (links are left out). */
+  literals: z.record(z.string(), z.unknown()),
+});
+
+export const WorkflowAnalysis = z.object({
+  nodes: z.array(WorkflowNode),
+  class_types: z.array(z.string()),
+  outputs: z.array(z.object({ node_id: z.string(), title: z.string() })),
+  image_loaders: z.array(z.object({ node_id: z.string(), title: z.string() })),
+  audio_loaders: z.array(z.object({ node_id: z.string(), title: z.string() })),
+});
+export type WorkflowAnalysis = z.infer<typeof WorkflowAnalysis>;
+
+export const WorkflowSource = z.enum(['builtin', 'custom']);
+
+export const Workflow = z.object({
+  id: z.string(),
+  family: z.string(),
+  version: z.number().int(),
+  name: z.string(),
+  purpose: WorkflowPurpose,
+  kind: z.enum(['video', 'image']),
+  source: WorkflowSource,
+  filename: z.string(),
+  from_family: z.string().nullable(),
+  /** The version of its workflow used from now on. */
+  live: z.boolean(),
+  /** Built-in, or a test or shot render with this version has come back. */
+  tested: z.boolean(),
+  mapping: WorkflowMapping,
+  /** Why the mapping can't be used yet; empty when it is ready. */
+  mapping_problems: z.array(z.string()),
+  node_count: z.number().int(),
+  created_at: z.string(),
+});
+export type Workflow = z.infer<typeof Workflow>;
+
+export const WorkflowDetail = Workflow.extend({
+  analysis: WorkflowAnalysis,
+  graph: z.record(z.string(), z.unknown()),
+});
+export type WorkflowDetail = z.infer<typeof WorkflowDetail>;
+
+/** One workflow and all its versions, newest first. */
+export const WorkflowFamily = z.object({
+  family: z.string(),
+  name: z.string(),
+  purpose: WorkflowPurpose,
+  source: WorkflowSource,
+  from_family: z.string().nullable(),
+  latest: Workflow,
+  /** The version in use. */
+  live: Workflow,
+  versions: z.array(
+    z.object({
+      id: z.string(),
+      version: z.number().int(),
+      live: z.boolean(),
+      tested: z.boolean(),
+      created_at: z.string(),
+    }),
+  ),
+  /** Scopes where a version of this family is the default: 'global' or project ids. */
+  default_for: z.array(z.object({ scope: z.string(), workflow_id: z.string() })),
+});
+export type WorkflowFamily = z.infer<typeof WorkflowFamily>;
+
+export const CreateWorkflowBody = z.object({
+  name: z.string().trim().min(1).max(200),
+  purpose: WorkflowPurpose,
+  /** The API-format graph from ComfyUI's "Export (API)". */
+  graph: z.record(z.string(), z.unknown()),
+  filename: z.string().max(300).default('workflow.json'),
+  /** Add as a new version of this custom workflow instead of a new one. */
+  family: z.string().optional(),
+});
+export type CreateWorkflowBody = z.input<typeof CreateWorkflowBody>;
+
+export const DuplicateWorkflowBody = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+});
+
+export const WorkflowDefaults = z.record(WorkflowPurpose, z.string().nullable());
+export type WorkflowDefaults = z.infer<typeof WorkflowDefaults>;
+
+export const ProjectWorkflowDefaults = z.object({
+  /** The project's own choices (null = use the global default). */
+  project: WorkflowDefaults,
+  /** What each purpose resolves to for this project. */
+  effective: WorkflowDefaults,
+});
+export type ProjectWorkflowDefaults = z.infer<typeof ProjectWorkflowDefaults>;
+
+export const SetWorkflowDefaultBody = z.object({
+  purpose: WorkflowPurpose,
+  workflow_id: z.string().nullable(),
+});
+
+// ---------- Jobs ----------
+
+export const JobKind = z.enum(['shot_video', 'test']);
+export const JobStatus = z.enum([
+  'queued',
+  'uploading',
+  'running',
+  'downloading',
+  'succeeded',
+  'failed',
+  'canceled',
+]);
+export type JobStatus = z.infer<typeof JobStatus>;
+export const ACTIVE_JOB_STATUSES: JobStatus[] = ['queued', 'uploading', 'running', 'downloading'];
+
+export const JobOutput = z.object({
+  sha256: z.string(),
+  filename: z.string(),
+  mime: z.string(),
+  bytes: z.number().int(),
+  url: z.string(),
+});
+export type JobOutput = z.infer<typeof JobOutput>;
+
+export const Job = z.object({
+  id: z.string(),
+  kind: JobKind,
+  project_id: z.string().nullable(),
+  shot_id: z.string().nullable(),
+  shot_code: z.string().nullable(),
+  workflow_id: z.string(),
+  workflow_name: z.string(),
+  workflow_version: z.number().int(),
+  pod_id: z.string().nullable(),
+  pod_name: z.string().nullable(),
+  status: JobStatus,
+  seed: z.number().int(),
+  width: z.number().int(),
+  height: z.number().int(),
+  frames: z.number().int().nullable(),
+  prompt: z.string(),
+  error: z.string().nullable(),
+  outputs: z.array(JobOutput),
+  note: z.string(),
+  /** Wall time on the pod, from upload to finished download. */
+  gpu_seconds: z.number().nullable(),
+  /** gpu_seconds × the pod's hourly rate, when it has one. */
+  cost: z.number().nullable(),
+  created_at: z.string(),
+  started_at: z.string().nullable(),
+  finished_at: z.string().nullable(),
+});
+export type Job = z.infer<typeof Job>;
+
+export const Size = z.object({
+  width: z.number().int().min(64).max(4096),
+  height: z.number().int().min(64).max(4096),
+});
+
+export const SubmitShotBody = z.object({
+  seed: z
+    .number()
+    .int()
+    .min(0)
+    .max(2 ** 48)
+    .optional(),
+  size: Size.optional(),
+  /** Defaults to the project's (or global) shot_video default. */
+  workflow_id: z.string().optional(),
+});
+export type SubmitShotBody = z.input<typeof SubmitShotBody>;
+
+export const TestWorkflowBody = z.object({
+  prompt: z.string().trim().min(1).max(20_000),
+  size: Size.optional(),
+  duration_s: z.number().positive().max(120).default(2),
+  seed: z
+    .number()
+    .int()
+    .min(0)
+    .max(2 ** 48)
+    .optional(),
+});
+export type TestWorkflowBody = z.input<typeof TestWorkflowBody>;
+
+export const PatchJobBody = z.object({ note: z.string().max(2000) });
+
+/** Render sizes offered for each frame shape; the first is the default. */
+export const SIZE_PRESETS: Record<FrameShape, { width: number; height: number; label: string }[]> =
+  {
+    '16:9': [
+      { width: 1280, height: 720, label: '720p' },
+      { width: 1920, height: 1080, label: '1080p' },
+      { width: 832, height: 480, label: '480p draft' },
+    ],
+    '9:16': [
+      { width: 720, height: 1280, label: '720p' },
+      { width: 1080, height: 1920, label: '1080p' },
+      { width: 480, height: 832, label: '480p draft' },
+    ],
+    '1:1': [
+      { width: 960, height: 960, label: '960' },
+      { width: 1440, height: 1440, label: '1440' },
+      { width: 640, height: 640, label: '640 draft' },
+    ],
+    '2.39:1': [
+      { width: 1536, height: 640, label: '640p' },
+      { width: 1920, height: 800, label: '800p' },
+      { width: 1024, height: 432, label: '432p draft' },
+    ],
+  };

@@ -5,9 +5,19 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 
-export async function makeApp(): Promise<FastifyInstance> {
+export async function makeApp(env: Record<string, string> = {}): Promise<FastifyInstance> {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'studio-'));
-  return buildApp(loadConfig({ LOG_LEVEL: 'silent', DATA_DIR: dataDir, WEB_DIST: '/nonexistent' }));
+  return buildApp(
+    loadConfig({
+      LOG_LEVEL: 'silent',
+      DATA_DIR: dataDir,
+      WEB_DIST: '/nonexistent',
+      BUILTIN_WORKFLOWS_DIR: '/nonexistent',
+      ...env,
+    }),
+    // Tests drive the dispatcher by hand with tick().
+    { dispatcher: { autostart: false } },
+  );
 }
 
 /** Builds a multipart body: text fields first, then one file. */
