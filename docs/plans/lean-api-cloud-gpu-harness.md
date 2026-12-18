@@ -4,13 +4,13 @@ Dec 18, 2026 · @Nikhil Hukkerikar
 
 ## Summary
 
-The legacy Director Studio backend has 146 endpoints. A harness whose job is to submit clip jobs to rented cloud GPUs at scale needs about **72 of them** in the first build, a further handful later, including the Director agent that uses a cloud LLM to author and direct shots, and none of the local GPU sharing routes.
+The legacy Director Studio backend has 146 endpoints. A harness whose job is to submit clip jobs to rented cloud GPUs at scale needs about **82 of them** in the first build, a further handful later, including the Director agent that uses a cloud LLM to author and direct shots, and none of the local GPU sharing routes.
 
 The recommended spine is: **projects → shots that reference library assets → preflight → stage many jobs → send to a pool of GPUs → poll or stream job status**. Numbers in brackets below (like #85) are row numbers from the legacy endpoint index.
 
 | Tier | What | Legacy routes | Lean routes |
 | --- | --- | --- | --- |
-| 1. Build first | Projects, shots, library, H3 jobs, batch dispatch, ComfyUI workflows, Director LLM, pods, asset builder, versioned library | \~66 | \~72 |
+| 1. Build first | Projects, shots, library, H3 jobs, batch dispatch, ComfyUI workflows, Director LLM, pods, asset builder, versioned library | \~66 | \~82 |
 | 2. Add when needed | Workflow profiles, asset generation, continuity, Layouts | \~20 | \~8 |
 | 3. Only with an agent | Agent tools API | 11 | 4 or an MCP server |
 | Drop | Director runtime, local VRAM sharing, music, library extras | \~25 | 0 |
@@ -150,6 +150,31 @@ Routes the design needs that the legacy backend never had.
 | `GET /events` | All screens | One SSE stream for job, batch, pod and chat updates. |
 
 Workflows also get a `kind` (`video` for H3 shots, `image` for asset looks), since Build an asset renders images on the same pods.
+
+### Built-in and custom workflows
+
+The studio ships **built-in** workflows, already mapped, for each purpose: shot video (H3), character, scene, prop. They live in the repo under `workflows/builtin/`, are read-only, and update with app releases. You make a **custom** one by uploading your own or duplicating a built-in and tweaking it. Each purpose has one default, set globally with an optional per-project override, and every job records the workflow and version it ran.
+
+| Route | Notes |
+| --- | --- |
+| `GET /workflows?purpose&source` | Filter by purpose (`shot_video`, `character`, `scene`, `prop`) and `builtin` or `custom`. Replaces the plain list. |
+| `POST /workflows/{id}/duplicate` | Copy a built-in (or custom) workflow and its mapping as a new custom workflow. |
+| `GET/PUT /workflow-defaults`, `PUT /projects/{id}/workflow-defaults` | Default workflow per purpose, globally and per project. Replaces the single activate route. |
+
+### System prompts
+
+Every LLM job has its own system prompt, stored as a versioned template rather than in code: **director** (the main agent), **shot prompt writer** (the six-section H3 prompt), **asset builder** (one each for character, scene and prop), **story analysis**, **shot assist** and **compaction**. Built-in defaults ship in the repo under `prompts/builtin/`; your edits are saved as new versions, and you can reset to the built-in at any time. Templates take variables such as `{{project.direction}}` and `{{shot.description}}`, and every LLM call records the prompt version it used next to its token count.
+
+| Route | Notes |
+| --- | --- |
+| `GET /prompts` | Every purpose with its active version and whether it is built-in or edited. |
+| `GET /prompts/{purpose}`, `GET /prompts/{purpose}/versions` | The active template and its history. |
+| `POST /prompts/{purpose}/versions` | Save an edited template as a new version and make it active. |
+| `POST /prompts/{purpose}/activate`, `POST …/reset` | Switch to an older version, or back to the built-in. |
+| `POST /prompts/{purpose}/preview` | Fill the template with a real project or shot to see exactly what the model will get. |
+| `PUT /projects/{id}/prompts/{purpose}` | Optional per-project override, for example a different director voice for one film. |
+
+The design has no screen for either yet. A **Prompts** screen (list of purposes, editor with variables and preview, version history) and Built-in and Custom tabs on Workflows would cover them.
 
 Keep the legacy guard model throughout: `expected_*` revisions for writes that can race, `request_id` for idempotent creates, and the `draft → queued → uploading → running → succeeded | failed | cancelled` job lifecycle.
 
