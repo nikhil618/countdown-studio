@@ -254,4 +254,18 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE jobs ADD COLUMN batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL;
   ALTER TABLE shots ADD COLUMN cut_job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL;
   `,
+  `
+  CREATE TABLE problems (
+    id TEXT PRIMARY KEY,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    job_id TEXT,
+    pod_id TEXT,
+    project_id TEXT,
+    shot_id TEXT,
+    seen_at TEXT
+  );
+  CREATE INDEX problems_at ON problems(at);
+  `,
 ];

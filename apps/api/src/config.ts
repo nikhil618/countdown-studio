@@ -6,6 +6,9 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8790),
   DATA_DIR: z.string().default('./data'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  /** Folder for the daily log files. Defaults to `logs` in the data folder. */
+  LOG_DIR: z.string().optional(),
+  LOG_KEEP_DAYS: z.coerce.number().int().min(1).max(365).default(14),
   /** Folder of the built web app to serve at `/`. Skipped when it doesn't exist. */
   WEB_DIST: z.string().optional(),
   /** Folder of built-in workflow files (read-only in the studio). */
@@ -19,6 +22,8 @@ export type Config = {
   port: number;
   dataDir: string;
   logLevel: z.infer<typeof EnvSchema>['LOG_LEVEL'];
+  logDir: string;
+  logKeepDays: number;
   webDist?: string;
   builtinWorkflowsDir: string;
   builtinPromptsDir: string;
@@ -41,6 +46,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: e.PORT,
     dataDir: path.resolve(e.DATA_DIR),
     logLevel: e.LOG_LEVEL,
+    logDir: path.resolve(e.LOG_DIR ?? path.join(e.DATA_DIR, 'logs')),
+    logKeepDays: e.LOG_KEEP_DAYS,
     webDist: e.WEB_DIST ? path.resolve(e.WEB_DIST) : undefined,
     // src/ and dist/ both sit two folders below the repo root.
     builtinWorkflowsDir: path.resolve(

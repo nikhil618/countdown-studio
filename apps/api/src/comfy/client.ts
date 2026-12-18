@@ -91,7 +91,9 @@ export class ComfyClient {
     fd.append('image', new Blob([new Uint8Array(data)], { type: mime }), name);
     fd.append('overwrite', 'true');
     fd.append('subfolder', 'studio');
-    const r = (await (await this.req('/upload/image', { method: 'POST', body: fd })).json()) as {
+    // Uploads can be large (voice clips, big pictures): allow more time than other calls.
+    const long = new ComfyClient(this.base, this.auth, Math.max(this.timeoutMs, 5 * 60_000));
+    const r = (await (await long.req('/upload/image', { method: 'POST', body: fd })).json()) as {
       name: string;
       subfolder?: string;
     };

@@ -1,7 +1,8 @@
-import { inArray, or } from 'drizzle-orm';
+import { asc, gte, inArray, or } from 'drizzle-orm';
 import { ACTIVE_JOB_STATUSES, type StudioEvent } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { batches, jobs, pods, projects } from '../db/schema.js';
+import { batches, jobs, pods, problems, projects } from '../db/schema.js';
+import { shotCodes } from '../store/codes.js';
 
 type Listener = (e: StudioEvent) => void;
 
@@ -18,6 +19,10 @@ export class EventHub {
   private pods = new Map<string, string>();
   private batches = new Map<string, string>();
   private projects = new Map<string, string>();
+  /** Time of the newest problem already reported. */
+  private problemsAt = '';
+  /** Problems already reported at exactly that time. */
+  private problemsSeen = new Set<string>();
   private primed = false;
 
   constructor(
@@ -61,6 +66,8 @@ export class EventHub {
     this.pods.clear();
     this.batches.clear();
     this.projects.clear();
+    this.problemsAt = '';
+    this.problemsSeen.clear();
     this.poll();
     this.primed = true;
   }
@@ -129,6 +136,34 @@ export class EventHub {
       const key = `${p.updated}|${p.rev}`;
       if (this.projects.get(p.id) !== key && send) this.emit({ type: 'project', id: p.id });
       this.projects.set(p.id, key);
+    }
+    const fresh = this.db
+      .select()
+      .from(problems)
+      .where(gte(problems.at, this.problemsAt))
+      .orderBy(asc(problems.at))
+      .all()
+      .filter((p) => !this.problemsSeen.has(p.id));
+    if (fresh.length) {
+      const last = fresh.at(-1)!.at;
+      if (last !== this.problemsAt) this.problemsSeen.clear();
+      this.problemsAt = last;
+      for (const p of fresh) if (p.at === last) this.problemsSeen.add(p.id);
+      if (send) {
+        const codes = shotCodes(this.db, [
+          ...new Set(fresh.flatMap((p) => (p.projectId ? [p.projectId] : []))),
+        ]);
+        for (const p of fresh) {
+          this.emit({
+            type: 'problem',
+            id: p.id,
+            kind: p.kind,
+            message: p.message,
+            project_id: p.projectId,
+            shot_code: p.shotId ? (codes.get(p.shotId) ?? null) : null,
+          });
+        }
+      }
     }
   }
 }

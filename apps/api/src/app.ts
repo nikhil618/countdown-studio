@@ -5,7 +5,11 @@ import fastifyStatic from '@fastify/static';
 import type { HealthResponse } from '@studio/shared';
 import fastifyMultipart from '@fastify/multipart';
 import type { Config } from './config.js';
-import { openDb, type Db } from './db/index.js';
+import { backupDir, openDb, type Db } from './db/index.js';
+import { BackupService } from './lib/backups.js';
+import { LogStream, REDACT } from './lib/logs.js';
+import { getSystemSettings, recordProblem } from './store/system.js';
+import { systemRoutes } from './routes/system.js';
 import { BlobStore } from './lib/blobs.js';
 import { HttpError } from './lib/http.js';
 import { fileRoutes } from './routes/files.js';
@@ -34,12 +38,17 @@ export async function buildApp(
     llm?: ClientFactory;
     /** How often GET /events looks for changes. */
     eventsMs?: number;
+    /** false: no automatic backups (tests). */
+    backups?: false;
   } = {},
 ): Promise<FastifyInstance> {
+  const logStream =
+    config.logLevel === 'silent' ? undefined : new LogStream(config.logDir, config.logKeepDays);
   const app = Fastify({
-    logger: { level: config.logLevel },
+    logger: { level: config.logLevel, redact: REDACT, ...(logStream && { stream: logStream }) },
   });
-  const db = deps.db ?? openDb(path.join(config.dataDir, 'studio.db'));
+  const dbFile = path.join(config.dataDir, 'studio.db');
+  const db = deps.db ?? openDb(dbFile);
   const blobs = new BlobStore(path.join(config.dataDir, 'blobs'));
   setBuiltinPromptsDir(config.builtinPromptsDir);
   const llm = deps.llm ?? defaultClientFactory;
@@ -50,18 +59,32 @@ export async function buildApp(
   const events = new EventHub(db, deps.eventsMs);
   app.decorate('events', events);
   app.addHook('preClose', async () => events.close());
+  const backups = new BackupService(
+    db.$client,
+    backupDir(dbFile),
+    () => getSystemSettings(db),
+    app.log,
+    (message) => recordProblem(db, { kind: 'backup_failed', message }),
+  );
+  if (deps.backups !== false) app.addHook('onReady', async () => backups.start());
+  app.decorate('backups', backups);
   app.addHook('onClose', async () => {
+    backups.stop();
     await dispatcher.stop();
     if (!deps.db) db.$client.close();
   });
 
-  app.setErrorHandler((err: FastifyError | HttpError, _req, reply) => {
+  app.setErrorHandler((err: FastifyError | HttpError, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.statusCode).send({ detail: err.detail });
     const status = err.statusCode ?? 500;
-    if (status >= 500) app.log.error(err);
-    return reply
-      .status(status)
-      .send({ detail: status >= 500 ? 'Internal server error' : err.message });
+    if (status >= 500) {
+      req.log.error({ err }, 'request failed');
+      // `ref` matches the request id in the log file, so the full error can be found there.
+      return reply
+        .status(status)
+        .send({ detail: 'Something went wrong in the studio.', ref: req.id });
+    }
+    return reply.status(status).send({ detail: err.message });
   });
 
   await app.register(fastifyMultipart, {
@@ -81,6 +104,7 @@ export async function buildApp(
       await api.register(libraryRoutes, { db, blobs });
       await api.register(fileRoutes, { db, blobs });
       await api.register(renderRoutes, { db, dispatcher, events });
+      await api.register(systemRoutes, { db, backups, config, version: VERSION });
       await api.register(llmRoutes, { db, llm, kick: () => void dispatcher.tick() });
     },
     { prefix: '/api' },
@@ -105,5 +129,6 @@ declare module 'fastify' {
   interface FastifyInstance {
     dispatcher: Dispatcher;
     events: EventHub;
+    backups: BackupService;
   }
 }

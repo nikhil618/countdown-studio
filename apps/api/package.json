@@ -8,7 +8,8 @@
     "build": "tsup",
     "start": "node --env-file-if-exists=../../.env dist/server.js",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "restore": "tsx --env-file-if-exists=../../.env src/restore.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",

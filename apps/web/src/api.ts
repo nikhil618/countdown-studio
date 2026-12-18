@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import {
+  Backup,
+  Backups,
+  ProblemList,
+  SystemInfo,
+  SystemSettings,
+  type PatchSystemSettings,
   Batch,
   Costs,
   Preflight,
@@ -53,12 +59,14 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     public detail: unknown,
+    /** For unexpected failures: the request's id in the studio's log file. */
+    public ref?: string,
   ) {
-    super(
+    const text =
       typeof detail === 'string'
         ? detail
-        : ((detail as { message?: string } | null)?.message ?? `Request failed (${status})`),
-    );
+        : ((detail as { message?: string } | null)?.message ?? `Request failed (${status})`);
+    super(ref ? `${text} The log has the details under ${ref}.` : text);
   }
   get code(): string | undefined {
     return (this.detail as { code?: string } | null)?.code;
@@ -79,8 +87,11 @@ async function call<T>(
   }
   const res = await fetch(url, init);
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new ApiError(res.status, (err as { detail?: unknown }).detail);
+    const err = (await res.json().catch(() => ({ detail: res.statusText }))) as {
+      detail?: unknown;
+      ref?: string;
+    };
+    throw new ApiError(res.status, err.detail, err.ref);
   }
   if (res.status === 204 || !schema) return undefined as T;
   return schema.parse(await res.json());
@@ -96,6 +107,20 @@ const upload = (fields: Record<string, string | undefined>, file: File) => {
 
 export const api = {
   health: () => call('GET', '/api/health', HealthResponse),
+  system: () => call('GET', '/api/system', SystemInfo),
+  systemSettings: () => call('GET', '/api/settings/system', SystemSettings),
+  setSystemSettings: (body: PatchSystemSettings) =>
+    call('PUT', '/api/settings/system', SystemSettings, body),
+  problems: (q: { unseen?: boolean; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (q.unseen) qs.set('unseen', 'true');
+    if (q.limit) qs.set('limit', String(q.limit));
+    return call('GET', `/api/problems${qs.size ? `?${qs}` : ''}`, ProblemList);
+  },
+  markProblemsSeen: (ids?: string[]) =>
+    call('POST', '/api/problems/seen', z.object({ marked: z.number() }), { ids }),
+  backups: () => call('GET', '/api/backups', Backups),
+  backupNow: () => call('POST', '/api/backups', Backup),
 
   projects: () => call('GET', '/api/projects', z.array(Project)),
   project: (id: string) => call('GET', `/api/projects/${id}`, ProjectDetail),
@@ -325,8 +350,11 @@ export async function streamChat(
   );
   if (res.status === 204) return;
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new ApiError(res.status, (err as { detail?: unknown }).detail);
+    const err = (await res.json().catch(() => ({ detail: res.statusText }))) as {
+      detail?: unknown;
+      ref?: string;
+    };
+    throw new ApiError(res.status, err.detail, err.ref);
   }
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';

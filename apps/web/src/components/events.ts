@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { StudioEvent } from '@studio/shared';
+import { toastProblem } from './problems';
 
 /**
  * Listens to GET /events and refreshes what each change touches, so screens update live
@@ -37,6 +38,9 @@ export function useLiveEvents() {
         touch(['pods'], ['health']);
       } else if (e.type === 'batch') {
         touch(['batch', e.project_id], ['jobs']);
+      } else if (e.type === 'problem') {
+        touch(['problems']);
+        toastProblem(e);
       } else {
         touch(['project', e.id], ['projects'], ['shot']);
       }

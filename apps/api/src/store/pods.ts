@@ -11,6 +11,7 @@ import {
 import { ComfyClient, ComfyError, type PodAuth } from '../comfy/client.js';
 import { checkWorkflowOnPod } from '../comfy/check.js';
 import { readSecret } from '../config.js';
+import { recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
 import { jobs, podFiles, pods } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
@@ -203,6 +204,9 @@ export function markPodDown(db: Db, id: string, state: PodState, error: string) 
     .set({ state, lastError: error, lastCheckedAt: now(), downSince: r.downSince ?? now() })
     .where(eq(pods.id, id))
     .run();
+  if (!r.downSince) {
+    recordProblem(db, { kind: 'pod_down', message: `${r.name}: ${error}`, podId: id });
+  }
 }
 
 /**

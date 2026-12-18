@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { api } from '../api';
+import { ProblemsButton } from './problems';
 
 const NAV = [
   { to: '/direct', label: 'Direct' },
@@ -55,6 +56,7 @@ export function TopBar({ project }: { project?: string }) {
       >
         {health.isError ? 'API not answering' : podsLabel(health.data?.pods)}
       </Link>
+      <ProblemsButton />
     </header>
   );
 }

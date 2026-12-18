@@ -25,6 +25,7 @@ export function SettingsScreen() {
           ['#llm', 'Cloud model'],
           ['#defaults', 'Workflow defaults'],
           ['#pods', 'Pods'],
+          ['#studio', 'Time limits and backups'],
         ].map(([href, l]) => (
           <a
             key={href}
@@ -43,6 +44,7 @@ export function SettingsScreen() {
         <CloudModel />
         <Defaults />
         <Pods />
+        <Studio />
       </div>
     </main>
   );
@@ -492,5 +494,184 @@ function PodRow({
       <ErrorText error={patch.error ?? check.error ?? remove.error} />
       <p className="m-0 text-[13px] text-muted">{podMeta(p)}</p>
     </article>
+  );
+}
+
+const mb = (n: number) =>
+  n < 1_048_576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1_048_576).toFixed(1)} MB`;
+const at = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const BACKUP_REASON = {
+  auto: 'Automatic',
+  manual: 'Backed up by you',
+  upgrade: 'Before an upgrade',
+  restore: 'Before a restore',
+} as const;
+
+/** A number box that saves when you leave it, if the value is in range. */
+function NumberSetting({
+  label: text,
+  value,
+  min,
+  max,
+  onSave,
+  hint,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onSave: (n: number) => void;
+  hint: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const n = Number(draft);
+  const bad = draft !== null && (!Number.isInteger(n) || n < min || n > max);
+  return (
+    <label className={lbl}>
+      {text}
+      <input
+        className={input}
+        type="number"
+        min={min}
+        max={max}
+        value={draft ?? value}
+        aria-invalid={bad}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft !== null && !bad && n !== value) onSave(n);
+          if (!bad) setDraft(null);
+        }}
+      />
+      <span className={bad ? 'text-warn' : 'text-faint'}>
+        {bad ? `Use a whole number from ${min} to ${max}.` : hint}
+      </span>
+    </label>
+  );
+}
+
+function Studio() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['system-settings'], queryFn: api.systemSettings });
+  const info = useQuery({ queryKey: ['system'], queryFn: api.system });
+  const backups = useQuery({ queryKey: ['backups'], queryFn: api.backups });
+  const save = useMutation({
+    mutationFn: api.setSystemSettings,
+    onSuccess: (v) => {
+      qc.setQueryData(['system-settings'], v);
+      void qc.invalidateQueries({ queryKey: ['backups'] });
+    },
+  });
+  const now = useMutation({
+    mutationFn: api.backupNow,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['backups'] }),
+  });
+  const s = q.data;
+  const b = backups.data;
+
+  return (
+    <section id="studio" aria-labelledby="studio-h" className="flex flex-col gap-3.5">
+      <div className="flex flex-col gap-0.5">
+        <h2 id="studio-h" className="m-0 text-xl font-medium">
+          Time limits and backups
+        </h2>
+        <p className="m-0 text-[13px] text-muted">
+          The studio keeps everything in one database on this computer. It copies it on a timer, and
+          before every upgrade.
+        </p>
+      </div>
+      {!s ? (
+        <ErrorText error={q.error} />
+      ) : (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4">
+          <NumberSetting
+            label="Render time limit, minutes"
+            value={s.render_timeout_min}
+            min={5}
+            max={1440}
+            hint="A render running longer is stopped and marked failed."
+            onSave={(n) => save.mutate({ render_timeout_min: n })}
+          />
+          <NumberSetting
+            label="Back up every, hours"
+            value={s.backup_every_hours}
+            min={0}
+            max={168}
+            hint={
+              s.backup_every_hours === 0
+                ? 'Automatic backups are off.'
+                : '0 turns automatic backups off.'
+            }
+            onSave={(n) => save.mutate({ backup_every_hours: n })}
+          />
+          <NumberSetting
+            label="Backups to keep"
+            value={s.backups_kept}
+            min={1}
+            max={200}
+            hint="Older ones are removed. Upgrade backups are kept apart."
+            onSave={(n) => save.mutate({ backups_kept: n })}
+          />
+        </div>
+      )}
+      <ErrorText error={save.error} />
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          className={btnQuiet}
+          disabled={now.isPending}
+          onClick={() => now.mutate()}
+        >
+          {now.isPending ? 'Backing up…' : 'Back up now'}
+        </button>
+        {b && (
+          <p className="m-0 text-[13px] text-muted">
+            {b.last_at ? `Last backup ${at(b.last_at)}.` : 'No backups yet.'}{' '}
+            {b.next_at && `Next one due ${at(b.next_at)}.`}
+          </p>
+        )}
+        <ErrorText error={now.error ?? backups.error} />
+      </div>
+      {b && b.items.length > 0 && (
+        <ul
+          aria-label="Backups"
+          className="m-0 flex list-none flex-col rounded-xl border border-line p-0"
+        >
+          {b.items.slice(0, 8).map((x) => (
+            <li
+              key={x.name}
+              className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 border-b border-line px-4 py-2.5 text-sm last:border-b-0"
+            >
+              <span className="min-w-[180px] text-ink">{at(x.created_at)}</span>
+              <span className="flex-1 text-muted">{BACKUP_REASON[x.reason]}</span>
+              <span className="text-faint">{mb(x.bytes)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(b || info.data) && (
+        <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-[13px]">
+          {b && (
+            <>
+              <dt className="text-muted">Backups folder</dt>
+              <dd className={`m-0 break-all ${mono}`}>{b.dir}</dd>
+            </>
+          )}
+          {info.data && (
+            <>
+              <dt className="text-muted">Log files</dt>
+              <dd className={`m-0 break-all ${mono}`}>{info.data.log_dir}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      <p className="m-0 text-[13px] text-muted">
+        To put a backup back, stop the studio and run{' '}
+        <code className={mono}>pnpm --filter @studio/api restore</code> to list them, then add a
+        backup’s name. Pictures and clips live in the blobs folder beside the database and are never
+        deleted, so a restored database still finds them.
+      </p>
+    </section>
   );
 }

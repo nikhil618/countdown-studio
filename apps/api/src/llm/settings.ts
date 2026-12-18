@@ -50,10 +50,13 @@ export const defaultClientFactory: ClientFactory = (s) => {
       throw new LlmNotConfigured(
         `${s.key_env} is not set in .env. Add it, then restart the studio.`,
       );
-    return new Anthropic({ apiKey: key });
+    return new Anthropic({ apiKey: key, ...CLIENT_LIMITS });
   }
-  return new Anthropic();
+  return new Anthropic(CLIENT_LIMITS);
 };
+
+/** Each model request may take up to 10 minutes; failed connections and overloads retry twice. */
+const CLIENT_LIMITS = { timeout: 10 * 60_000, maxRetries: 2 };
 
 /** Records one model call's tokens, against the prompt version it used. */
 export function recordUsage(
