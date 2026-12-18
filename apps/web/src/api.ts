@@ -24,6 +24,20 @@ import {
   type TestWorkflowBody,
   type WorkflowMapping,
   type WorkflowPurpose,
+  LlmSettingsView,
+  LlmTestResult,
+  PromptInfo,
+  PromptPreview,
+  type PromptPurpose,
+  AssetBuild,
+  ChatHistory,
+  Proposal,
+  Shot,
+  StoryAnalysis,
+  type BuildKind,
+  type ChatEvent,
+  type PatchShotBody,
+  type ShotMaterialsBody,
 } from '@studio/shared';
 
 /** An API error carrying the server's `detail` (a string or a `{ code, message }` object). */
@@ -153,4 +167,144 @@ export const api = {
   submitShot: (shotId: string, body: SubmitShotBody = {}) =>
     call('POST', `/api/shots/${shotId}/submit`, Job, body),
   cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),
+  noteJob: (id: string, note: string) => call('PATCH', `/api/jobs/${id}`, Job, { note }),
+
+  llmSettings: () => call('GET', '/api/director/model', LlmSettingsView),
+  setLlmSettings: (body: Partial<Omit<LlmSettingsView, 'key_set'>>) =>
+    call('PUT', '/api/director/model', LlmSettingsView, body),
+  testLlm: () => call('POST', '/api/director/model/test', LlmTestResult, {}),
+
+  prompts: (projectId?: string) =>
+    call(
+      'GET',
+      `/api/prompts${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
+      z.array(PromptInfo),
+    ),
+  savePrompt: (purpose: PromptPurpose, text: string, project_id?: string) =>
+    call('POST', `/api/prompts/${purpose}/versions`, PromptInfo, { text, project_id }),
+  activatePrompt: (purpose: PromptPurpose, version: number, project_id?: string) =>
+    call('POST', `/api/prompts/${purpose}/activate`, PromptInfo, { version, project_id }),
+  resetPrompt: (purpose: PromptPurpose, project_id?: string) =>
+    call('POST', `/api/prompts/${purpose}/reset`, PromptInfo, { project_id }),
+  previewPrompt: (
+    purpose: PromptPurpose,
+    body: { text?: string; project_id?: string; shot_id?: string },
+  ) => call('POST', `/api/prompts/${purpose}/preview`, PromptPreview, body),
+
+  shot: (id: string) => call('GET', `/api/shots/${id}`, Shot),
+  patchShot: (id: string, body: PatchShotBody) => call('PATCH', `/api/shots/${id}`, Shot, body),
+  setMaterials: (id: string, body: ShotMaterialsBody) =>
+    call('PUT', `/api/shots/${id}/materials`, Shot, body),
+  takes: (shotId: string) => call('GET', `/api/shots/${shotId}/takes`, z.array(Job)),
+  assistShot: (id: string, request: string) =>
+    call('POST', `/api/shots/${id}/assist`, z.object({ description: z.string() }), { request }),
+  writePrompt: (id: string, notes = '') =>
+    call(
+      'POST',
+      `/api/shots/${id}/write-prompt`,
+      z.object({ prompt_sections: z.record(z.string(), z.string()), chars: z.number() }),
+      { notes },
+    ),
+  storyAnalysis: (projectId: string) =>
+    call('POST', `/api/projects/${projectId}/story-analysis`, StoryAnalysis, {}),
+
+  chatHistory: (projectId: string) =>
+    call('GET', `/api/projects/${projectId}/chat/history`, ChatHistory),
+  cancelChat: (projectId: string) =>
+    call('POST', `/api/projects/${projectId}/chat/cancel`, z.object({ running: z.boolean() }), {}),
+  compactChat: (projectId: string) =>
+    call(
+      'POST',
+      `/api/projects/${projectId}/chat/compact`,
+      z.object({ compacted: z.number() }),
+      {},
+    ),
+  decideProposal: (projectId: string, id: string, accept: boolean) =>
+    call(
+      'POST',
+      `/api/projects/${projectId}/chat/proposals/${id}/${accept ? 'accept' : 'decline'}`,
+      z.object({ proposal: Proposal, shot: Shot.nullable() }),
+      {},
+    ),
+
+  builds: (projectId?: string) =>
+    call(
+      'GET',
+      `/api/asset-builds${projectId ? `?project_id=${projectId}` : ''}`,
+      z.array(AssetBuild),
+    ),
+  build: (id: string) => call('GET', `/api/asset-builds/${id}`, AssetBuild),
+  createBuild: (body: {
+    kind: BuildKind;
+    name?: string;
+    project_id?: string;
+    edit_asset_id?: string;
+  }) => call('POST', '/api/asset-builds', AssetBuild, body),
+  patchBuild: (id: string, body: { name?: string; exact_words?: string }) =>
+    call('PATCH', `/api/asset-builds/${id}`, AssetBuild, body),
+  buildMessage: (id: string, text: string) =>
+    call('POST', `/api/asset-builds/${id}/messages`, AssetBuild, { text }),
+  acceptLook: (id: string, job_id: string) =>
+    call('POST', `/api/asset-builds/${id}/look`, AssetBuild, { job_id }),
+  dropLook: (id: string) => call('DELETE', `/api/asset-builds/${id}/look`, AssetBuild),
+  retryView: (id: string, name: string, note = '') =>
+    call('POST', `/api/asset-builds/${id}/views/${encodeURIComponent(name)}/retry`, AssetBuild, {
+      note,
+    }),
+  acceptView: (id: string, name: string | 'all') =>
+    call(
+      'POST',
+      `/api/asset-builds/${id}/views/${encodeURIComponent(name)}/accept`,
+      AssetBuild,
+      {},
+    ),
+  saveBuild: (id: string, add_to_project: boolean) =>
+    call(
+      'POST',
+      `/api/asset-builds/${id}/save`,
+      z.object({ build: AssetBuild, asset: AssetDetail }),
+      { add_to_project },
+    ),
 };
+
+/**
+ * Sends a message to the Director and reads its events as they stream. With no text, reattaches
+ * to a turn that is already running. Resolves when the turn ends.
+ */
+export async function streamChat(
+  projectId: string,
+  body: { text: string; shot_id?: string } | null,
+  onEvent: (e: ChatEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const url = `/api/projects/${projectId}/chat/stream`;
+  const res = await fetch(
+    url,
+    body
+      ? {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+          body: JSON.stringify(body),
+          signal,
+        }
+      : { headers: { accept: 'text/event-stream' }, signal },
+  );
+  if (res.status === 204) return;
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new ApiError(res.status, (err as { detail?: unknown }).detail);
+  }
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let i: number;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      if (chunk.startsWith('data: ')) onEvent(JSON.parse(chunk.slice(6)) as ChatEvent);
+    }
+  }
+}

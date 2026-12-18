@@ -1,0 +1,345 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { ChatHistory, ProjectDetail, Shot } from '@studio/shared';
+import { buildMessages } from '../src/llm/director.js';
+import { fakeLlm, sse } from './fake-llm.js';
+import { makeApp } from './helpers.js';
+
+let app: FastifyInstance;
+afterEach(async () => app?.close());
+
+const inject = (method: string, url: string, payload?: unknown) =>
+  app.inject({ method: method as 'GET', url, payload: payload as object });
+
+const SECTIONS = {
+  output: 'A 6-second 16:9 video.',
+  look: 'Neon rain.',
+  characters: 'Kai at left.',
+  props: 'None.',
+  timeline: '0:00-6:00 Kai runs.',
+  negative: 'No subtitles.',
+};
+
+const toolUse = (id: string, name: string, input: unknown) => ({
+  type: 'tool_use',
+  id,
+  name,
+  input,
+});
+const lastUserText = (p: { messages: { role: string; content: unknown }[] }) =>
+  JSON.stringify(p.messages.at(-1)!.content);
+
+async function project() {
+  const d = ProjectDetail.parse(
+    (await inject('POST', '/api/projects', { name: 'Countdown', direction: 'Neon rain' })).json(),
+  );
+  return d.project.id;
+}
+
+describe('director', () => {
+  it('plans shots, writes a prompt, proposes a change and hears the decision', async () => {
+    const fake = fakeLlm((p) => {
+      if (p.output_config?.format)
+        return { content: [{ type: 'text', text: JSON.stringify(SECTIONS) }] };
+      const last = lastUserText(p);
+      if (last.includes('Plan the opening')) {
+        return {
+          content: [
+            { type: 'text', text: 'Planning.' },
+            toolUse('t1', 'add_shots', {
+              shots: [
+                { part: 'Opening', title: 'Kai runs', description: 'Kai runs.', duration_s: 6 },
+                { part: 'Opening', title: 'Gate opens', description: 'A gate.', duration_s: 20 },
+              ],
+            }),
+          ],
+        };
+      }
+      if (last.includes('"t1"') && last.includes('Invalid input')) {
+        return {
+          content: [
+            toolUse('t2', 'add_shots', {
+              shots: [
+                { part: 'Opening', title: 'Kai runs', description: 'Kai runs.', duration_s: 6 },
+                { part: 'Opening', title: 'Gate opens', description: 'A gate.', duration_s: 8 },
+              ],
+            }),
+          ],
+        };
+      }
+      if (last.includes('"t2"'))
+        return { content: [toolUse('t3', 'write_prompt', { shot: 'S1-C1' })] };
+      if (last.includes('"t3"')) {
+        return {
+          content: [
+            toolUse('t4', 'revise_shot', {
+              shot: 'S1-C1',
+              description: 'Kai sprints through the rain.',
+              reason: 'Stronger verb',
+            }),
+            toolUse('t5', 'write_prompt', { shot: 'S1-C1', notes: 'More rain' }),
+          ],
+        };
+      }
+      if (last.includes('"t4"')) return { content: [{ type: 'text', text: 'Two shots planned.' }] };
+      return { content: [{ type: 'text', text: 'Noted.' }] };
+    });
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+
+    const res = await inject('POST', `/api/projects/${id}/chat/stream`, {
+      text: 'Plan the opening',
+    });
+    expect(res.headers['content-type']).toContain('text/event-stream');
+    const events = sse(res.body);
+    expect(events[0]!.type).toBe('turn');
+    expect(events.filter((e) => e.type === 'text').map((e) => e.text)).toEqual([
+      'Planning.',
+      'Two shots planned.',
+    ]);
+    const steps = events
+      .filter((e) => e.type === 'step')
+      .map((e) => e.step as { label: string; ok: boolean });
+    expect(steps.map((s) => s.ok)).toEqual([false, true, true, true, true]);
+    expect(steps[1]!.label).toBe('Added 2 shots');
+    expect(events.filter((e) => e.type === 'proposal')).toHaveLength(2);
+    expect(events.at(-1)).toEqual({ type: 'done', note: null });
+
+    // Director requests: thinking, effort, caching, fallbacks and tools.
+    const first = fake.requests[0]!;
+    expect(first.model).toBe('claude-opus-5-5');
+    expect(first.thinking).toEqual({ type: 'adaptive' });
+    expect(first.output_config).toEqual({ effort: 'high' });
+    expect(first.cache_control).toEqual({ type: 'ephemeral' });
+    expect(first.fallbacks).toBe('default');
+    expect(first.betas).toEqual(['server-side-fallback-2026-07-01']);
+    expect(first.system as string).toContain('You are the Director for Countdown');
+
+    const detail = ProjectDetail.parse((await inject('GET', `/api/projects/${id}`)).json());
+    expect(detail.shots.map((s) => s.code)).toEqual(['S1-C1', 'S1-C2']);
+    const s1 = detail.shots[0]!;
+    expect(s1.prompt_sections).toEqual(SECTIONS);
+    expect(s1.description).toBe('Kai runs.');
+
+    const h = ChatHistory.parse((await inject('GET', `/api/projects/${id}/chat/history`)).json());
+    expect(h.turns).toHaveLength(1);
+    const turn = h.turns[0]!;
+    expect(turn.user).toBe('Plan the opening');
+    expect(turn.reply).toBe('Planning.\n\nTwo shots planned.');
+    expect(turn.steps.map((s) => s.label)).toEqual([
+      'Tried add_shots',
+      'Added 2 shots',
+      'Wrote the prompt for S1-C1',
+      'Suggested a change to S1-C1',
+      'Suggested a new prompt for S1-C1',
+    ]);
+    expect(turn.proposals.map((p) => p.kind)).toEqual(['revise_shot', 'set_prompt']);
+    expect(h.tokens.input).toBeGreaterThan(0);
+
+    const [revise, prompt] = turn.proposals;
+    const acc = await inject('POST', `/api/projects/${id}/chat/proposals/${revise!.id}/accept`);
+    expect(acc.statusCode).toBe(200);
+    expect(Shot.parse(acc.json().shot).description).toBe('Kai sprints through the rain.');
+    // The prompt suggestion touches other fields, so it still applies.
+    expect(
+      (await inject('POST', `/api/projects/${id}/chat/proposals/${prompt!.id}/decline`)).statusCode,
+    ).toBe(200);
+    const again = await inject('POST', `/api/projects/${id}/chat/proposals/${prompt!.id}/accept`);
+    expect(again.json().detail.code).toBe('PROPOSAL_DECIDED');
+
+    // The next turn tells the Director what happened, and the on-screen shot.
+    await inject('POST', `/api/projects/${id}/chat/stream`, { text: 'Thanks', shot_id: s1.id });
+    const req = fake.requests.at(-1)!;
+    const said = lastUserText(req);
+    expect(said).toContain('accepted your change to S1-C1');
+    expect(said).toContain('kept their own over your prompt for S1-C1');
+    expect(said).toContain('[On screen: S1-C1]');
+    // History stays valid: user and assistant alternate.
+    expect(req.messages.map((m) => m.role).join(',')).toMatch(/^user(,assistant,user)*$/);
+  });
+
+  it('streams every event over a real connection', async () => {
+    const fake = fakeLlm(async (p) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return lastUserText(p).includes('tool_result')
+        ? { content: [{ type: 'text', text: 'Done.' }] }
+        : { content: [toolUse('a', 'get_storyboard', {})] };
+    });
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const url = await app.listen({ port: 0, host: '127.0.0.1' });
+    const res = await fetch(`${url}/api/projects/${id}/chat/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'hi' }),
+    });
+    const events = sse(await res.text());
+    expect(events.map((e) => e.type)).toEqual(['turn', 'step', 'text', 'done']);
+  });
+
+  it('marks a stale proposal when the shot changed', async () => {
+    const fake = fakeLlm((p) =>
+      lastUserText(p).includes('tighten')
+        ? {
+            content: [
+              toolUse('a', 'revise_shot', { shot: 'S1-C1', title: 'Run', reason: 'Short' }),
+            ],
+          }
+        : { content: [{ type: 'text', text: 'Done.' }] },
+    );
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const shot = Shot.parse(
+      (
+        await inject('POST', `/api/projects/${id}/shots`, {
+          request_id: 'x',
+          shots: [{ title: 'Kai runs', duration_s: 6 }],
+        })
+      ).json().shots[0],
+    );
+    await inject('POST', `/api/projects/${id}/chat/stream`, { text: 'tighten it' });
+    const h = ChatHistory.parse((await inject('GET', `/api/projects/${id}/chat/history`)).json());
+    const p = h.turns[0]!.proposals[0]!;
+    await inject('PATCH', `/api/shots/${shot.id}`, {
+      expected_revision: shot.revision,
+      title: 'Mine',
+    });
+    const r = await inject('POST', `/api/projects/${id}/chat/proposals/${p.id}/accept`);
+    expect(r.statusCode).toBe(409);
+    expect(r.json().detail.code).toBe('SHOT_CHANGED');
+  });
+
+  it('refuses a second message while a turn runs, and can stop it', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fake = fakeLlm(async () => {
+      await gate;
+      return { content: [toolUse('a', 'get_storyboard', {})] };
+    });
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const first = inject('POST', `/api/projects/${id}/chat/stream`, { text: 'one' });
+    await new Promise((r) => setTimeout(r, 20));
+    const busy = await inject('POST', `/api/projects/${id}/chat/stream`, { text: 'two' });
+    expect(busy.json().detail.code).toBe('CHAT_BUSY');
+    expect((await inject('POST', `/api/projects/${id}/chat/cancel`)).json()).toEqual({
+      running: true,
+    });
+    release();
+    const events = sse((await first).body);
+    expect(events.at(-1)).toEqual({ type: 'done', note: 'Stopped.' });
+    const h = ChatHistory.parse((await inject('GET', `/api/projects/${id}/chat/history`)).json());
+    expect(h.running).toBe(false);
+    expect(h.turns[0]!.note).toBe('Stopped.');
+  });
+
+  it('leaves a declined exchange out of later requests, and compacts', async () => {
+    const fake = fakeLlm((p, n) => {
+      if (lastUserText(p).includes('bad')) return { content: [], stop_reason: 'refusal' };
+      if ((p.system as string).startsWith('Summarize'))
+        return { content: [{ type: 'text', text: 'They said hi.' }] };
+      return { content: [{ type: 'text', text: `ok ${n}` }] };
+    });
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const r = sse((await inject('POST', `/api/projects/${id}/chat/stream`, { text: 'bad' })).body);
+    expect(r.at(-1)).toEqual({ type: 'done', note: 'The model declined this request.' });
+    await inject('POST', `/api/projects/${id}/chat/stream`, { text: 'hi' });
+    expect(JSON.stringify(fake.requests.at(-1)!.messages)).not.toContain('bad');
+
+    await inject('POST', '/api/prompts/compaction/versions', {
+      text: 'Summarize {{chat.history}}',
+    });
+    const c = await inject('POST', `/api/projects/${id}/chat/compact`);
+    expect(c.json()).toEqual({ compacted: 2 });
+    await inject('POST', `/api/projects/${id}/chat/stream`, { text: 'next' });
+    const msgs = fake.requests.at(-1)!.messages;
+    expect(msgs).toHaveLength(1);
+    expect(JSON.stringify(msgs[0]!.content)).toContain('They said hi.');
+    const h = ChatHistory.parse((await inject('GET', `/api/projects/${id}/chat/history`)).json());
+    expect(h.turns.map((t) => t.compacted)).toEqual([true, true, false]);
+  });
+
+  it('gives an unanswered tool call a result when building history', () => {
+    const row = (role: string, content: unknown[], archived = false) => ({
+      id: 0,
+      projectId: 'p',
+      turnId: 't',
+      role,
+      content,
+      shotId: null,
+      archived,
+      createdAt: '',
+    });
+    const msgs = buildMessages([
+      row('user', [{ type: 'text', text: 'go' }]),
+      row('assistant', [{ type: 'tool_use', id: 'x', name: 'get_storyboard', input: {} }]),
+      row('note', [{ type: 'text', text: 'Stopped.' }]),
+      row('user', [{ type: 'text', text: 'again' }]),
+    ]);
+    expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    const c = msgs[2]!.content as { type: string }[];
+    expect(c.map((b) => b.type)).toEqual(['tool_result', 'text']);
+  });
+});
+
+describe('model jobs', () => {
+  it('analyzes the story, assists a shot and writes a prompt', async () => {
+    const fake = fakeLlm((p) => {
+      const sys = p.system as string;
+      if (sys.startsWith('Read this story'))
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                parts: [{ title: 'Opening', summary: 'Kai wakes.' }],
+                needs: [
+                  { name: 'Kai', kind: 'character', library_name: null, description: 'A boy.' },
+                ],
+              }),
+            },
+          ],
+        };
+      if (sys.startsWith('Change shot'))
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ description: 'Kai sprints.' }) }],
+        };
+      if (sys.startsWith('You write MiniMax'))
+        return { content: [{ type: 'text', text: JSON.stringify(SECTIONS) }] };
+      return { content: [], stop_reason: 'refusal' };
+    });
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const a = await inject('POST', `/api/projects/${id}/story-analysis`);
+    expect(a.json().needs[0].name).toBe('Kai');
+    const shot = Shot.parse(
+      (
+        await inject('POST', `/api/projects/${id}/shots`, {
+          request_id: 'x',
+          shots: [{ title: 'Kai runs', duration_s: 6 }],
+        })
+      ).json().shots[0],
+    );
+    const as = await inject('POST', `/api/shots/${shot.id}/assist`, { request: 'faster' });
+    expect(as.json()).toEqual({ description: 'Kai sprints.' });
+    expect(fake.requests[1]!.system).toContain('Asked: faster');
+    const w = await inject('POST', `/api/shots/${shot.id}/write-prompt`, {});
+    expect(w.json().prompt_sections).toEqual(SECTIONS);
+    expect(w.json().chars).toBeGreaterThan(50);
+
+    await inject('PUT', '/api/director/model', { small_model: 'claude-haiku-5-5' });
+    await inject('POST', `/api/shots/${shot.id}/assist`, { request: 'x' });
+    const last = fake.requests.at(-1)!;
+    expect(last.model).toBe('claude-haiku-5-5');
+    expect(last.fallbacks).toBeUndefined();
+  });
+
+  it('reports a missing key without calling out', async () => {
+    app = await makeApp();
+    const id = await project();
+    const r = await inject('POST', `/api/projects/${id}/story-analysis`);
+    expect(r.statusCode).toBe(502);
+    expect(r.json().detail.message).toContain('ANTHROPIC_API_KEY is not set');
+  });
+});

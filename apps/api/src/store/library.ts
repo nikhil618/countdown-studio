@@ -32,6 +32,7 @@ function versionDto(
     bytes: b.bytes,
     url: fileUrl(v.sha256),
     created_at: v.createdAt,
+    views: v.views.map((x) => ({ name: x.name, url: fileUrl(x.sha256) })),
   };
 }
 

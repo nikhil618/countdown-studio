@@ -5,7 +5,10 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 
-export async function makeApp(env: Record<string, string> = {}): Promise<FastifyInstance> {
+export async function makeApp(
+  env: Record<string, string> = {},
+  deps: Parameters<typeof buildApp>[1] = {},
+): Promise<FastifyInstance> {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'studio-'));
   return buildApp(
     loadConfig({
@@ -16,7 +19,7 @@ export async function makeApp(env: Record<string, string> = {}): Promise<Fastify
       ...env,
     }),
     // Tests drive the dispatcher by hand with tick().
-    { dispatcher: { autostart: false } },
+    { dispatcher: { autostart: false }, ...deps },
   );
 }
 

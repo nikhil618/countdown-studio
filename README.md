@@ -66,7 +66,7 @@ Open `.env` and fill in what you have. It is git-ignored and never leaves your m
 | `HOST`, `PORT`          | Where the studio listens. Default `127.0.0.1:8790`                                   |
 | `DATA_DIR`              | Database, library files and finished clips. Default `./data`, inside `apps/api/`     |
 | `LOG_LEVEL`             | `info` by default; `debug` for more detail                                           |
-| `ANTHROPIC_API_KEY`     | Key for the Director (milestone 3). Leave empty until then                           |
+| `ANTHROPIC_API_KEY`     | Key for the Director and the other model jobs. See **Connect the cloud model**       |
 | `POD_1_PASSWORD`, …     | One variable per pod password or token. Any name works, for example `POD_2_PASSWORD` |
 | `BUILTIN_WORKFLOWS_DIR` | Optional. Another folder of built-in workflows                                       |
 
@@ -121,22 +121,61 @@ The studio never stores or shows the password itself, only the variable's name.
 To ship a workflow with the studio for everyone, put it in `workflows/builtin/` instead.
 The file format is in [workflows/builtin/README.md](workflows/builtin/README.md).
 
-### Render a shot
+### Connect the cloud model
 
-Create a project, add shots, then submit a shot (`POST /api/shots/:id/submit`; the Direct and
-Render screens arrive in later milestones). Clips are saved under `DATA_DIR` as soon as the
-pod finishes.
+The Director, the asset builder and the jobs on **Prompts** call Claude. That is the only work
+besides renders that leaves your computer.
+
+1. Sign in once with `ant auth login` (the Anthropic CLI), or put a key in `.env` as
+   `ANTHROPIC_API_KEY=...` and restart.
+2. Open **Settings → Cloud model**. With a key in `.env`, keep the key name
+   `ANTHROPIC_API_KEY`. With `ant auth login`, clear the key name.
+3. Pick the model (Claude Opus 5.5 by default), an optional cheaper model for small jobs, the
+   effort, and how many tool steps the Director may take per message.
+4. Click **Test the connection**.
+
+If the model declines a request, it is retried once on a fallback model, where the model
+supports it.
+
+### Direct a project
+
+1. Create a project with its story and look, and bring in its characters, places and props.
+2. Open **Direct** and talk to the Director: "Break the story into shots", "Write the prompt
+   for S1-C1". Shots it adds go straight in. Changes to shots you already have come as
+   suggestions with your version next to its version: **Accept change** or **Keep mine**.
+3. Edit what happens and the references in the shot pane, then **Render this shot**.
+   **Takes and prompt** compares takes, edits the six-part H3 prompt, and renders another
+   take with a new or kept seed.
+
+Clips are saved under `DATA_DIR` as soon as the pod finishes.
+
+### Build an asset
+
+**Library → Build an asset** (or **Build something new** from a shot's references) talks a
+character, place or prop through with the Director, makes four options at a time on your
+pods with the default workflow for that purpose, then the views H3 needs (front, side, back
+and so on). Accept the views, check the exact words every prompt will use, and save it to the
+library. Set a default **Character**, **Scene** and **Prop** workflow in Settings first.
+
+### Change the system prompts
+
+**Prompts** lists every model job with the text it starts from. Edit it with the variables
+shown, preview it filled with a real shot, and save it as a new version for every project or
+only the open one. **Reset to built-in** goes back; old versions stay in the list.
 
 ## Troubleshooting
 
-| You see                       | Try                                                                                    |
-| ----------------------------- | -------------------------------------------------------------------------------------- |
-| `Password not in .env`        | The variable name on the pod doesn't exist in `.env`, or the studio wasn't restarted   |
-| `Password refused`            | The value in `.env` is wrong, or the pod uses a different sign-in (token vs user name) |
-| `Not answering`               | The pod is stopped or still starting. It rejoins by itself once it answers             |
-| "This is a ComfyUI save file" | Export the workflow again with **Export (API)**                                        |
-| Port 8790 in use              | Set another `PORT` in `.env`                                                           |
-| Blank page after `pnpm start` | Run `pnpm build` first; the API serves the built web app                               |
+| You see                        | Try                                                                                    |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `Password not in .env`         | The variable name on the pod doesn't exist in `.env`, or the studio wasn't restarted   |
+| `Password refused`             | The value in `.env` is wrong, or the pod uses a different sign-in (token vs user name) |
+| `Not answering`                | The pod is stopped or still starting. It rejoins by itself once it answers             |
+| "This is a ComfyUI save file"  | Export the workflow again with **Export (API)**                                        |
+| Port 8790 in use               | Set another `PORT` in `.env`                                                           |
+| Blank page after `pnpm start`  | Run `pnpm build` first; the API serves the built web app                               |
+| `ANTHROPIC_API_KEY is not set` | Add the key to `.env` and restart, or clear the key name to use `ant auth login`       |
+| `The API key was refused`      | The key is wrong or revoked. Make a new one in the Anthropic Console                   |
+| `Choose a default … workflow`  | Set the Character, Scene or Prop default in **Settings → Workflow defaults**           |
 
 ## Checks
 

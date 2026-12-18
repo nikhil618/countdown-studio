@@ -7,6 +7,10 @@ import { NewProjectScreen } from './screens/NewProject';
 import { LibraryScreen } from './screens/Library';
 import { WorkflowsScreen } from './screens/Workflows';
 import { SettingsScreen } from './screens/Settings';
+import { PromptsScreen } from './screens/Prompts';
+import { DirectScreen } from './screens/Direct';
+import { BuildAssetScreen } from './screens/BuildAsset';
+import { TakesScreen } from './screens/Takes';
 import { api } from './api';
 import { useCurrent } from './state';
 
@@ -42,12 +46,12 @@ const routeTree = rootRoute.addChildren([
   route('/', ProjectsScreen),
   route('/projects/new', NewProjectScreen),
   route('/library', LibraryScreen),
-  route('/direct', later('Direct', 3)),
-  route('/direct/$shotId/takes', later('Takes and prompt', 3)),
+  route('/direct', DirectScreen),
+  route('/direct/$shotId/takes', TakesScreen),
   route('/render', later('Render', 4)),
-  route('/library/build', later('Build an asset', 3)),
+  route('/library/build', BuildAssetScreen),
   route('/workflows', WorkflowsScreen),
-  route('/prompts', later('Prompts', 3)),
+  route('/prompts', PromptsScreen),
   route('/settings', SettingsScreen),
 ]);
 

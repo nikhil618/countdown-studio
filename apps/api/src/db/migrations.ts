@@ -143,4 +143,87 @@ export const MIGRATIONS: string[] = [
     SELECT w.id FROM workflows w WHERE w.version = (SELECT max(version) FROM workflows x WHERE x.family = w.family)
   );
   `,
+  `
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE prompt_versions (
+    purpose TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    scope TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (purpose, version)
+  );
+  CREATE TABLE prompt_active (
+    purpose TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    PRIMARY KEY (purpose, scope)
+  );
+  CREATE TABLE llm_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    purpose TEXT NOT NULL,
+    prompt_version INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    shot_id TEXT REFERENCES shots(id) ON DELETE SET NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX llm_calls_project ON llm_calls(project_id);
+  CREATE INDEX llm_calls_prompt ON llm_calls(purpose, prompt_version);
+  `,
+  `
+  CREATE TABLE chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    shot_id TEXT REFERENCES shots(id) ON DELETE SET NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX chat_messages_project ON chat_messages(project_id, id);
+  CREATE TABLE proposals (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    shot_id TEXT NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    before TEXT NOT NULL,
+    after TEXT NOT NULL,
+    base_revision INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    reported INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+  );
+  CREATE INDEX proposals_project ON proposals(project_id, status);
+  `,
+  `
+  ALTER TABLE asset_versions ADD COLUMN views TEXT NOT NULL DEFAULT '[]';
+  CREATE TABLE asset_builds (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    exact_words TEXT NOT NULL DEFAULT '',
+    edit_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+    messages TEXT NOT NULL DEFAULT '[]',
+    log TEXT NOT NULL DEFAULT '[]',
+    rounds TEXT NOT NULL DEFAULT '[]',
+    look TEXT,
+    views TEXT NOT NULL DEFAULT '[]',
+    saved_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];

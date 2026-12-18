@@ -1,0 +1,233 @@
+// Dev helper: the whole studio with a scripted model and a fake pod, for checking screens.
+// Run: pnpm --filter @studio/api exec tsx test/run-demo.ts  (API on 8790)
+import { mkdtemp } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { deflateSync } from 'node:zlib';
+import { buildApp } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
+import { fakeLlm } from './fake-llm.js';
+import { SAMPLE_GRAPH, startFakeComfy } from './fake-comfy.js';
+
+/** A small solid PNG whose color comes from the name. */
+function png(name: string, w = 64, h = 36) {
+  let hsh = 0;
+  for (const c of name) hsh = (hsh * 31 + c.charCodeAt(0)) >>> 0;
+  const [r, g, b] = [80 + (hsh & 0x7f), 70 + ((hsh >> 8) & 0x7f), 110 + ((hsh >> 16) & 0x7f)];
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) raw.set([r, g, b], y * (w * 3 + 1) + 1 + x * 3);
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (const x of buf) c = crcTable[(c ^ x) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+const SECTIONS = {
+  output: 'Create an 8-second, 16:9 animated video using 1 reference image in exact input order.',
+  look: '2D donghua animation; cold blue streetlight, heavy rain, wet asphalt reflections. Sound: rain, distant traffic.',
+  characters:
+    'Kai: 12, thin, yellow raincoat, black hair plastered by rain; always at screen left.',
+  props: 'The video contains exactly one pharmacy bag, in Kai’s right hand.',
+  timeline:
+    'Shot 1 | 0:00-8:00 | Reference image 1\nWide, low angle, slow dolly in.\n- 0:00-2:00: Establish the empty street in rain.\n- 2:00-6:00: Kai runs left to right, bag swinging.\n- 6:00-8:00: He stops under the streetlight and looks down at the grate.',
+  negative:
+    'No subtitles, watermarks, logos, extra characters or props. No identity drift or flicker.',
+};
+const tu = (id: string, name: string, input: unknown) => ({ type: 'tool_use', id, name, input });
+let n = 0;
+const fake = fakeLlm(async (p) => {
+  await new Promise((r) => setTimeout(r, 600));
+  const sys = String(p.system);
+  const last = JSON.stringify(p.messages.at(-1)!.content);
+  if (p.output_config?.format)
+    return { content: [{ type: 'text', text: JSON.stringify(SECTIONS) }] };
+  if (sys.startsWith('You design')) {
+    if (last.includes('tool_result'))
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'Here are 4 options. Pick the closest one and tell me what to change, or accept it.',
+          },
+        ],
+      };
+    return {
+      content: [
+        { type: 'text', text: 'Making 4 options on your pod.' },
+        tu(`b${++n}`, 'make_looks', {
+          prompt: 'A see-through hourglass of gold light, lantern-sized, plain background',
+          note: 'First idea',
+        }),
+        tu(`b${++n}`, 'set_words', {
+          words:
+            'A see-through hourglass made of gold light, about as big as a lantern. Thin glass, a little sand left in the top.',
+        }),
+      ],
+    };
+  }
+  if (last.includes('tool_result')) {
+    if (last.includes('Added'))
+      return { content: [tu(`t${++n}`, 'write_prompt', { shot: 'S1-C1' })] };
+    if (last.includes('Proposed'))
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'I suggested a tighter description for the on-screen shot. Accept it or keep yours.',
+          },
+        ],
+      };
+    return {
+      content: [
+        {
+          type: 'text',
+          text: 'Three shots planned for the opening, and the prompt for S1-C1 is written. Want me to render S1-C1 as a draft?',
+        },
+      ],
+    };
+  }
+  if (last.includes('Break the story')) {
+    return {
+      content: [
+        { type: 'text', text: 'I’ll split the opening into three beats.' },
+        tu(`t${++n}`, 'add_shots', {
+          shots: [
+            {
+              part: 'The grab',
+              title: 'The stalk',
+              description: 'From under the street, something follows Kai home through the rain.',
+              duration_s: 10,
+              pictures: ['Kai'],
+            },
+            {
+              part: 'The grab',
+              title: 'The grab',
+              description:
+                'A claw shoots up through the grate and rips the pharmacy bag out of Kai’s fist.',
+              duration_s: 9,
+              pictures: ['Kai'],
+            },
+            {
+              part: 'Sewer',
+              title: 'Into the sewer',
+              description: 'Kai drops through the open grate and lands hard in the water.',
+              duration_s: 11,
+              pictures: ['Kai'],
+            },
+          ],
+        }),
+      ],
+    };
+  }
+  const code = /On screen: ([^\]]+)\]/.exec(last)?.[1] ?? 'S1-C1';
+  return {
+    content: [
+      tu(`t${++n}`, 'revise_shot', {
+        shot: code,
+        description:
+          'Rain hammers the street. Kai runs home, bag swinging; under the grates, two red eyes keep pace.',
+        reason: 'Gives the threat a visible beat',
+      }),
+    ],
+  };
+});
+
+const pod = await startFakeComfy({ password: 'sesame' });
+pod.pollsToFinish = 2;
+pod.extFor = (g) =>
+  String(g['2']?.inputs.text ?? '').includes('Show exactly') ||
+  String(g['2']?.inputs.text ?? '').includes('plain background')
+    ? 'png'
+    : 'mp4';
+pod.pngFor = (f) => png(f);
+process.env.DEMO_POD_PASSWORD = 'sesame';
+
+const dataDir = await mkdtemp(path.join(os.tmpdir(), 'studio-demo-'));
+const app = await buildApp(
+  loadConfig({
+    LOG_LEVEL: 'warn',
+    DATA_DIR: dataDir,
+    PORT: '8790',
+    BUILTIN_WORKFLOWS_DIR: '/nonexistent',
+  }),
+  { llm: () => fake.client, dispatcher: { tickMs: 500 } },
+);
+await app.listen({ port: 8790, host: '127.0.0.1' });
+const call = async (method: string, url: string, payload?: unknown) =>
+  (
+    await app.inject({ method: method as 'GET', url: `/api${url}`, payload: payload as object })
+  ).json();
+
+await call('POST', '/pods', {
+  name: 'H100 #1',
+  url: pod.url,
+  username: 'studio',
+  password_env: 'DEMO_POD_PASSWORD',
+  max_concurrent: 4,
+  hourly_rate: 2.99,
+});
+const vid = await call('POST', '/workflows', {
+  name: 'H3 reference video',
+  purpose: 'shot_video',
+  graph: SAMPLE_GRAPH,
+});
+const img = await call('POST', '/workflows', {
+  name: 'Flux character sheet',
+  purpose: 'character',
+  graph: SAMPLE_GRAPH,
+});
+const prop = await call('POST', '/workflows', {
+  name: 'Flux props',
+  purpose: 'prop',
+  graph: SAMPLE_GRAPH,
+});
+await call('PUT', '/workflow-defaults', { purpose: 'shot_video', workflow_id: vid.id });
+await call('PUT', '/workflow-defaults', { purpose: 'character', workflow_id: img.id });
+await call('PUT', '/workflow-defaults', { purpose: 'prop', workflow_id: prop.id });
+await call('PUT', '/director/model', { key_env: '' });
+const proj = await call('POST', '/projects', {
+  name: 'The Countdown',
+  direction: 'Donghua-style 2D, rain-soaked neon city, cold blues against warm gold.',
+  story:
+    'Kai, 12, runs medicine home to June through the rain. Something under the street takes it.',
+});
+const boundary = '----demo';
+const body = Buffer.concat([
+  Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="kind"\r\n\r\ncharacter\r\n--${boundary}\r\nContent-Disposition: form-data; name="name"\r\n\r\nKai\r\n--${boundary}\r\nContent-Disposition: form-data; name="project_id"\r\n\r\n${proj.project.id}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="kai.png"\r\nContent-Type: image/png\r\n\r\n`,
+  ),
+  png('kai-reference'),
+  Buffer.from(`\r\n--${boundary}--\r\n`),
+]);
+await app.inject({
+  method: 'POST',
+  url: '/api/library/import',
+  payload: body,
+  headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+});
+console.log(JSON.stringify({ project: proj.project.id }));

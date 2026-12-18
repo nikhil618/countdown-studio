@@ -1,0 +1,441 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import type { ChatEvent, ChatHistory, ChatStep, ChatTurn } from '@studio/shared';
+import type { Db } from '../db/index.js';
+import { chatMessages, llmCalls, projects } from '../db/schema.js';
+import { conflict, notFound, now } from '../lib/http.js';
+import { newId } from '../lib/ids.js';
+import { systemPrompt } from '../store/prompts.js';
+import { getShot } from '../store/shots.js';
+import { callModel, describeLlmError, textOf, type BetaMessage } from './call.js';
+import { listProposals, takeDecisions } from './proposals.js';
+import { getLlmSettings, type ClientFactory } from './settings.js';
+import { TOOL_PARAMS, runTool } from './tools.js';
+
+type Block = Anthropic.Beta.Messages.BetaContentBlockParam;
+type MessageParam = Anthropic.Beta.Messages.BetaMessageParam;
+type Row = typeof chatMessages.$inferSelect;
+
+/** Above this many input tokens in one call, older chat is summarized before the next turn. */
+export const COMPACT_AT = 300_000;
+const MAX_TOKENS = 32_000;
+
+export type DirectorDeps = { db: Db; llm: ClientFactory; kick: () => void };
+
+type Run = {
+  turnId: string;
+  abort: AbortController;
+  events: ChatEvent[];
+  listeners: Set<(e: ChatEvent) => void>;
+  done: Promise<void>;
+};
+const runs = new Map<string, Run>();
+
+export const isRunning = (projectId: string) => runs.has(projectId);
+export const currentRun = (projectId: string) => runs.get(projectId);
+
+function save(
+  db: Db,
+  r: {
+    projectId: string;
+    turnId: string;
+    role: string;
+    content: unknown[];
+    shotId?: string | null;
+  },
+) {
+  db.insert(chatMessages)
+    .values({
+      projectId: r.projectId,
+      turnId: r.turnId,
+      role: r.role,
+      content: r.content,
+      shotId: r.shotId ?? null,
+      createdAt: now(),
+    })
+    .run();
+}
+
+const rows = (db: Db, projectId: string) =>
+  db
+    .select()
+    .from(chatMessages)
+    .where(eq(chatMessages.projectId, projectId))
+    .orderBy(asc(chatMessages.id))
+    .all();
+
+/**
+ * The message list for the API from the stored chat: summaries go in front of the next user
+ * message, consecutive user messages merge, and a tool call left without a result (a crash or
+ * a stop) gets one, so the history is always valid. Stored content is never rewritten.
+ */
+export function buildMessages(all: Row[]): MessageParam[] {
+  const out: MessageParam[] = [];
+  let prefix: Block[] = [];
+  let pending: string[] = [];
+  const resultsFor = (ids: string[]): Block[] =>
+    ids.map((id) => ({
+      type: 'tool_result',
+      tool_use_id: id,
+      is_error: true,
+      content: 'Not run: the turn stopped.',
+    }));
+  for (const r of all.filter((x) => !x.archived)) {
+    const content = r.content as Block[];
+    if (r.role === 'note' || r.role === 'steps') continue;
+    if (r.role === 'summary') {
+      prefix.push(...content);
+      continue;
+    }
+    if (r.role === 'user') {
+      const answered = new Set(
+        content
+          .filter((b) => b.type === 'tool_result')
+          .map((b) => (b as { tool_use_id: string }).tool_use_id),
+      );
+      const missing = pending.filter((id) => !answered.has(id));
+      pending = [];
+      const blocks = [...resultsFor(missing), ...prefix, ...content];
+      prefix = [];
+      const last = out.at(-1);
+      if (last?.role === 'user') (last.content as Block[]).push(...blocks);
+      else out.push({ role: 'user', content: blocks });
+      continue;
+    }
+    if (pending.length) out.push({ role: 'user', content: resultsFor(pending) });
+    if (out.at(-1)?.role !== 'user') continue; // An assistant message can't open the chat.
+    out.push({ role: 'assistant', content });
+    pending = content.filter((b) => b.type === 'tool_use').map((b) => (b as { id: string }).id);
+  }
+  // Tool results must come before any text in a user message.
+  for (const m of out) {
+    if (m.role !== 'user') continue;
+    const c = m.content as Block[];
+    m.content = [
+      ...c.filter((b) => b.type === 'tool_result'),
+      ...c.filter((b) => b.type !== 'tool_result'),
+    ];
+  }
+  return out;
+}
+
+/** Starts a Director turn in the background. It keeps going if the client disconnects. */
+export function startTurn(
+  deps: DirectorDeps,
+  projectId: string,
+  text: string,
+  shotId?: string,
+): Run {
+  const { db } = deps;
+  if (!db.select().from(projects).where(eq(projects.id, projectId)).get())
+    throw notFound('Project');
+  if (shotId && getShot(db, shotId).project_id !== projectId) throw notFound('Shot');
+  if (runs.has(projectId)) {
+    throw conflict({
+      code: 'CHAT_BUSY',
+      message: 'The Director is still working on the last message.',
+    });
+  }
+  const run: Run = {
+    turnId: newId('turn'),
+    abort: new AbortController(),
+    events: [],
+    listeners: new Set(),
+    done: Promise.resolve(),
+  };
+  runs.set(projectId, run);
+  const emit = (e: ChatEvent) => {
+    run.events.push(e);
+    for (const l of run.listeners) l(e);
+  };
+  emit({ type: 'turn', turn_id: run.turnId });
+  run.done = runTurn(deps, run, emit, projectId, text, shotId)
+    .catch((e: unknown) => emit({ type: 'error', message: describeLlmError(e) }))
+    .finally(() => runs.delete(projectId));
+  return run;
+}
+
+async function runTurn(
+  deps: DirectorDeps,
+  run: Run,
+  emit: (e: ChatEvent) => void,
+  projectId: string,
+  text: string,
+  shotId?: string,
+) {
+  const { db } = deps;
+  const settings = getLlmSettings(db);
+  const decisions = takeDecisions(db, projectId);
+  const shotLine = shotId ? `[On screen: ${getShot(db, shotId).code}]\n` : '';
+  save(db, {
+    projectId,
+    turnId: run.turnId,
+    role: 'user',
+    content: [
+      ...(decisions ? [{ type: 'text', text: decisions }] : []),
+      { type: 'text', text: shotLine + text },
+    ],
+    shotId,
+  });
+
+  const call = { db, llm: deps.llm, settings, projectId, shotId, signal: run.abort.signal };
+  let steps = 0;
+  let lastInput = 0;
+  let note: string | null = null;
+  try {
+    for (;;) {
+      const sys = systemPrompt(db, 'director', { projectId, shotId });
+      const out = steps >= settings.max_steps;
+      let msg: BetaMessage;
+      try {
+        msg = await callModel(
+          {
+            ...call,
+            purpose: 'director',
+            promptVersion: sys.version,
+            onText: (t) => emit({ type: 'text', text: t }),
+          },
+          {
+            max_tokens: MAX_TOKENS,
+            system: sys.text,
+            tools: TOOL_PARAMS,
+            ...(out && { tool_choice: { type: 'none' } }),
+            messages: buildMessages(rows(db, projectId)),
+          },
+        );
+      } catch (e) {
+        note = describeLlmError(e);
+        break;
+      }
+      const u = msg.usage;
+      lastInput =
+        u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+
+      if (msg.stop_reason === 'refusal') {
+        // Leave the declined exchange out of what the model sees next time.
+        db.update(chatMessages)
+          .set({ archived: true })
+          .where(and(eq(chatMessages.projectId, projectId), eq(chatMessages.turnId, run.turnId)))
+          .run();
+        note = 'The model declined this request.';
+        break;
+      }
+      let content = msg.content as unknown as Block[];
+      if (msg.stop_reason === 'max_tokens') {
+        // A tool call cut off mid-way can't run; keep the text.
+        content = content.filter((b) => b.type !== 'tool_use');
+        note = 'The reply was cut off.';
+      }
+      if (content.length)
+        save(db, { projectId, turnId: run.turnId, role: 'assistant', content, shotId });
+      if (msg.stop_reason !== 'tool_use') break;
+
+      steps += 1;
+      const results: Block[] = [];
+      const done: (ChatStep & { id: string })[] = [];
+      for (const b of content) {
+        if (b.type !== 'tool_use') continue;
+        if (run.abort.signal.aborted) {
+          results.push({
+            type: 'tool_result',
+            tool_use_id: b.id,
+            is_error: true,
+            content: 'Stopped by the filmmaker.',
+          });
+          continue;
+        }
+        if (out) {
+          results.push({
+            type: 'tool_result',
+            tool_use_id: b.id,
+            is_error: true,
+            content: 'Step limit reached for this turn. Tell the filmmaker where you got to.',
+          });
+          continue;
+        }
+        let r: { result: string; label: string; ok: boolean };
+        try {
+          r = await runTool(
+            {
+              db,
+              projectId,
+              turnId: run.turnId,
+              toolUseId: b.id,
+              call,
+              kick: deps.kick,
+              onProposal: (proposal) => emit({ type: 'proposal', proposal }),
+              onShotsChanged: () => emit({ type: 'shots_changed' }),
+            },
+            b.name,
+            b.input,
+          );
+        } catch (e) {
+          r = { result: `Failed: ${describeLlmError(e)}`, label: `Tried ${b.name}`, ok: false };
+        }
+        emit({ type: 'step', step: { tool: b.name, label: r.label, ok: r.ok } });
+        done.push({ id: b.id, tool: b.name, label: r.label, ok: r.ok });
+        results.push({
+          type: 'tool_result',
+          tool_use_id: b.id,
+          content: r.result,
+          ...(!r.ok && { is_error: true }),
+        });
+      }
+      save(db, { projectId, turnId: run.turnId, role: 'user', content: results, shotId });
+      if (done.length) save(db, { projectId, turnId: run.turnId, role: 'steps', content: done });
+      if (run.abort.signal.aborted) {
+        note = 'Stopped.';
+        break;
+      }
+    }
+  } finally {
+    if (note)
+      save(db, {
+        projectId,
+        turnId: run.turnId,
+        role: 'note',
+        content: [{ type: 'text', text: note }],
+      });
+    emit({ type: 'done', note });
+  }
+  if (lastInput > COMPACT_AT) await compactChat(deps, projectId).catch(() => {});
+}
+
+export function cancelTurn(projectId: string) {
+  const r = runs.get(projectId);
+  r?.abort.abort();
+  return { running: !!r };
+}
+
+// ---------- History for the screen ----------
+
+const stepLabel = (b: { name: string }) => b.name.replaceAll('_', ' ');
+
+export function chatHistory(db: Db, projectId: string): ChatHistory {
+  if (!db.select().from(projects).where(eq(projects.id, projectId)).get())
+    throw notFound('Project');
+  const all = rows(db, projectId);
+  const props = listProposals(db, projectId);
+  const turns = new Map<string, ChatTurn>();
+  const labels = new Map<string, ChatStep>();
+  let lastSummary = -1;
+  all.forEach((r, i) => {
+    if (r.role === 'summary') lastSummary = i;
+    if (r.role === 'steps')
+      for (const st of r.content as (ChatStep & { id: string })[]) labels.set(st.id, st);
+  });
+  all.forEach((r, i) => {
+    if (r.role === 'summary' || r.role === 'steps') return;
+    let t = turns.get(r.turnId);
+    if (!t) {
+      t = {
+        turn_id: r.turnId,
+        user: '',
+        shot_id: r.shotId,
+        reply: '',
+        steps: [],
+        proposals: props.filter((p) => p.turn_id === r.turnId),
+        note: null,
+        created_at: r.createdAt,
+        compacted: i < lastSummary,
+      };
+      turns.set(r.turnId, t);
+    }
+    const blocks = r.content as Block[];
+    if (r.role === 'note')
+      t.note = textOf({ content: blocks as { type: string; text?: string }[] });
+    else if (r.role === 'user') {
+      const texts = blocks
+        .filter((b) => b.type === 'text')
+        .map((b) => (b as { text: string }).text);
+      if (texts.length && !t.user) {
+        // The last text is what they typed; strip the on-screen marker.
+        t.user = texts.at(-1)!.replace(/^\[On screen: [^\]]+\]\n/, '');
+      }
+    } else if (r.role === 'assistant') {
+      for (const b of blocks) {
+        if (b.type === 'text' && b.text.trim()) t.reply += (t.reply ? '\n\n' : '') + b.text.trim();
+        if (b.type === 'tool_use') {
+          const l = labels.get(b.id);
+          t.steps.push({
+            tool: b.name,
+            label: l?.label ?? `Tried ${stepLabel(b)}`,
+            ok: l?.ok ?? false,
+          });
+        }
+      }
+    }
+  });
+  const tokens = db
+    .select({
+      input: sql<number>`coalesce(sum(${llmCalls.inputTokens} + ${llmCalls.cacheReadTokens} + ${llmCalls.cacheWriteTokens}), 0)`,
+      output: sql<number>`coalesce(sum(${llmCalls.outputTokens}), 0)`,
+    })
+    .from(llmCalls)
+    .where(eq(llmCalls.projectId, projectId))
+    .get()!;
+  return { turns: [...turns.values()], running: runs.has(projectId), tokens };
+}
+
+// ---------- Compaction ----------
+
+/** Summarizes the chat so far; the model then sees the summary instead of the older turns. */
+export async function compactChat(deps: DirectorDeps, projectId: string) {
+  const { db } = deps;
+  const live = rows(db, projectId).filter((r) => !r.archived);
+  if (!live.length) return { compacted: 0 };
+  const transcript = live
+    .map((r) => {
+      const blocks = r.content as Block[];
+      const parts = blocks.flatMap((b) => {
+        if (b.type === 'text') return [b.text];
+        if (b.type === 'tool_use')
+          return [`(used ${b.name}: ${JSON.stringify(b.input).slice(0, 400)})`];
+        if (b.type === 'tool_result') {
+          const c = typeof b.content === 'string' ? b.content : '';
+          return [`(result: ${c.slice(0, 400)})`];
+        }
+        return [];
+      });
+      const who =
+        { user: 'Filmmaker', assistant: 'Director', summary: 'Earlier summary', note: 'Note' }[
+          r.role
+        ] ?? r.role;
+      return parts.length ? `${who}: ${parts.join('\n')}` : '';
+    })
+    .filter(Boolean)
+    .join('\n\n');
+  const sys = systemPrompt(db, 'compaction', { projectId, extra: { 'chat.history': transcript } });
+  const msg = await callModel(
+    {
+      db,
+      llm: deps.llm,
+      settings: getLlmSettings(db),
+      purpose: 'compaction',
+      promptVersion: sys.version,
+      projectId,
+    },
+    {
+      max_tokens: 8000,
+      system: sys.text,
+      messages: [{ role: 'user', content: 'Write the summary now.' }],
+    },
+  );
+  const summary = textOf(msg).trim();
+  if (msg.stop_reason === 'refusal' || !summary)
+    throw conflict({ code: 'COMPACT_FAILED', message: 'The summary could not be written.' });
+  db.transaction((tx) => {
+    for (const r of live)
+      tx.update(chatMessages).set({ archived: true }).where(eq(chatMessages.id, r.id)).run();
+    tx.insert(chatMessages)
+      .values({
+        projectId,
+        turnId: 'summary',
+        role: 'summary',
+        content: [{ type: 'text', text: `Summary of the chat so far:\n${summary}` }],
+        createdAt: now(),
+      })
+      .run();
+  });
+  return { compacted: new Set(live.filter((r) => r.role !== 'summary').map((r) => r.turnId)).size };
+}

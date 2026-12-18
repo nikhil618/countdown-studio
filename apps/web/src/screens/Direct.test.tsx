@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
+import { makeRouter } from '../router';
+import { useCurrent } from '../state';
+
+afterEach(() => vi.unstubAllGlobals());
+
+const t = '2026-12-18T00:00:00Z';
+const shot = {
+  id: 'shot_1',
+  project_id: 'prj_1',
+  code: 'S1-C1',
+  position: 0,
+  part: 'Opening',
+  title: 'The stalk',
+  description: 'Kai runs home.',
+  duration_s: 10,
+  status: 'draft',
+  prompt_sections: null,
+  refs: [],
+  revision: 1,
+  created_at: t,
+  updated_at: t,
+};
+const detail = {
+  project: {
+    id: 'prj_1',
+    name: 'The Countdown',
+    story: '',
+    direction: '',
+    frame_shape: '16:9',
+    revision: 1,
+    created_at: t,
+    updated_at: t,
+    counts: { shots: 1, rendered: 0 },
+  },
+  parts: [],
+  shots: [shot],
+  assets: [],
+};
+const proposal = {
+  id: 'prop_1',
+  shot_id: 'shot_1',
+  shot_code: 'S1-C1',
+  turn_id: 'turn_1',
+  kind: 'revise_shot',
+  reason: 'Show the threat',
+  before: { description: 'Kai runs home.' },
+  after: { description: 'Two red eyes follow Kai home.' },
+  status: 'pending',
+  created_at: t,
+  decided_at: null,
+};
+const history = {
+  running: false,
+  tokens: { input: 1200, output: 300 },
+  turns: [
+    {
+      turn_id: 'turn_1',
+      user: 'Make the threat visible',
+      shot_id: 'shot_1',
+      reply: 'I suggested a change.',
+      steps: [{ tool: 'revise_shot', label: 'Suggested a change to S1-C1', ok: true }],
+      proposals: [proposal],
+      note: null,
+      created_at: t,
+      compacted: false,
+    },
+  ],
+};
+const llm = {
+  provider: 'anthropic',
+  model: 'claude-opus-5-5',
+  small_model: 'same',
+  key_env: 'ANTHROPIC_API_KEY',
+  effort: 'high',
+  max_steps: 12,
+  key_set: true,
+};
+
+describe('Direct screen', () => {
+  it('shows the chat with a suggestion and accepts it', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = url.split('?')[0]!;
+        calls.push(`${init?.method ?? 'GET'} ${path}`);
+        const routes: Record<string, unknown> = {
+          '/api/health': {
+            ok: true,
+            service: 's',
+            version: '0',
+            uptime_s: 1,
+            pods: { total: 0, working: 0 },
+          },
+          '/api/projects/prj_1': detail,
+          '/api/projects/prj_1/chat/history': history,
+          '/api/director/model': llm,
+          '/api/shots/shot_1/takes': [],
+          '/api/projects/prj_1/chat/proposals/prop_1/accept': {
+            proposal: { ...proposal, status: 'accepted' },
+            shot: { ...shot, description: 'Two red eyes follow Kai home.', revision: 2 },
+          },
+        };
+        return path in routes
+          ? Response.json(routes[path])
+          : Response.json({ detail: 'Not found' }, { status: 404 });
+      }),
+    );
+    useCurrent.setState({ projectId: 'prj_1', shotByProject: {} });
+    const router = createRouter({
+      routeTree: makeRouter().routeTree,
+      history: createMemoryHistory({ initialEntries: ['/direct'] }),
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Make the threat visible')).toBeInTheDocument();
+    expect(screen.getByText('Suggested a change to S1-C1')).toBeInTheDocument();
+    expect(screen.getByText('Two red eyes follow Kai home.')).toBeInTheDocument();
+    expect(screen.getByLabelText('About S1-C1, The stalk')).toBeInTheDocument();
+    expect(screen.getByText('1k tokens in, 300 out so far')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Accept change' }));
+    await waitFor(() =>
+      expect(calls).toContain('POST /api/projects/prj_1/chat/proposals/prop_1/accept'),
+    );
+  });
+});

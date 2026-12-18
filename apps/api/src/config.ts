@@ -10,6 +10,8 @@ const EnvSchema = z.object({
   WEB_DIST: z.string().optional(),
   /** Folder of built-in workflow files (read-only in the studio). */
   BUILTIN_WORKFLOWS_DIR: z.string().optional(),
+  /** Folder of built-in system prompts, one <purpose>.md each. */
+  BUILTIN_PROMPTS_DIR: z.string().optional(),
 });
 
 export type Config = {
@@ -19,6 +21,7 @@ export type Config = {
   logLevel: z.infer<typeof EnvSchema>['LOG_LEVEL'];
   webDist?: string;
   builtinWorkflowsDir: string;
+  builtinPromptsDir: string;
 };
 
 /**
@@ -42,6 +45,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // src/ and dist/ both sit two folders below the repo root.
     builtinWorkflowsDir: path.resolve(
       e.BUILTIN_WORKFLOWS_DIR ?? path.join(import.meta.dirname, '../../../workflows/builtin'),
+    ),
+    builtinPromptsDir: path.resolve(
+      e.BUILTIN_PROMPTS_DIR ?? path.join(import.meta.dirname, '../../../prompts/builtin'),
     ),
   };
 }

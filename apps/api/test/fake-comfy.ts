@@ -47,6 +47,12 @@ export type FakeComfy = {
   interrupted: number;
   classes: string[];
   models: string[];
+  /** What the pod sends back: clips, or pictures (each one different). */
+  ext: 'mp4' | 'png';
+  /** Picks the output per prompt, when set. */
+  extFor?: (graph: Record<string, { inputs: Record<string, unknown> }>) => 'mp4' | 'png';
+  /** Bytes for a picture, when set; else a stand-in. */
+  pngFor?: (filename: string) => Buffer;
 };
 
 export const CLIP = Buffer.from('fake mp4 bytes');
@@ -64,8 +70,10 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
     interrupted: 0,
     classes: Object.values(SAMPLE_GRAPH).map((n) => n.class_type),
     models: ['model.safetensors'],
+    ext: 'mp4',
   };
   const polls = new Map<string, number>();
+  const exts = new Map<string, 'mp4' | 'png'>();
   const failing = new Set<string>();
 
   app.addHook('onRequest', async (req, reply) => {
@@ -105,6 +113,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
     const id = `p${state.prompts.length + 1}`;
     state.prompts.push({ id, graph: body.prompt });
     polls.set(id, 0);
+    if (state.extFor) exts.set(id, state.extFor(body.prompt));
     if (state.failNext) {
       failing.add(id);
       state.failNext = false;
@@ -139,7 +148,13 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
         status: { status_str: 'success', completed: true, messages: [] },
         outputs: {
           '8': {
-            images: [{ filename: `studio_${id}.mp4`, subfolder: '', type: 'output' }],
+            images: [
+              {
+                filename: `studio_${id}.${exts.get(id) ?? state.ext}`,
+                subfolder: '',
+                type: 'output',
+              },
+            ],
             animated: [true],
           },
         },
@@ -157,7 +172,12 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
     state.interrupted++;
     return {};
   });
-  app.get('/view', async (_req, reply) => reply.type('video/mp4').send(CLIP));
+  app.get('/view', async (req, reply) => {
+    const f = (req.query as { filename?: string }).filename ?? '';
+    if (f.endsWith('.png'))
+      return reply.type('image/png').send(state.pngFor?.(f) ?? Buffer.from(`png ${f}`));
+    return reply.type('video/mp4').send(CLIP);
+  });
 
   await app.listen({ port: 0, host: '127.0.0.1' });
   const addr = app.server.address() as { port: number };

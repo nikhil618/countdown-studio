@@ -1,0 +1,522 @@
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { BUILD_VIEWS, type AssetBuild, type BuildKind, type BuildPicture } from '@studio/shared';
+import { api } from '../api';
+import { useCurrent } from '../state';
+import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
+
+const KINDS: [BuildKind, string][] = [
+  ['character', 'Character'],
+  ['prop', 'Prop'],
+  ['scene', 'Scene'],
+];
+const HINT: Record<BuildKind, string> = {
+  character: 'Age, build, hair, clothes, anything they always carry',
+  prop: 'What it is, what it’s made of, how big',
+  scene: 'Where it is, the light, what’s in it',
+};
+const RING = 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]';
+
+export function BuildAssetScreen() {
+  const { projectId } = useCurrent();
+  const qc = useQueryClient();
+  const [buildId, setBuildId] = useState<string | null>(null);
+  const [kind, setKind] = useState<BuildKind>('character');
+  const project = useQuery({
+    queryKey: ['project', projectId],
+    queryFn: () => api.project(projectId!),
+    enabled: !!projectId,
+    retry: false,
+  });
+  const pid = project.data?.project.id;
+  const recent = useQuery({ queryKey: ['builds', pid ?? ''], queryFn: () => api.builds(pid) });
+  const build = useQuery({
+    queryKey: ['build', buildId],
+    queryFn: () => api.build(buildId!),
+    enabled: !!buildId,
+    refetchInterval: (q) => (making(q.state.data) ? 2000 : false),
+  });
+  const start = useMutation({
+    mutationFn: (k: BuildKind) => api.createBuild({ kind: k, project_id: pid }),
+    onSuccess: (b) => {
+      qc.setQueryData(['build', b.id], b);
+      setBuildId(b.id);
+    },
+  });
+  // Start a build as soon as the screen opens.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!buildId && !started.current && recent.isFetched) {
+      started.current = true;
+      start.mutate(kind);
+    }
+  }, [buildId, recent.isFetched, kind, start]);
+
+  const b = build.data;
+  const unsaved = (recent.data ?? []).filter(
+    (x) => !x.saved_asset_id && x.id !== buildId && x.rounds.length,
+  );
+
+  return (
+    <main className="flex min-h-0 flex-1 flex-wrap xl:h-[calc(100vh-56px)] xl:flex-nowrap">
+      {b ? (
+        <Builder
+          key={b.id}
+          b={b}
+          projectName={project.data?.project.name}
+          onKind={(k) => {
+            setKind(k);
+            start.mutate(k);
+          }}
+          resume={unsaved}
+          onResume={setBuildId}
+        />
+      ) : (
+        <div className="flex-1 p-8 text-muted">
+          <ErrorText error={start.error ?? build.error} />
+        </div>
+      )}
+    </main>
+  );
+}
+
+const making = (b?: AssetBuild) =>
+  !!b && [...b.rounds.flatMap((r) => r.options), ...b.views].some((p) => p.status === 'making');
+
+function Picture({ p, label }: { p: BuildPicture; label: string }) {
+  return (
+    <span className="relative block aspect-video w-full overflow-hidden rounded-lg bg-[#262837]">
+      {p.url && <img src={p.url} alt={label} className="block h-full w-full object-cover" />}
+      {p.status === 'failed' && (
+        <span className="absolute inset-0 flex items-center justify-center p-3 text-center text-[13px] text-warn">
+          {p.error}
+        </span>
+      )}
+      {p.status === 'making' && (
+        <span className="absolute inset-x-0 bottom-0 block h-[3px] overflow-hidden bg-surface">
+          <span className="block h-full w-[30%] animate-[sweep_1.8s_ease-in-out_infinite] bg-accent motion-reduce:w-full motion-reduce:animate-none" />
+        </span>
+      )}
+    </span>
+  );
+}
+
+function Builder({
+  b,
+  projectName,
+  onKind,
+  resume,
+  onResume,
+}: {
+  b: AssetBuild;
+  projectName?: string;
+  onKind: (k: BuildKind) => void;
+  resume: AssetBuild[];
+  onResume: (id: string) => void;
+}) {
+  const qc = useQueryClient();
+  const set = (x: AssetBuild) => qc.setQueryData(['build', b.id], x);
+  const [draft, setDraft] = useState('');
+  const [round, setRound] = useState(Math.max(0, b.rounds.length - 1));
+  const [pick, setPick] = useState<string | null>(null);
+  const [name, setName] = useState(b.name);
+  const [words, setWords] = useState(b.exact_words);
+  const [also, setAlso] = useState(true);
+  const chat = useRef<HTMLDivElement>(null);
+  // Follow the newest round, and words the Director sets, as they arrive.
+  const [seen, setSeen] = useState({ rounds: b.rounds.length, words: b.exact_words });
+  if (seen.rounds !== b.rounds.length || seen.words !== b.exact_words) {
+    setSeen({ rounds: b.rounds.length, words: b.exact_words });
+    if (seen.rounds !== b.rounds.length) setRound(Math.max(0, b.rounds.length - 1));
+    if (seen.words !== b.exact_words) setWords(b.exact_words);
+  }
+  useEffect(() => {
+    if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
+  }, [b.chat.length]);
+
+  const say = useMutation({
+    mutationFn: (text: string) => api.buildMessage(b.id, text),
+    onSuccess: set,
+  });
+  const patch = useMutation({
+    mutationFn: (body: { name?: string; exact_words?: string }) => api.patchBuild(b.id, body),
+    onSuccess: set,
+  });
+  const look = useMutation({
+    mutationFn: (job: string) => api.acceptLook(b.id, job),
+    onSuccess: set,
+  });
+  const drop = useMutation({ mutationFn: () => api.dropLook(b.id), onSuccess: set });
+  const view = useMutation({
+    mutationFn: (a: { name: string; retry?: boolean }) =>
+      a.retry ? api.retryView(b.id, a.name) : api.acceptView(b.id, a.name),
+    onSuccess: set,
+  });
+  const save = useMutation({
+    mutationFn: async () => {
+      if (name !== b.name || words !== b.exact_words)
+        await api.patchBuild(b.id, { name, exact_words: words });
+      return api.saveBuild(b.id, also);
+    },
+    onSuccess: (r) => {
+      set(r.build);
+      void qc.invalidateQueries({ queryKey: ['library'] });
+      void qc.invalidateQueries({ queryKey: ['project'] });
+    },
+  });
+
+  const send = (t: string) => {
+    if (!t.trim() || say.isPending) return;
+    setDraft('');
+    say.mutate(t.trim());
+  };
+  const what = b.kind;
+  const cur = b.rounds[round];
+  const allOk = b.views.length > 0 && b.views.every((v) => v.accepted);
+  const left = b.views.filter((v) => v.status === 'ready' && !v.accepted).length;
+  const named = !!name.trim();
+  const saved = !!b.saved_asset_id;
+  const step = allOk
+    ? 'All views accepted. Name it and save it.'
+    : b.look
+      ? 'Accept each view. The Director makes any of them again if you ask.'
+      : making(b)
+        ? 'Making options. They show together when they’re done.'
+        : b.rounds.length
+          ? 'Pick the closest one, then accept it or keep talking.'
+          : 'Nothing is made until you describe it.';
+
+  return (
+    <>
+      <section
+        aria-label="Director chat"
+        className="flex max-w-full min-w-0 flex-[1_1_380px] flex-col border-r border-line bg-[#1b1d2c] xl:flex-[0_0_392px]"
+      >
+        <div className="flex min-h-[68px] items-center justify-between gap-3 border-b border-line px-5 py-3">
+          <h2 className="m-0 text-[15px] font-medium">Director</h2>
+          <Link to="/library" className="text-[13px] no-underline">
+            Back to the library
+          </Link>
+        </div>
+        <div
+          ref={chat}
+          aria-live="polite"
+          className="flex min-h-[360px] flex-[1_1_0] flex-col gap-5 overflow-y-auto p-5"
+        >
+          {b.chat.map((m, i) =>
+            m.you ? (
+              <p
+                key={i}
+                className="m-0 max-w-[88%] self-end rounded-[14px_14px_4px_14px] bg-[#423a6a] px-3.5 py-2.5"
+              >
+                {m.text}
+              </p>
+            ) : m.round !== undefined ? (
+              <button
+                key={i}
+                type="button"
+                onClick={() => setRound(m.round!)}
+                aria-pressed={round === m.round}
+                className={`grid grid-cols-4 gap-1.5 rounded-lg border border-line bg-[#232532] p-3 ${round === m.round ? 'border-accent-strong' : ''}`}
+                aria-label={`Show round ${m.round + 1}`}
+              >
+                {b.rounds[m.round]?.options.map((o) => (
+                  <span key={o.job_id} className="block h-12 overflow-hidden rounded bg-[#262837]">
+                    {o.url && <img src={o.url} alt="" className="h-full w-full object-cover" />}
+                  </span>
+                ))}
+              </button>
+            ) : (
+              <p key={i} className="m-0 whitespace-pre-wrap">
+                {m.text}
+              </p>
+            ),
+          )}
+          {say.isPending && <p className="m-0 text-muted">Thinking…</p>}
+          <ErrorText error={say.error} />
+        </div>
+        <div className="flex flex-col gap-2.5 border-t border-line px-5 pt-3.5 pb-5">
+          <div className="flex flex-col gap-1 rounded-[14px] border border-[#75798c] bg-ground px-3.5 pt-3 pb-2">
+            <label htmlFor="say" className="text-[13px] text-muted">
+              {b.look
+                ? 'About the views'
+                : b.rounds.length
+                  ? 'About these options'
+                  : `About this ${what}`}
+            </label>
+            <textarea
+              id="say"
+              rows={2}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  send(draft);
+                }
+              }}
+              placeholder={b.rounds.length ? 'Say what to change' : HINT[b.kind]}
+              className="w-full resize-none border-0 bg-transparent p-0 text-[15px] leading-normal text-ink"
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={!draft.trim() || say.isPending}
+                onClick={() => send(draft)}
+              >
+                Send
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        aria-label="Pictures"
+        className="flex min-w-0 flex-[999_1_560px] flex-col gap-4.5 px-6 pt-5 pb-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <h1 className="m-0 text-2xl font-medium tracking-tight">{name || `New ${what}`}</h1>
+          <div role="group" aria-label="What are you building?" className="flex gap-2">
+            {KINDS.map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={k === b.kind}
+                disabled={k !== b.kind && (b.rounds.length > 0 || !!b.edit_asset_id)}
+                onClick={() => k !== b.kind && onKind(k)}
+                className={`min-h-11 rounded-lg border px-3.5 text-sm disabled:opacity-45 ${k === b.kind ? 'border-accent-strong bg-[#423a6a]' : 'border-line'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p aria-live="polite" className="m-0 text-[#cfd3e5]">
+          {step}
+        </p>
+        {!b.rounds.length && (
+          <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center gap-4 rounded-lg bg-[#1b1d2c] p-8">
+            <p className="m-0 max-w-[420px] text-center text-[17px] text-[#cfd3e5]">
+              Describe the {what} in the chat. Four options show up here.
+            </p>
+            {resume.length > 0 && (
+              <div className="flex flex-wrap justify-center gap-2">
+                {resume.slice(0, 4).map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className={btnLink}
+                    onClick={() => onResume(r.id)}
+                  >
+                    Go back to {r.name || `the ${r.kind}`}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {cur && !b.look && (
+          <>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-4">
+              {cur.options.map((o, i) => (
+                <button
+                  key={o.job_id}
+                  type="button"
+                  aria-pressed={pick === o.job_id}
+                  aria-label={`Option ${i + 1}`}
+                  disabled={o.status !== 'ready'}
+                  onClick={() => setPick(o.job_id)}
+                  className={`flex flex-col gap-2 rounded-lg text-left ${pick === o.job_id ? RING : ''}`}
+                >
+                  <Picture p={o} label="" />
+                  <span className="text-sm">Option {i + 1}</span>
+                </button>
+              ))}
+            </div>
+            <div>
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={!pick || !cur.options.some((o) => o.job_id === pick) || look.isPending}
+                onClick={() => pick && look.mutate(pick)}
+              >
+                {pick && cur.options.some((o) => o.job_id === pick)
+                  ? `Accept option ${cur.options.findIndex((o) => o.job_id === pick) + 1}`
+                  : 'Pick an option first'}
+              </button>
+            </div>
+          </>
+        )}
+        {b.look && (
+          <>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-x-4 gap-y-5">
+              {b.views.map((v) => (
+                <div key={v.name} className="flex flex-col gap-2">
+                  <Picture p={v} label={v.name} />
+                  <div className="flex min-h-11 items-center justify-between gap-2">
+                    <span>{v.name}</span>
+                    <span className="flex items-center gap-1.5">
+                      {v.status === 'making' && (
+                        <span className="text-sm text-muted">Making it</span>
+                      )}
+                      {v.accepted && <span className="text-sm text-accent">Accepted</span>}
+                      {!v.accepted && v.status !== 'making' && (
+                        <>
+                          <button
+                            type="button"
+                            className={btnLink}
+                            onClick={() => view.mutate({ name: v.name, retry: true })}
+                          >
+                            Try again
+                          </button>
+                          {v.status === 'ready' && (
+                            <button
+                              type="button"
+                              className={btnQuiet}
+                              onClick={() => view.mutate({ name: v.name })}
+                            >
+                              Accept
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={!left}
+                onClick={() => view.mutate({ name: 'all' })}
+              >
+                {allOk ? 'All accepted' : left ? `Accept all ${left}` : 'Waiting for the views'}
+              </button>
+              <button
+                type="button"
+                className={btnLink}
+                disabled={saved}
+                onClick={() => drop.mutate()}
+              >
+                Pick a different look
+              </button>
+            </div>
+          </>
+        )}
+        <ErrorText error={look.error ?? view.error ?? drop.error} />
+        {b.rounds.length > 0 && (
+          <div className="mt-auto flex flex-col gap-2.5 border-t border-line pt-4">
+            <h2 className="m-0 text-[15px] font-medium">Everything tried so far</h2>
+            <div className="flex gap-5 overflow-x-auto p-1 pb-2">
+              {b.rounds.map((r, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  aria-pressed={i === round}
+                  onClick={() => !b.look && setRound(i)}
+                  className="flex w-[252px] flex-none flex-col gap-1.5 text-left"
+                >
+                  <span
+                    className={`grid w-full grid-cols-4 gap-0.5 rounded ${i === round ? RING : ''}`}
+                  >
+                    {r.options.map((o) => (
+                      <span key={o.job_id} className="block h-11 overflow-hidden bg-[#262837]">
+                        {o.url && <img src={o.url} alt="" className="h-full w-full object-cover" />}
+                      </span>
+                    ))}
+                  </span>
+                  <span className="w-full truncate text-[13px] text-muted">{r.note}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <aside
+        aria-label="Details"
+        className="flex min-w-0 flex-[1_1_300px] flex-col gap-4.5 border-l border-line bg-[#1b1d2c] px-6 pt-5 pb-6"
+      >
+        <label className="flex flex-col gap-1.5 text-[13px] text-muted">
+          Name
+          <input
+            className={input}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => name !== b.name && patch.mutate({ name })}
+            placeholder="What you call it in the script"
+          />
+        </label>
+        <label className="flex flex-col gap-1.5 text-[13px] text-muted">
+          Exact words used in every prompt
+          <textarea
+            rows={6}
+            value={words}
+            onChange={(e) => setWords(e.target.value)}
+            onBlur={() => words !== b.exact_words && patch.mutate({ exact_words: words })}
+            placeholder="Filled in from the chat. Edit it any time."
+            className="w-full resize-y rounded-lg border border-[#75798c] bg-ground px-3.5 py-3 text-[15px] leading-normal text-ink"
+          />
+        </label>
+        <div className="flex flex-col gap-2.5">
+          <h2 className="m-0 text-[15px] font-medium">Before it’s saved</h2>
+          {(
+            [
+              [!!b.look, 'Accept a look'],
+              [allOk, `Accept its ${BUILD_VIEWS[b.kind].length} views`],
+              [named, 'Give it a name'],
+            ] as const
+          ).map(([ok, text]) => (
+            <div key={text} className={`flex gap-2.5 text-sm ${ok ? 'text-accent' : 'text-muted'}`}>
+              <span aria-hidden="true">{ok ? '✓' : '○'}</span>
+              <span>{text}</span>
+            </div>
+          ))}
+        </div>
+        {b.project_id && (
+          <label className="flex min-h-11 cursor-pointer items-center gap-3">
+            <input
+              type="checkbox"
+              checked={also}
+              onChange={() => setAlso((x) => !x)}
+              className="h-[18px] w-[18px] accent-accent"
+            />
+            Also add it to {projectName ?? 'this project'}
+          </label>
+        )}
+        <div className="mt-auto flex flex-col gap-2.5">
+          {saved ? (
+            <>
+              <p role="status" className="m-0">
+                {b.edit_asset_id
+                  ? `${name} has a new version. Finished takes keep the version they were made with.`
+                  : `${name} is in the library${also && b.project_id ? ` and in ${projectName}` : ''}.`}
+              </p>
+              <Link to="/library" className={btnPrimary}>
+                Open the library
+              </Link>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={!(allOk && named) || save.isPending}
+                onClick={() => save.mutate()}
+              >
+                {b.edit_asset_id ? 'Save as a new version' : 'Save to the library'}
+              </button>
+              <p className="m-0 text-[13px] text-muted">Every project can use it from there.</p>
+            </>
+          )}
+          <ErrorText error={save.error ?? patch.error} />
+        </div>
+      </aside>
+    </>
+  );
+}

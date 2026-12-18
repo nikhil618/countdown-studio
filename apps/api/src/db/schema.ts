@@ -65,6 +65,11 @@ export const assetVersions = sqliteTable(
       .references(() => blobs.sha256),
     filename: text('filename').notNull(),
     createdAt: text('created_at').notNull(),
+    /** Extra views made by the asset builder: front, side and so on. */
+    views: text('views', { mode: 'json' })
+      .notNull()
+      .default([])
+      .$type<{ name: string; sha256: string }[]>(),
   },
   (t) => [
     primaryKey({ columns: [t.assetId, t.version] }),
@@ -181,4 +186,115 @@ export const jobs = sqliteTable('jobs', {
   createdAt: text('created_at').notNull(),
   startedAt: text('started_at'),
   finishedAt: text('finished_at'),
+});
+
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value', { mode: 'json' }).notNull().$type<unknown>(),
+});
+
+export const promptVersions = sqliteTable(
+  'prompt_versions',
+  {
+    purpose: text('purpose').notNull(),
+    version: integer('version').notNull(),
+    /** 'global' or a project id. */
+    scope: text('scope').notNull(),
+    text: text('text').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.purpose, t.version] })],
+);
+
+export const promptActive = sqliteTable(
+  'prompt_active',
+  {
+    purpose: text('purpose').notNull(),
+    scope: text('scope').notNull(),
+    /** 0 = the built-in. */
+    version: integer('version').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.purpose, t.scope] })],
+);
+
+export const llmCalls = sqliteTable('llm_calls', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  purpose: text('purpose').notNull(),
+  promptVersion: integer('prompt_version').notNull(),
+  model: text('model').notNull(),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  shotId: text('shot_id').references(() => shots.id, { onDelete: 'set null' }),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+  cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+});
+
+export const chatMessages = sqliteTable(
+  'chat_messages',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    turnId: text('turn_id').notNull(),
+    /** user, assistant, or summary (a compacted stretch of older chat). */
+    role: text('role').notNull(),
+    /** Anthropic content blocks, exactly as sent or received. */
+    content: text('content', { mode: 'json' }).notNull().$type<unknown[]>(),
+    shotId: text('shot_id').references(() => shots.id, { onDelete: 'set null' }),
+    archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [index('chat_messages_project').on(t.projectId, t.id)],
+);
+
+export const proposals = sqliteTable(
+  'proposals',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    shotId: text('shot_id')
+      .notNull()
+      .references(() => shots.id, { onDelete: 'cascade' }),
+    turnId: text('turn_id').notNull(),
+    kind: text('kind').notNull(),
+    reason: text('reason').notNull().default(''),
+    before: text('before', { mode: 'json' }).notNull().$type<Record<string, unknown>>(),
+    after: text('after', { mode: 'json' }).notNull().$type<Record<string, unknown>>(),
+    baseRevision: integer('base_revision').notNull(),
+    status: text('status').notNull().default('pending'),
+    reported: integer('reported', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+    decidedAt: text('decided_at'),
+  },
+  (t) => [index('proposals_project').on(t.projectId, t.status)],
+);
+
+export const assetBuilds = sqliteTable('asset_builds', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  name: text('name').notNull().default(''),
+  exactWords: text('exact_words').notNull().default(''),
+  editAssetId: text('edit_asset_id').references(() => assets.id, { onDelete: 'set null' }),
+  /** Anthropic messages, exactly as sent and received. */
+  messages: text('messages', { mode: 'json' }).notNull().$type<unknown[]>(),
+  /** The chat as shown. */
+  log: text('log', { mode: 'json' })
+    .notNull()
+    .$type<{ you: boolean; text: string; round?: number }[]>(),
+  rounds: text('rounds', { mode: 'json' })
+    .notNull()
+    .$type<{ note: string; prompt: string; job_ids: string[] }[]>(),
+  look: text('look', { mode: 'json' }).$type<{ job_id: string; prompt: string } | null>(),
+  views: text('views', { mode: 'json' })
+    .notNull()
+    .$type<{ name: string; job_id: string; accepted: boolean }[]>(),
+  savedAssetId: text('saved_asset_id').references(() => assets.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
 });

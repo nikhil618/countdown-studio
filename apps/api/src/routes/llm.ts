@@ -1,0 +1,242 @@
+import Anthropic from '@anthropic-ai/sdk';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import {
+  AcceptLookBody,
+  BuildMessageBody,
+  CreateBuildBody,
+  PatchBuildBody,
+  RetryViewBody,
+  SaveBuildBody,
+  ChatBody,
+  ShotAssistBody,
+  WritePromptBody,
+  type ChatEvent,
+  ActivatePromptBody,
+  PatchLlmSettings,
+  PreviewPromptBody,
+  PromptPurpose,
+  SavePromptBody,
+} from '@studio/shared';
+import type { Db } from '../db/index.js';
+import { parse } from '../lib/http.js';
+import {
+  LlmNotConfigured,
+  getLlmSettings,
+  llmSettingsView,
+  setLlmSettings,
+  type ClientFactory,
+} from '../llm/settings.js';
+import {
+  chatHistory,
+  cancelTurn,
+  compactChat,
+  currentRun,
+  isRunning,
+  startTurn,
+} from '../llm/director.js';
+import {
+  acceptLook,
+  acceptViews,
+  builderMessage,
+  createBuild,
+  dropLook,
+  getBuild,
+  listBuilds,
+  patchBuild,
+  remakeView,
+  saveBuild,
+} from '../llm/builder.js';
+import { analyzeStory, assistShot, writeShotPrompt } from '../llm/jobs.js';
+import { acceptProposal, declineProposal } from '../llm/proposals.js';
+import { conflict } from '../lib/http.js';
+import {
+  activatePrompt,
+  buildVars,
+  fill,
+  getPrompt,
+  listPrompts,
+  resolvePrompt,
+  savePrompt,
+} from '../store/prompts.js';
+
+const P = z.object({ purpose: PromptPurpose });
+const Q = z.object({ project_id: z.string().optional() });
+
+const ProjectId = z.object({ id: z.string() });
+const ProposalId = z.object({ id: z.string(), pid: z.string() });
+
+export async function llmRoutes(
+  app: FastifyInstance,
+  opts: { db: Db; llm: ClientFactory; kick: () => void },
+) {
+  const { db } = opts;
+  const deps = { db, llm: opts.llm, kick: opts.kick };
+
+  app.get('/director/model', async () => llmSettingsView(db));
+  app.put('/director/model', async (req) => setLlmSettings(db, parse(PatchLlmSettings, req.body)));
+  /** Sends a one-line request to check the key and model. Costs a few tokens. */
+  app.post('/director/model/test', async () => {
+    const s = getLlmSettings(db);
+    try {
+      const client = opts.llm(s);
+      const res = await client.messages.create({
+        model: s.model,
+        max_tokens: 256,
+        output_config: { effort: 'low' },
+        messages: [{ role: 'user', content: 'Reply with the single word: ready' }],
+      });
+      return { ok: true, model: res.model, message: `${s.model} answered.` };
+    } catch (e) {
+      let message = (e as Error).message;
+      if (e instanceof LlmNotConfigured) message = e.message;
+      else if (e instanceof Anthropic.AuthenticationError) message = 'The API key was refused.';
+      else if (e instanceof Anthropic.NotFoundError)
+        message = `The model ${s.model} was not found.`;
+      else if (e instanceof Anthropic.APIConnectionError)
+        message = 'Could not reach the Anthropic API.';
+      return { ok: false, model: s.model, message };
+    }
+  });
+
+  app.get('/prompts', async (req) => listPrompts(db, parse(Q, req.query).project_id));
+  app.get('/prompts/:purpose', async (req) =>
+    getPrompt(db, parse(P, req.params).purpose, parse(Q, req.query).project_id),
+  );
+  app.post('/prompts/:purpose/versions', async (req, reply) => {
+    const b = parse(SavePromptBody, req.body);
+    return reply
+      .status(201)
+      .send(savePrompt(db, parse(P, req.params).purpose, b.text, b.project_id));
+  });
+  app.post('/prompts/:purpose/activate', async (req) => {
+    const b = parse(ActivatePromptBody, req.body);
+    return activatePrompt(db, parse(P, req.params).purpose, b.version, b.project_id);
+  });
+  /** Back to the built-in. For a project, removes its override so the global choice applies. */
+  app.post('/prompts/:purpose/reset', async (req) => {
+    const b = parse(Q, req.body);
+    return activatePrompt(db, parse(P, req.params).purpose, b.project_id ? null : 0, b.project_id);
+  });
+  app.post('/prompts/:purpose/preview', async (req) => {
+    const purpose = parse(P, req.params).purpose;
+    const b = parse(PreviewPromptBody, req.body);
+    const text = b.text ?? resolvePrompt(db, purpose, b.project_id).text;
+    const { pieces, unknown } = fill(
+      text,
+      buildVars(db, { projectId: b.project_id, shotId: b.shot_id }),
+    );
+    return { pieces, unknown };
+  });
+
+  // ---------- Director chat ----------
+
+  /** Streams a run's events as server-sent events until its turn ends. */
+  const pipe = (
+    run: NonNullable<ReturnType<typeof currentRun>>,
+    reply: import('fastify').FastifyReply,
+  ) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    });
+    const send = (e: ChatEvent) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+    let open = true;
+    const listener = (e: ChatEvent) => {
+      if (!open) return;
+      send(e);
+      if (e.type === 'done' || e.type === 'error') {
+        open = false;
+        run.listeners.delete(listener);
+        res.end();
+      }
+    };
+    for (const e of run.events) listener(e);
+    if (open) run.listeners.add(listener);
+    // The response closing (not the request: its body is read already) means the client left.
+    res.on('close', () => {
+      open = false;
+      run.listeners.delete(listener);
+    });
+  };
+
+  /** Sends a message to the Director. The turn keeps running if the connection drops. */
+  app.post('/projects/:id/chat/stream', async (req, reply) => {
+    const { id } = parse(ProjectId, req.params);
+    const b = parse(ChatBody, req.body);
+    const run = startTurn(deps, id, b.text, b.shot_id);
+    pipe(run, reply);
+    return reply;
+  });
+  /** Reattaches to a running turn; 204 when nothing is running. */
+  app.get('/projects/:id/chat/stream', async (req, reply) => {
+    const run = currentRun(parse(ProjectId, req.params).id);
+    if (!run) return reply.status(204).send();
+    pipe(run, reply);
+    return reply;
+  });
+  app.get('/projects/:id/chat/history', async (req) =>
+    chatHistory(db, parse(ProjectId, req.params).id),
+  );
+  app.post('/projects/:id/chat/cancel', async (req) => cancelTurn(parse(ProjectId, req.params).id));
+  app.post('/projects/:id/chat/compact', async (req) => {
+    const { id } = parse(ProjectId, req.params);
+    if (isRunning(id))
+      throw conflict({ code: 'CHAT_BUSY', message: 'Wait for the Director to finish.' });
+    return compactChat(deps, id);
+  });
+  app.post('/projects/:id/chat/proposals/:pid/accept', async (req) => {
+    const p = parse(ProposalId, req.params);
+    return acceptProposal(db, p.id, p.pid);
+  });
+  app.post('/projects/:id/chat/proposals/:pid/decline', async (req) => {
+    const p = parse(ProposalId, req.params);
+    return declineProposal(db, p.id, p.pid);
+  });
+
+  // ---------- One-off jobs ----------
+
+  app.post('/projects/:id/story-analysis', async (req) =>
+    analyzeStory(deps, parse(ProjectId, req.params).id),
+  );
+  app.post('/shots/:id/assist', async (req) =>
+    assistShot(deps, parse(ProjectId, req.params).id, parse(ShotAssistBody, req.body).request),
+  );
+  app.post('/shots/:id/write-prompt', async (req) =>
+    writeShotPrompt(deps, parse(ProjectId, req.params).id, parse(WritePromptBody, req.body).notes),
+  );
+
+  // ---------- Asset builder ----------
+
+  const BuildId = z.object({ id: z.string() });
+  const ViewId = z.object({ id: z.string(), name: z.string() });
+  app.get('/asset-builds', async (req) => listBuilds(db, parse(Q, req.query).project_id));
+  app.post('/asset-builds', async (req, reply) =>
+    reply.status(201).send(createBuild(db, parse(CreateBuildBody, req.body))),
+  );
+  app.get('/asset-builds/:id', async (req) => getBuild(db, parse(BuildId, req.params).id));
+  app.patch('/asset-builds/:id', async (req) =>
+    patchBuild(db, parse(BuildId, req.params).id, parse(PatchBuildBody, req.body)),
+  );
+  app.post('/asset-builds/:id/messages', async (req) =>
+    builderMessage(deps, parse(BuildId, req.params).id, parse(BuildMessageBody, req.body).text),
+  );
+  app.post('/asset-builds/:id/look', async (req) =>
+    acceptLook(deps, parse(BuildId, req.params).id, parse(AcceptLookBody, req.body).job_id),
+  );
+  app.delete('/asset-builds/:id/look', async (req) => dropLook(db, parse(BuildId, req.params).id));
+  app.post('/asset-builds/:id/views/:name/retry', async (req) => {
+    const p = parse(ViewId, req.params);
+    return remakeView(deps, p.id, p.name, parse(RetryViewBody, req.body).note);
+  });
+  app.post('/asset-builds/:id/views/:name/accept', async (req) => {
+    const p = parse(ViewId, req.params);
+    return acceptViews(db, p.id, p.name === 'all' ? 'all' : [p.name]);
+  });
+  app.post('/asset-builds/:id/save', async (req) =>
+    saveBuild(db, parse(BuildId, req.params).id, parse(SaveBuildBody, req.body).add_to_project),
+  );
+}
