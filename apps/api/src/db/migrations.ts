@@ -143,4 +143,39 @@ export const MIGRATIONS: string[] = [
     SELECT w.id FROM workflows w WHERE w.version = (SELECT max(version) FROM workflows x WHERE x.family = w.family)
   );
   `,
+  `
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE prompt_versions (
+    purpose TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    scope TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (purpose, version)
+  );
+  CREATE TABLE prompt_active (
+    purpose TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    PRIMARY KEY (purpose, scope)
+  );
+  CREATE TABLE llm_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    purpose TEXT NOT NULL,
+    prompt_version INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    shot_id TEXT REFERENCES shots(id) ON DELETE SET NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX llm_calls_project ON llm_calls(project_id);
+  CREATE INDEX llm_calls_prompt ON llm_calls(purpose, prompt_version);
+  `,
 ];

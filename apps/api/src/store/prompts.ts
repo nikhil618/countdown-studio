@@ -1,0 +1,375 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import {
+  type PromptInfo,
+  type PromptPreview,
+  type PromptPurpose,
+  PromptPurpose as PurposeSchema,
+} from '@studio/shared';
+import type { Db } from '../db/index.js';
+import { assets, llmCalls, projects, promptActive, promptVersions } from '../db/schema.js';
+import { badRequest, notFound, now } from '../lib/http.js';
+import { getProject } from './projects.js';
+import { getShot } from './shots.js';
+
+type VarDef = { about: string };
+
+export const VARIABLES: Record<string, VarDef> = {
+  'project.name': { about: 'The film’s name' },
+  'project.direction': { about: 'Your look and tone notes' },
+  'project.frame_shape': { about: 'The frame shape, like 16:9' },
+  'story.text': { about: 'The story or screenplay you gave it' },
+  'library.assets': {
+    about: 'Characters, places, props and voices in this project, with their exact words',
+  },
+  'shots.list': { about: 'Every shot in the project, by code, with its length and title' },
+  'shot.id': { about: 'The shot’s code, like S2-C3' },
+  'shot.title': { about: 'The shot’s title' },
+  'shot.seconds': { about: 'How long the shot is' },
+  'shot.description': { about: 'What happens in the shot' },
+  'shot.pictures': { about: 'Its Picture refs, in order, with their exact words' },
+  'shot.voices': { about: 'Its voices' },
+  'asset.name': { about: 'The asset being built' },
+  'asset.description': { about: 'What you told the Director about it' },
+  request: { about: 'What you just asked for' },
+  'chat.history': { about: 'The older chat, to be shortened' },
+};
+
+const ASSET_VARS = [
+  'project.name',
+  'project.direction',
+  'library.assets',
+  'asset.name',
+  'asset.description',
+];
+
+export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars: string[] }> = {
+  director: {
+    name: 'Director',
+    when: 'The main chat on Direct. It plans shots, picks refs and stages renders.',
+    vars: [
+      'project.name',
+      'project.direction',
+      'project.frame_shape',
+      'story.text',
+      'library.assets',
+      'shots.list',
+      'shot.id',
+      'shot.title',
+      'shot.description',
+    ],
+  },
+  shot_prompt: {
+    name: 'Shot prompt writer',
+    when: 'Writes the structured H3 prompt for a shot.',
+    vars: [
+      'project.name',
+      'project.direction',
+      'project.frame_shape',
+      'shot.id',
+      'shot.seconds',
+      'shot.description',
+      'shot.pictures',
+      'shot.voices',
+    ],
+  },
+  asset_character: {
+    name: 'Asset builder, character',
+    when: 'Build an asset, when the asset is a person or creature.',
+    vars: ASSET_VARS,
+  },
+  asset_scene: {
+    name: 'Asset builder, scene',
+    when: 'Build an asset, when the asset is a place.',
+    vars: ASSET_VARS,
+  },
+  asset_prop: {
+    name: 'Asset builder, prop',
+    when: 'Build an asset, when the asset is an object.',
+    vars: ASSET_VARS,
+  },
+  story_analysis: {
+    name: 'Story analysis',
+    when: 'New project. Reads your story and lists the parts and the cast it needs.',
+    vars: ['project.name', 'project.direction', 'story.text', 'library.assets'],
+  },
+  shot_assist: {
+    name: 'Shot assist',
+    when: 'Quick fixes to one shot from Takes and prompt.',
+    vars: [
+      'project.name',
+      'shot.id',
+      'shot.seconds',
+      'shot.description',
+      'shot.pictures',
+      'shot.voices',
+      'request',
+    ],
+  },
+  compaction: {
+    name: 'Chat compaction',
+    when: 'Shortens a long Director chat so it fits the model.',
+    vars: ['project.name', 'chat.history'],
+  },
+};
+
+const TAGS = /\{\{\s*([\w.]+)\s*\}\}/g;
+
+let builtinDir = '';
+export function setBuiltinPromptsDir(dir: string) {
+  builtinDir = dir;
+}
+
+/** The built-in text for a purpose, read from prompts/builtin/<purpose>.md. */
+export function builtinPrompt(purpose: PromptPurpose): string {
+  const file = path.join(builtinDir, `${purpose}.md`);
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : '';
+}
+
+function activeFor(db: Db, purpose: PromptPurpose, scope: string): number | undefined {
+  return db
+    .select()
+    .from(promptActive)
+    .where(and(eq(promptActive.purpose, purpose), eq(promptActive.scope, scope)))
+    .get()?.version;
+}
+
+/** The text a call uses now: the project's override, else the global choice, else the built-in. */
+export function resolvePrompt(db: Db, purpose: PromptPurpose, projectId?: string) {
+  const version =
+    (projectId ? activeFor(db, purpose, projectId) : undefined) ??
+    activeFor(db, purpose, 'global') ??
+    0;
+  if (version === 0) return { version, text: builtinPrompt(purpose) };
+  const row = db
+    .select()
+    .from(promptVersions)
+    .where(and(eq(promptVersions.purpose, purpose), eq(promptVersions.version, version)))
+    .get();
+  return row ? { version, text: row.text } : { version: 0, text: builtinPrompt(purpose) };
+}
+
+export function listPrompts(db: Db, projectId?: string): PromptInfo[] {
+  if (projectId && !db.select().from(projects).where(eq(projects.id, projectId)).get()) {
+    throw notFound('Project');
+  }
+  const versions = db.select().from(promptVersions).orderBy(desc(promptVersions.version)).all();
+  const calls = db
+    .select({
+      purpose: llmCalls.purpose,
+      version: llmCalls.promptVersion,
+      n: sql<number>`count(*)`,
+    })
+    .from(llmCalls)
+    .groupBy(llmCalls.purpose, llmCalls.promptVersion)
+    .all();
+  const count = (p: string, v: number) =>
+    calls.find((c) => c.purpose === p && c.version === v)?.n ?? 0;
+  return PurposeSchema.options.map((purpose) => {
+    const r = resolvePrompt(db, purpose, projectId);
+    const meta = PURPOSES[purpose];
+    return {
+      purpose,
+      name: meta.name,
+      when: meta.when,
+      variables: meta.vars.map((name) => ({ name, about: VARIABLES[name]!.about })),
+      builtin: builtinPrompt(purpose),
+      builtin_calls: count(purpose, 0),
+      active_version: r.version,
+      active_text: r.text,
+      project_override: !!projectId && activeFor(db, purpose, projectId) !== undefined,
+      versions: versions
+        .filter((v) => v.purpose === purpose && (v.scope === 'global' || v.scope === projectId))
+        .map((v) => ({
+          version: v.version,
+          scope: v.scope,
+          text: v.text,
+          created_at: v.createdAt,
+          calls: count(purpose, v.version),
+        })),
+    };
+  });
+}
+
+export const getPrompt = (db: Db, purpose: PromptPurpose, projectId?: string) =>
+  listPrompts(db, projectId).find((p) => p.purpose === purpose)!;
+
+export function unknownVariables(purpose: PromptPurpose, text: string): string[] {
+  const allowed = PURPOSES[purpose].vars;
+  return [
+    ...new Set([...text.matchAll(TAGS)].map((m) => m[1]!).filter((v) => !allowed.includes(v))),
+  ];
+}
+
+export function savePrompt(
+  db: Db,
+  purpose: PromptPurpose,
+  text: string,
+  projectId?: string,
+): PromptInfo {
+  const unknown = unknownVariables(purpose, text);
+  if (unknown.length) {
+    throw badRequest({
+      code: 'UNKNOWN_VARIABLE',
+      message: `{{${unknown[0]}}} is not a variable this job knows.`,
+      unknown,
+    });
+  }
+  const scope = projectId ?? 'global';
+  db.transaction((tx) => {
+    const last = tx
+      .select({ v: promptVersions.version })
+      .from(promptVersions)
+      .where(eq(promptVersions.purpose, purpose))
+      .orderBy(desc(promptVersions.version))
+      .get();
+    const version = (last?.v ?? 0) + 1;
+    tx.insert(promptVersions).values({ purpose, version, scope, text, createdAt: now() }).run();
+    tx.insert(promptActive)
+      .values({ purpose, scope, version })
+      .onConflictDoUpdate({ target: [promptActive.purpose, promptActive.scope], set: { version } })
+      .run();
+  });
+  return getPrompt(db, purpose, projectId);
+}
+
+/** Use a saved version (or 0, the built-in). For a project, `null` removes its override. */
+export function activatePrompt(
+  db: Db,
+  purpose: PromptPurpose,
+  version: number | null,
+  projectId?: string,
+): PromptInfo {
+  const scope = projectId ?? 'global';
+  if (version === null) {
+    db.delete(promptActive)
+      .where(and(eq(promptActive.purpose, purpose), eq(promptActive.scope, scope)))
+      .run();
+    return getPrompt(db, purpose, projectId);
+  }
+  if (version > 0) {
+    const row = db
+      .select()
+      .from(promptVersions)
+      .where(and(eq(promptVersions.purpose, purpose), eq(promptVersions.version, version)))
+      .get();
+    if (!row || (row.scope !== 'global' && row.scope !== projectId))
+      throw notFound('Prompt version');
+  }
+  db.insert(promptActive)
+    .values({ purpose, scope, version })
+    .onConflictDoUpdate({ target: [promptActive.purpose, promptActive.scope], set: { version } })
+    .run();
+  return getPrompt(db, purpose, projectId);
+}
+
+// ---------- Filling templates ----------
+
+export type VarContext = {
+  projectId?: string;
+  shotId?: string;
+  extra?: Record<string, string>;
+};
+
+/** Builds every variable a template can use from the project and shot. */
+export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
+  const v: Record<string, string> = {};
+  if (ctx.projectId) {
+    const d = getProject(db, ctx.projectId);
+    const words = new Map(
+      d.assets.length
+        ? db
+            .select({ id: assets.id, words: assets.exactWords })
+            .from(assets)
+            .where(
+              inArray(
+                assets.id,
+                d.assets.map((a) => a.asset_id),
+              ),
+            )
+            .all()
+            .map((a) => [a.id, a.words])
+        : [],
+    );
+    v['project.name'] = d.project.name;
+    v['project.direction'] = d.project.direction || '(none given)';
+    v['project.frame_shape'] = d.project.frame_shape;
+    v['story.text'] = d.project.story || '(no story yet)';
+    v['library.assets'] =
+      d.assets
+        .map((a) => {
+          const w = words.get(a.asset_id);
+          return `- ${a.name} (${a.kind})${w ? `: ${w}` : ''}`;
+        })
+        .join('\n') || '(nothing brought in yet)';
+    v['shots.list'] =
+      d.shots
+        .map(
+          (s) =>
+            `- ${s.code} ${s.title} (${s.duration_s}s, ${s.status})${s.part ? ` [${s.part}]` : ''}`,
+        )
+        .join('\n') || '(no shots yet)';
+  }
+  if (ctx.shotId) {
+    const s = getShot(db, ctx.shotId);
+    const words = new Map(
+      s.refs.length
+        ? db
+            .select({ id: assets.id, words: assets.exactWords })
+            .from(assets)
+            .where(
+              inArray(
+                assets.id,
+                s.refs.map((r) => r.asset_id),
+              ),
+            )
+            .all()
+            .map((a) => [a.id, a.words])
+        : [],
+    );
+    v['shot.id'] = s.code;
+    v['shot.title'] = s.title;
+    v['shot.seconds'] = String(s.duration_s);
+    v['shot.description'] = s.description || '(no description yet)';
+    const pics = s.refs.filter((r) => r.role === 'picture');
+    v['shot.pictures'] =
+      pics
+        .map(
+          (r, i) =>
+            `${i + 1} ${r.name}${words.get(r.asset_id) ? ` (${words.get(r.asset_id)})` : ''}`,
+        )
+        .join(', ') || '(none)';
+    v['shot.voices'] =
+      s.refs
+        .filter((r) => r.role === 'voice')
+        .map((r) => r.name)
+        .join(', ') || '(none)';
+  }
+  return { ...v, ...ctx.extra };
+}
+
+/** Fills a template. Variables with no value for this context become empty. */
+export function fill(text: string, vars: Record<string, string>): PromptPreview & { text: string } {
+  const pieces: PromptPreview['pieces'] = [];
+  const unknown = new Set<string>();
+  let last = 0;
+  for (const m of text.matchAll(TAGS)) {
+    const at = m.index!;
+    if (at > last) pieces.push({ text: text.slice(last, at), variable: null });
+    const name = m[1]!;
+    if (!(name in VARIABLES)) {
+      unknown.add(name);
+      pieces.push({ text: m[0], variable: null });
+    } else pieces.push({ text: vars[name] ?? '', variable: name });
+    last = at + m[0].length;
+  }
+  if (last < text.length) pieces.push({ text: text.slice(last), variable: null });
+  return { pieces, unknown: [...unknown], text: pieces.map((p) => p.text).join('') };
+}
+
+/** The system prompt for a call, filled, with the version it came from. */
+export function systemPrompt(db: Db, purpose: PromptPurpose, ctx: VarContext) {
+  const r = resolvePrompt(db, purpose, ctx.projectId);
+  return { version: r.version, text: fill(r.text, buildVars(db, ctx)).text };
+}

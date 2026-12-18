@@ -182,3 +182,46 @@ export const jobs = sqliteTable('jobs', {
   startedAt: text('started_at'),
   finishedAt: text('finished_at'),
 });
+
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value', { mode: 'json' }).notNull().$type<unknown>(),
+});
+
+export const promptVersions = sqliteTable(
+  'prompt_versions',
+  {
+    purpose: text('purpose').notNull(),
+    version: integer('version').notNull(),
+    /** 'global' or a project id. */
+    scope: text('scope').notNull(),
+    text: text('text').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.purpose, t.version] })],
+);
+
+export const promptActive = sqliteTable(
+  'prompt_active',
+  {
+    purpose: text('purpose').notNull(),
+    scope: text('scope').notNull(),
+    /** 0 = the built-in. */
+    version: integer('version').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.purpose, t.scope] })],
+);
+
+export const llmCalls = sqliteTable('llm_calls', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  purpose: text('purpose').notNull(),
+  promptVersion: integer('prompt_version').notNull(),
+  model: text('model').notNull(),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  shotId: text('shot_id').references(() => shots.id, { onDelete: 'set null' }),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+  cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+});

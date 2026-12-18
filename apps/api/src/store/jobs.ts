@@ -11,6 +11,7 @@ import {
   type TestWorkflowBody,
   SubmitShotBody as SubmitSchema,
   TestWorkflowBody as TestSchema,
+  joinPromptSections,
 } from '@studio/shared';
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
@@ -112,10 +113,7 @@ export const listTakes = (db: Db, shotId: string) => {
 
 /** The text sent as the prompt: the written prompt sections, or the shot description. */
 export function promptText(sections: Record<string, string> | null, description: string): string {
-  const parts = Object.values(sections ?? {})
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return (parts.length ? parts.join('\n\n') : description).trim();
+  return (joinPromptSections(sections) || description).trim();
 }
 
 const newSeed = () => randomInt(0, 2 ** 32);
