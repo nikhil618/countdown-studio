@@ -127,8 +127,24 @@ export const pods = sqliteTable('pods', {
   lastCheckedAt: text('last_checked_at'),
   gpu: text('gpu'),
   checks: text('checks', { mode: 'json' }).$type<unknown[] | null>(),
+  /** When the pod stopped answering (null while it answers). */
+  downSince: text('down_since'),
   createdAt: text('created_at').notNull(),
 });
+
+/** Files already uploaded to each pod, so a picture is sent once per pod. */
+export const podFiles = sqliteTable(
+  'pod_files',
+  {
+    podId: text('pod_id')
+      .notNull()
+      .references(() => pods.id, { onDelete: 'cascade' }),
+    sha256: text('sha256').notNull(),
+    name: text('name').notNull(),
+    uploadedAt: text('uploaded_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.podId, t.sha256] })],
+);
 
 export const workflows = sqliteTable('workflows', {
   id: text('id').primaryKey(),
@@ -186,6 +202,14 @@ export const jobs = sqliteTable('jobs', {
   createdAt: text('created_at').notNull(),
   startedAt: text('started_at'),
   finishedAt: text('finished_at'),
+  /** Times the dispatcher put the job back in the queue after a pod went away. */
+  attempts: integer('attempts').notNull().default(0),
+  /** When the pod began rendering it (seen in the pod's running queue). */
+  renderStartedAt: text('render_started_at'),
+  /** Only this pod may take the job. */
+  pinnedPodId: text('pinned_pod_id').references(() => pods.id, { onDelete: 'set null' }),
+  /** Any pod but this one. */
+  avoidPodId: text('avoid_pod_id').references(() => pods.id, { onDelete: 'set null' }),
 });
 
 export const settings = sqliteTable('settings', {

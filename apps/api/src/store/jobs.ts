@@ -73,7 +73,10 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
           : null,
       created_at: r.createdAt,
       started_at: r.startedAt ?? null,
+      render_started_at: r.renderStartedAt ?? null,
       finished_at: r.finishedAt ?? null,
+      attempts: r.attempts,
+      pinned_pod_id: r.pinnedPodId ?? null,
     };
   });
 }
@@ -88,12 +91,20 @@ export const getJob = (db: Db, id: string) => jobDtos(db, [jobRow(db, id)])[0]!;
 
 export function listJobs(
   db: Db,
-  q: { project_id?: string; shot_id?: string; status?: JobStatus; limit?: number },
+  q: {
+    project_id?: string;
+    shot_id?: string;
+    status?: JobStatus;
+    /** Only jobs that haven't finished (queued, on a pod, or lost). */
+    active?: boolean;
+    limit?: number;
+  },
 ): Job[] {
   const conds = [
     q.project_id ? eq(jobs.projectId, q.project_id) : undefined,
     q.shot_id ? eq(jobs.shotId, q.shot_id) : undefined,
     q.status ? eq(jobs.status, q.status) : undefined,
+    q.active ? inArray(jobs.status, ACTIVE_JOB_STATUSES) : undefined,
   ].filter((c) => c !== undefined);
   const rows = db
     .select()

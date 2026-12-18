@@ -5,6 +5,7 @@ import {
   CreateWorkflowBody,
   DuplicateWorkflowBody,
   JobStatus,
+  MoveJobBody,
   PatchJobBody,
   PatchPodBody,
   SIZE_PRESETS,
@@ -148,6 +149,10 @@ export async function renderRoutes(app: FastifyInstance, opts: { db: Db; dispatc
         project_id: z.string().optional(),
         shot_id: z.string().optional(),
         status: JobStatus.optional(),
+        active: z
+          .enum(['true', 'false'])
+          .transform((v) => v === 'true')
+          .optional(),
         limit: z.coerce.number().int().min(1).max(1000).optional(),
       }),
       req.query,
@@ -162,6 +167,14 @@ export async function renderRoutes(app: FastifyInstance, opts: { db: Db; dispatc
     const id = parse(Id, req.params).id;
     cancelableJob(db, id);
     await dispatcher.cancel(id);
+    kick();
+    return getJob(db, id);
+  });
+
+  /** Render on another pod: the one named, or any but the current one. */
+  app.post('/jobs/:id/move', async (req) => {
+    const id = parse(Id, req.params).id;
+    await dispatcher.move(id, parse(MoveJobBody, req.body ?? {}).pod_id);
     kick();
     return getJob(db, id);
   });
