@@ -140,5 +140,13 @@ export const StudioEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pod'), id: z.string(), state: z.string() }),
   z.object({ type: z.literal('batch'), id: z.string(), project_id: z.string(), state: z.string() }),
   z.object({ type: z.literal('project'), id: z.string() }),
+  z.object({
+    type: z.literal('problem'),
+    id: z.string(),
+    kind: z.string(),
+    message: z.string(),
+    project_id: z.string().nullable(),
+    shot_code: z.string().nullable(),
+  }),
 ]);
 export type StudioEvent = z.infer<typeof StudioEvent>;

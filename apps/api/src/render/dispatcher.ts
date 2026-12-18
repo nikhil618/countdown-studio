@@ -30,6 +30,7 @@ import {
 } from '../store/pods.js';
 import { loadWorkflow } from '../store/workflows.js';
 import { stoppedBatchIds } from '../store/batches.js';
+import { getSystemSettings, recordProblem } from '../store/system.js';
 
 type Log = {
   info: (o: object | string, m?: string) => void;
@@ -47,6 +48,8 @@ export type DispatcherOptions = {
   lostAfterMs?: number;
   /** Times a job is put back in the queue after pods go away, before it fails. */
   maxAttempts?: number;
+  /** Longest a render may run; defaults to the render time limit in Settings (tests). */
+  renderTimeoutMs?: number;
 };
 
 const CLIENT_ID = 'countdown-studio';
@@ -207,9 +210,20 @@ export class Dispatcher {
   }
 
   private markLost(id: string, error: string) {
+    const before = jobRow(this.db, id).status;
     this.db.update(jobs).set({ status: 'lost', error }).where(eq(jobs.id, id)).run();
     const r = jobRow(this.db, id);
     if (r.shotId) refreshShotStatus(this.db, r.shotId);
+    if (before !== 'lost') {
+      recordProblem(this.db, {
+        kind: 'job_lost',
+        message: error,
+        jobId: id,
+        podId: r.podId,
+        projectId: r.projectId,
+        shotId: r.shotId,
+      });
+    }
     this.log.warn({ job: id }, 'job lost with its pod');
   }
 
@@ -437,6 +451,7 @@ export class Dispatcher {
             .set({ renderStartedAt: now() })
             .where(and(eq(jobs.id, j.id), isNull(jobs.renderStartedAt)))
             .run();
+          if (j.renderStartedAt) await this.checkTimeout(j, client);
           return;
         }
         if (q.pending.includes(promptId)) return;
@@ -492,6 +507,30 @@ export class Dispatcher {
       }
       this.podProblem(podId, e);
     }
+  }
+
+  /** Stops a render that has run longer than the limit, and fails the job. */
+  private async checkTimeout(j: JobRow, client: ComfyClient) {
+    const limitMs =
+      this.opts.renderTimeoutMs ?? getSystemSettings(this.db).render_timeout_min * 60_000;
+    if (Date.now() - Date.parse(j.renderStartedAt!) <= limitMs) return;
+    if (!this.still(j.id, 'running', j.podId!, j.comfyPromptId)) return;
+    const name = podRow(this.db, j.podId!).name;
+    const limit =
+      limitMs >= 60_000
+        ? `${Math.round(limitMs / 60_000)} minutes`
+        : `${Math.round(limitMs / 1000)} seconds`;
+    finishJob(
+      this.db,
+      j.id,
+      'failed',
+      {
+        error: `Rendered for more than ${limit} on ${name}, so it was stopped. Raise the render time limit in Settings, or try again.`,
+      },
+      'job_timeout',
+    );
+    this.log.warn({ job: j.id, pod: j.podId }, 'render timed out');
+    await client.cancel(j.comfyPromptId!).catch(() => {});
   }
 
   // ---------- Your controls ----------

@@ -1,7 +1,19 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { LlmSettings, PromptPurpose } from '@studio/shared';
 import type { Db } from '../db/index.js';
+import { recordProblem } from '../store/system.js';
 import { modelFor, recordUsage, type ClientFactory } from './settings.js';
+
+const PURPOSE_LABEL: Partial<Record<PromptPurpose, string>> = {
+  director: 'Director',
+  shot_prompt: 'Shot prompt writer',
+  asset_character: 'Character builder',
+  asset_scene: 'Scene builder',
+  asset_prop: 'Prop builder',
+  story_analysis: 'Story analysis',
+  shot_assist: 'Shot assist',
+  compaction: 'Chat summary',
+};
 
 type Params = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 export type BetaMessage = Anthropic.Beta.Messages.BetaMessage;
@@ -54,7 +66,21 @@ export async function callModel(
     { signal: ctx.signal },
   );
   if (ctx.onText) stream.on('text', ctx.onText);
-  const msg = await stream.finalMessage();
+  let msg: BetaMessage;
+  try {
+    msg = await stream.finalMessage();
+  } catch (e) {
+    const name = (e as { name?: string })?.name;
+    if (name !== 'APIUserAbortError' && name !== 'AbortError') {
+      recordProblem(ctx.db, {
+        kind: 'llm_failed',
+        message: `${PURPOSE_LABEL[ctx.purpose] ?? ctx.purpose}: ${describeLlmError(e)}`,
+        projectId: ctx.projectId,
+        shotId: ctx.shotId,
+      });
+    }
+    throw e;
+  }
   recordUsage(ctx.db, {
     purpose: ctx.purpose,
     promptVersion: ctx.promptVersion,
@@ -80,6 +106,7 @@ export function describeLlmError(e: unknown): string {
   if (err?.status === 404) return 'The model was not found. Check Settings, Cloud model.';
   if (err?.status === 429) return 'The model is rate limited right now. Try again in a minute.';
   if (err?.status === 529 || err?.status === 503) return 'The model is overloaded. Try again soon.';
+  if (err?.name === 'APIConnectionTimeoutError') return 'The model took too long to answer.';
   if (err?.name === 'APIConnectionError') return 'Could not reach the Anthropic API.';
   if (err?.name === 'APIUserAbortError' || err?.name === 'AbortError') return 'Stopped.';
   return err?.message ?? String(e);

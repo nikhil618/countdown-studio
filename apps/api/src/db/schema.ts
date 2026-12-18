@@ -342,3 +342,16 @@ export const assetBuilds = sqliteTable('asset_builds', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
+
+/** Background failures, kept so the app can show them later (no foreign keys: they outlive what they name). */
+export const problems = sqliteTable('problems', {
+  id: text('id').primaryKey(),
+  at: text('at').notNull(),
+  kind: text('kind').notNull(),
+  message: text('message').notNull(),
+  jobId: text('job_id'),
+  podId: text('pod_id'),
+  projectId: text('project_id'),
+  shotId: text('shot_id'),
+  seenAt: text('seen_at'),
+});

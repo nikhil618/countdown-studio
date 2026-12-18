@@ -15,6 +15,7 @@ import { RenderScreen } from './screens/Render';
 import { api } from './api';
 import { useCurrent } from './state';
 import { useLiveEvents } from './components/events';
+import { CrashScreen, OfflineBanner, Toasts } from './components/problems';
 
 function Shell() {
   useLiveEvents();
@@ -28,7 +29,9 @@ function Shell() {
   return (
     <div className="flex min-h-screen flex-col">
       <TopBar project={p.data?.project.name} />
+      <OfflineBanner />
       <Outlet />
+      <Toasts />
     </div>
   );
 }
@@ -56,7 +59,7 @@ const routeTree = rootRoute.addChildren([
 ]);
 
 export function makeRouter() {
-  return createRouter({ routeTree });
+  return createRouter({ routeTree, defaultErrorComponent: CrashScreen });
 }
 
 declare module '@tanstack/react-router' {

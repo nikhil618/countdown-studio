@@ -6,6 +6,7 @@ import {
   type FrameShape,
   type Job,
   type JobStatus,
+  type ProblemKind,
   type Preflight,
   type PreflightProblem,
   type RedoBody,
@@ -20,6 +21,7 @@ import {
 } from '@studio/shared';
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
+import { recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
 import { blobs, jobs, pods, projects, shotRefs, shots, workflows } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
@@ -424,6 +426,7 @@ export function finishJob(
   id: string,
   status: 'succeeded' | 'failed' | 'canceled',
   patch: Partial<Pick<JobRow, 'error' | 'outputs'>> = {},
+  problem: ProblemKind = 'job_failed',
 ) {
   const r = jobRow(db, id);
   if (r.status !== 'staged' && !ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)) return;
@@ -432,6 +435,16 @@ export function finishJob(
     .where(eq(jobs.id, id))
     .run();
   if (r.shotId) refreshShotStatus(db, r.shotId);
+  if (status === 'failed') {
+    recordProblem(db, {
+      kind: problem,
+      message: patch.error ?? r.error ?? 'The render failed.',
+      jobId: id,
+      podId: r.podId,
+      projectId: r.projectId,
+      shotId: r.shotId,
+    });
+  }
 }
 
 /** A shot shows the state of its newest job: queued or running while any is, else its latest result. */

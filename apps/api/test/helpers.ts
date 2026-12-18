@@ -19,7 +19,7 @@ export async function makeApp(
       ...env,
     }),
     // Tests drive the dispatcher by hand with tick().
-    { dispatcher: { autostart: false }, ...deps },
+    { dispatcher: { autostart: false }, backups: false, ...deps },
   );
 }
 

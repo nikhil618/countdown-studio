@@ -66,6 +66,8 @@ Open `.env` and fill in what you have. It is git-ignored and never leaves your m
 | `HOST`, `PORT`          | Where the studio listens. Default `127.0.0.1:8790`                                   |
 | `DATA_DIR`              | Database, library files and finished clips. Default `./data`, inside `apps/api/`     |
 | `LOG_LEVEL`             | `info` by default; `debug` for more detail                                           |
+| `LOG_DIR`               | Optional. Folder for daily log files. Default `logs` inside `DATA_DIR`               |
+| `LOG_KEEP_DAYS`         | Optional. Days of log files to keep. Default 14                                      |
 | `ANTHROPIC_API_KEY`     | Key for the Director and the other model jobs. See **Connect the cloud model**       |
 | `POD_1_PASSWORD`, …     | One variable per pod password or token. Any name works, for example `POD_2_PASSWORD` |
 | `BUILTIN_WORKFLOWS_DIR` | Optional. Another folder of built-in workflows                                       |
@@ -199,6 +201,35 @@ library. Set a default **Character**, **Scene** and **Prop** workflow in Setting
 shown, preview it filled with a real shot, and save it as a new version for every project or
 only the open one. **Reset to built-in** goes back; old versions stay in the list.
 
+## Keeping your work safe
+
+**Problems.** When something goes wrong in the background (a render fails, runs too long or is
+lost with its pod, a pod stops answering, a cloud model call fails, a backup fails), an alert
+pops up in the corner and the bell in the top bar counts it. Click the bell for the list, with a
+link to the screen that deals with each one.
+
+**Time limits.** A render that runs longer than the limit in **Settings → Time limits and
+backups** (60 minutes to start with) is stopped on its pod and marked failed. Uploads to a pod
+may take 5 minutes, downloads 10, and a cloud model request 10 (retried twice if the
+connection drops or the model is overloaded).
+
+**Backups.** The database is copied into `backups` inside `DATA_DIR` every 6 hours (right at start-up
+if the last one is older than that), and whenever you click **Back up now**; the newest 10 are kept. A copy is
+also made before an update changes the database. Pictures and clips are in `blobs` beside it and
+are never deleted, so copy the whole data folder if you want an off-machine backup. To put a
+backup back, stop the studio, then:
+
+```bash
+pnpm --filter @studio/api restore                # list the backups
+pnpm --filter @studio/api restore <backup name>  # restore one; the current database is kept as a backup first
+```
+
+**Logs.** Everything the studio logs also goes to a file per day in `logs` inside `DATA_DIR`
+(kept 14 days). Keys, passwords and sign-in headers are never written. If a screen says
+"Something went wrong in the studio. The log has the details under req-…", search the log for
+that reference. A screen that breaks shows **Try again** and **Copy the details** instead of a
+blank page.
+
 ## Troubleshooting
 
 | You see                                       | Try                                                                                    |
@@ -213,6 +244,8 @@ only the open one. **Reset to built-in** goes back; old versions stay in the lis
 | `ANTHROPIC_API_KEY is not set`                | Add the key to `.env` and restart, or clear the key name to use `ant auth login`       |
 | `The API key was refused`                     | The key is wrong or revoked. Make a new one in the Anthropic Console                   |
 | `Choose a default … workflow`                 | Set the Character, Scene or Prop default in **Settings → Workflow defaults**           |
+| `Rendered for more than 60 minutes`           | Raise the render time limit in **Settings**, or check the pod for a stuck node         |
+| A strip says the studio isn't answering       | The API stopped. Start it again; renders on pods carry on and are picked up            |
 
 ## Checks
 

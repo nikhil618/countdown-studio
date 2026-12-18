@@ -4,6 +4,10 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from './schema.js';
 import { MIGRATIONS } from './migrations.js';
+import { backupBeforeUpgrade } from '../lib/backups.js';
+
+/** Backups live in a `backups` folder beside the database. */
+export const backupDir = (dbFile: string) => path.join(path.dirname(dbFile), 'backups');
 
 export type Db = BetterSQLite3Database<typeof schema> & { $client: Database.Database };
 
@@ -14,14 +18,18 @@ export function openDb(file: string): Db {
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
   sqlite.pragma('busy_timeout = 5000');
-  migrate(sqlite);
+  migrate(sqlite, file);
   return drizzle(sqlite, { schema }) as Db;
 }
 
-function migrate(sqlite: Database.Database) {
+function migrate(sqlite: Database.Database, file: string) {
   const current = sqlite.pragma('user_version', { simple: true }) as number;
   if (current > MIGRATIONS.length) {
     throw new Error(`Database is from a newer version (schema ${current}); update the app.`);
+  }
+  // An existing database about to change shape: keep a copy of it as it was.
+  if (current > 0 && current < MIGRATIONS.length && file !== ':memory:') {
+    backupBeforeUpgrade(sqlite, file, backupDir(file));
   }
   for (let i = current; i < MIGRATIONS.length; i++) {
     sqlite.transaction(() => {
