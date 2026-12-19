@@ -64,10 +64,10 @@ async function addPod(classes: string[]) {
   });
 }
 
-describe('built-in character workflows', () => {
+describe('built-in picture workflows', () => {
   it('ship as valid, ready mappings with only core nodes', () => {
     const files = readdirSync(BUILTINS).filter((x) => x.endsWith('.json'));
-    expect(files.length).toBeGreaterThanOrEqual(2);
+    expect(files.length).toBeGreaterThanOrEqual(6);
     for (const f of files) {
       const raw = JSON.parse(readFileSync(path.join(BUILTINS, f), 'utf8'));
       const graph = asGraph(raw.graph);
@@ -215,6 +215,79 @@ describe('built-in character workflows', () => {
     const asset = AssetDetail.parse(saved.json().asset);
     expect(asset.latest.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust']);
     expect(asset.notes).toContain('Footwear: Red rubber boots');
+  });
+
+  it.each([
+    { kind: 'scene' as const, width: 1664, view: 'Wide', words: 'same place' },
+    { kind: 'prop' as const, width: 1328, view: 'Front', words: 'same subject' },
+  ])('build a $kind: look from text, then each view from the accepted look', async (t) => {
+    const fake = fakeLlm((p) => {
+      const last = JSON.stringify(p.messages.at(-1)!.content);
+      if (last.includes('tool_result')) return { content: [{ type: 'text', text: 'Pick one.' }] };
+      return {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'a',
+            name: 'make_looks',
+            input: { prompt: `A ${t.kind} for the story, rusty and green`, note: 'First idea' },
+          },
+        ],
+      };
+    });
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+    const defaults = (await inject('GET', '/api/workflow-defaults')).json();
+    const fams = (await inject('GET', '/api/workflows'))
+      .json()
+      .map((f: unknown) => WorkflowFamily.parse(f));
+    const look = fams.find((f: WorkflowFamily) => f.purpose === t.kind)!;
+    const views = fams.find((f: WorkflowFamily) => f.purpose === `${t.kind}_views`)!;
+    expect(defaults[t.kind]).toBe(look.live.id);
+    expect(defaults[`${t.kind}_views`]).toBe(views.live.id);
+    await addPod(builtinClasses());
+
+    let b = AssetBuild.parse(
+      (await inject('POST', '/api/asset-builds', { kind: t.kind, name: 'Thing' })).json(),
+    );
+    await inject('POST', `/api/asset-builds/${b.id}/messages`, { text: 'Make it' });
+    await settleAll();
+    b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
+    expect(b.rounds[0]!.options.every((o) => o.status === 'ready')).toBe(true);
+    const lookGraph = pod!.prompts[0]!.graph;
+    expect(lookGraph['1']!.inputs.unet_name).toBe('qwen_image_2512_fp8_e4m3fn.safetensors');
+    expect(lookGraph['9']!.inputs.width).toBe(t.width);
+    expect(lookGraph['6']!.inputs.string_a).toBe(`A ${t.kind} for the story, rusty and green`);
+
+    const sent = pod!.prompts.length;
+    b = AssetBuild.parse(
+      (
+        await inject('POST', `/api/asset-builds/${b.id}/look`, {
+          job_id: b.rounds[0]!.options[0]!.job_id,
+        })
+      ).json(),
+    );
+    expect(b.views).toHaveLength(4);
+    expect(b.views[0]!.name).toBe(t.view);
+    await settleAll();
+    b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
+    expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
+    const viewGraphs = pod!.prompts.slice(sent).map((x) => x.graph);
+    expect(viewGraphs).toHaveLength(4);
+    for (const g of viewGraphs) {
+      expect(g['1']!.inputs.unet_name).toBe('qwen_image_edit_2511_fp8mixed.safetensors');
+      expect(g['7']!.inputs.image).toMatch(/\.png$/);
+      expect(g['8']!.inputs.string_b).toContain(t.words);
+      expect(g['12']!.inputs.width).toBe(t.width);
+    }
+
+    // Remaking one view uses the views workflow too.
+    await inject('POST', `/api/asset-builds/${b.id}/views/${encodeURIComponent(t.view)}/retry`, {
+      note: 'More moss',
+    });
+    await settleAll();
+    const again = pod!.prompts.at(-1)!.graph;
+    expect(again['1']!.inputs.unet_name).toBe('qwen_image_edit_2511_fp8mixed.safetensors');
+    expect(again['8']!.inputs.string_b).toContain('More moss');
   });
 
   it('sends a 1×1 placeholder to a blank picture slot', async () => {
