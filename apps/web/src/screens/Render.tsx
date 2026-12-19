@@ -1,33 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
+import type { RenderSearch } from '../router';
+import { QueueView } from './Queue';
 import type { Batch, Costs, Job, Pod, Shot } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
 import { AddPodForm, STATE } from '../components/pods';
-import { ErrorText, Working, btnLink, btnPrimary, btnQuiet } from '../components/ui';
+import { Badge, ErrorText, Working, btnLink, btnPrimary, btnQuiet } from '../components/ui';
+import { ago, lasts, since, useNow } from '../components/time';
 
-/** "3 min 10 s" */
-export function lasts(seconds: number) {
-  const s = Math.max(0, Math.floor(seconds));
-  return (s >= 60 ? `${Math.floor(s / 60)} min ` : '') + `${s % 60} s`;
-}
-
-function useNow(ms = 1000) {
-  const [t, setT] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setT(Date.now()), ms);
-    return () => clearInterval(id);
-  }, [ms]);
-  return t;
-}
-
-const since = (iso: string, now: number) => (now - Date.parse(iso)) / 1000;
-
-function ago(iso: string, now: number) {
-  const m = Math.round(since(iso, now) / 60);
-  return m < 1 ? 'less than a minute' : m === 1 ? '1 minute' : `${m} minutes`;
-}
+export { lasts } from '../components/time';
 
 type Names = Map<string, Shot>;
 
@@ -38,7 +21,47 @@ function jobName(j: Job, shots: Names) {
   return [j.shot_code ?? 'A shot', s?.title].filter(Boolean).join(', ');
 }
 
+/** Render: pods and batches, or the Queue of every job. */
 export function RenderScreen() {
+  const s = useSearch({ strict: false }) as RenderSearch;
+  const counts = useQuery({
+    queryKey: ['queue-counts', ''],
+    queryFn: () => api.queueCounts(),
+    refetchInterval: 3000,
+  });
+  const queue = s.view === 'queue';
+  const tab = (on: boolean) =>
+    `inline-flex min-h-11 items-center gap-2 px-3 text-sm font-medium no-underline ${on ? 'text-ink! shadow-[inset_0_-2px_0_var(--color-accent-strong)]' : 'text-muted! hover:text-ink!'}`;
+  const waiting = counts.data?.waiting ?? 0;
+  return (
+    <main className="mx-auto box-border flex w-full max-w-[1560px] flex-col gap-6 px-6 pt-3 pb-10">
+      <nav aria-label="Render views" className="flex flex-wrap gap-1 border-b border-line">
+        <Link to="/render" className={tab(!queue)} aria-current={!queue ? 'page' : undefined}>
+          Pods &amp; batches
+        </Link>
+        <Link
+          to="/render"
+          search={{ view: 'queue' }}
+          className={tab(queue)}
+          aria-current={queue ? 'page' : undefined}
+        >
+          Queue
+          {waiting > 0 && <Badge n={waiting} label="waiting for a pod" />}
+        </Link>
+      </nav>
+      {queue ? (
+        <>
+          <h1 className="m-0 text-2xl font-medium tracking-tight">Queue</h1>
+          <QueueView group={s.group ?? 'waiting'} type={s.type} />
+        </>
+      ) : (
+        <PodsView />
+      )}
+    </main>
+  );
+}
+
+function PodsView() {
   const qc = useQueryClient();
   const now = useNow();
   const { projectId: chosen } = useCurrent();
@@ -165,7 +188,7 @@ export function RenderScreen() {
   };
 
   return (
-    <main className="mx-auto box-border flex w-full max-w-[1560px] flex-col gap-7 px-6 pt-5 pb-10">
+    <div className="flex flex-col gap-7">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <h1 className="m-0 text-2xl font-medium tracking-tight">
@@ -357,7 +380,10 @@ export function RenderScreen() {
                 ? 'Nothing is waiting.'
                 : free.length
                   ? 'A free pod takes the next one in a moment.'
-                  : 'Each one goes to the first pod that frees up.'}
+                  : 'Each one goes to the first pod that frees up.'}{' '}
+              <Link to="/render" search={{ view: 'queue' }} className="text-accent">
+                See every job in the Queue
+              </Link>
             </span>
           </div>
           <div className="flex flex-wrap gap-x-3.5 gap-y-4">
@@ -377,7 +403,7 @@ export function RenderScreen() {
                   </div>
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-[13px] leading-snug">
-                      {s?.title ?? jobName(j, shots)}
+                      {s?.title ?? j.label}
                       <br />
                       <span className="text-faint">
                         {[s && j.shot_code, pin && `only on ${pin.name}`]
@@ -402,7 +428,9 @@ export function RenderScreen() {
                       </svg>
                     </button>
                   </div>
-                  {j.error && <p className="m-0 text-[13px] text-warn">{j.error}</p>}
+                  {(j.waiting_reason ?? j.error) && (
+                    <p className="m-0 text-[13px] text-warn">{j.waiting_reason ?? j.error}</p>
+                  )}
                 </div>
               );
             })}
@@ -430,7 +458,7 @@ export function RenderScreen() {
       </div>
 
       {current && costs.data && <CostTable costs={costs.data} batch={current} shots={shots} />}
-    </main>
+    </div>
   );
 }
 

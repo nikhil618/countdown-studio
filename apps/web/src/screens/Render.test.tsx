@@ -57,6 +57,10 @@ const job = (id: string, extra: object) => ({
   attempts: 0,
   pinned_pod_id: null,
   batch_id: null,
+  label: `S1-C${id}`,
+  type: 'shot',
+  build_id: null,
+  waiting_reason: null,
   ...extra,
 });
 
@@ -90,6 +94,8 @@ describe('Render screen', () => {
           ]);
         if (path === '/api/jobs') return Response.json(url.includes('active=true') ? active : []);
         if (path === '/api/projects') return Response.json([]);
+        if (path === '/api/queue/counts')
+          return Response.json({ waiting: 1, sending: 1, done: 0, failed: 1, lost: 1 });
         if (path === '/api/health')
           return Response.json({
             ok: true,
@@ -122,5 +128,71 @@ describe('Render screen', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Render on another pod' }));
     await vi.waitFor(() => expect(calls).toEqual(['/api/jobs/2/move {"pod_id":null}']));
+  });
+
+  it('lists every job type in the Queue, says why each waits, and offers to add a pod', async () => {
+    const asked: string[] = [];
+    const waiting = [
+      job('4', {
+        kind: 'asset_look',
+        shot_id: null,
+        shot_code: null,
+        label: 'Character look: Mira',
+        type: 'character',
+        build_id: 'bld_1',
+        waiting_reason: 'No pod is added yet. It goes out once you add a pod and it passes Check.',
+      }),
+      job('5', { label: 'S1-C5, The bridge', waiting_reason: 'Going to a pod in a moment.' }),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = url.split('?')[0]!;
+        if (path === '/api/jobs') {
+          asked.push(url);
+          return Response.json(url.includes('group=waiting') ? waiting : []);
+        }
+        if (path === '/api/pods') return Response.json([]);
+        if (path === '/api/projects') return Response.json([]);
+        if (path === '/api/queue/counts')
+          return Response.json({ waiting: 2, sending: 0, done: 7, failed: 0, lost: 0 });
+        if (path === '/api/health')
+          return Response.json({
+            ok: true,
+            service: 's',
+            version: '0',
+            uptime_s: 1,
+            pods: { total: 0, working: 0 },
+          });
+        return Response.json({ detail: 'Not found' }, { status: 404 });
+      }),
+    );
+    const router = createRouter({
+      routeTree: makeRouter().routeTree,
+      history: createMemoryHistory({ initialEntries: ['/render?view=queue'] }),
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Character look: Mira')).toBeInTheDocument();
+    expect(screen.getByText('S1-C5, The bridge')).toBeInTheDocument();
+    expect(screen.getByText(/No pod is added yet\. It goes out/)).toBeInTheDocument();
+    expect(screen.getByText('No pod is added yet.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add a pod' })).toBeInTheDocument();
+    // The Render tab and the Queue tab both show what is waiting.
+    expect(await screen.findAllByLabelText('2 waiting for a pod')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: /Done\s*7/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Characters' }));
+    await vi.waitFor(() =>
+      expect(asked.some((u) => u.includes('type=character') && u.includes('group=waiting'))).toBe(
+        true,
+      ),
+    );
   });
 });

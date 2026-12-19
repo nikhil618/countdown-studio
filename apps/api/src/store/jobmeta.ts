@@ -1,0 +1,185 @@
+import { and, eq, inArray, notInArray, type SQL } from 'drizzle-orm';
+import type { JobType } from '@studio/shared';
+import type { Db } from '../db/index.js';
+import { assetBuilds, batches, jobs, pods, shots, workflows } from '../db/schema.js';
+import { podFitsWorkflow, podsWithRoom } from './pods.js';
+
+type JobRow = typeof jobs.$inferSelect;
+type PodRow = typeof pods.$inferSelect;
+
+/** Which Build an asset session asked for a picture job, and what the picture is. */
+export type BuildRef = {
+  buildId: string;
+  kind: 'character' | 'scene' | 'prop';
+  name: string;
+  /** The view's name, when the job makes one view (back, side...). */
+  view?: string;
+};
+
+const ASSET_JOB_KINDS = ['asset_look', 'asset_view'];
+
+/** Every asset picture job, by id, with the build that asked for it. */
+export function buildRefs(db: Db): Map<string, BuildRef> {
+  const rows = db
+    .select({
+      id: assetBuilds.id,
+      kind: assetBuilds.kind,
+      name: assetBuilds.name,
+      rounds: assetBuilds.rounds,
+      look: assetBuilds.look,
+      views: assetBuilds.views,
+    })
+    .from(assetBuilds)
+    .all();
+  const out = new Map<string, BuildRef>();
+  for (const b of rows) {
+    const base = { buildId: b.id, kind: b.kind as BuildRef['kind'], name: b.name };
+    for (const r of b.rounds) for (const id of r.job_ids) out.set(id, base);
+    if (b.look) out.set(b.look.job_id, base);
+    for (const v of b.views) {
+      // One sheet job can make several views; name it after the sheet, not one view.
+      const prev = out.get(v.job_id);
+      out.set(v.job_id, prev?.view ? { ...base, view: 'views' } : { ...base, view: v.name });
+    }
+  }
+  return out;
+}
+
+export function jobType(r: JobRow, ref: BuildRef | undefined): JobType {
+  if (r.kind === 'shot_video') return 'shot';
+  if (r.kind === 'test') return 'test';
+  return ref?.kind ?? 'picture';
+}
+
+const KIND_WORD: Record<BuildRef['kind'], string> = {
+  character: 'Character',
+  scene: 'Scene',
+  prop: 'Prop',
+};
+
+export function jobLabel(
+  r: JobRow,
+  o: { ref?: BuildRef; code?: string | null; title?: string; workflow?: string },
+): string {
+  if (r.kind === 'test') return `Test of ${o.workflow || 'a workflow'}`;
+  if (r.kind === 'shot_video') return [o.code ?? 'A shot', o.title].filter(Boolean).join(', ');
+  const ref = o.ref;
+  if (!ref) return 'A picture for Build an asset';
+  const who = ref.name.trim() || `a new ${ref.kind}`;
+  if (ref.view === 'views') return `${KIND_WORD[ref.kind]} views: ${who}`;
+  if (ref.view) return `${KIND_WORD[ref.kind]} view: ${who}, ${ref.view}`;
+  return `${KIND_WORD[ref.kind]} look: ${who}`;
+}
+
+/** Shot titles by id, for labels. */
+export function shotTitles(db: Db, ids: string[]): Map<string, string> {
+  if (ids.length === 0) return new Map();
+  return new Map(
+    db
+      .select({ id: shots.id, title: shots.title })
+      .from(shots)
+      .where(inArray(shots.id, ids))
+      .all()
+      .map((s) => [s.id, s.title]),
+  );
+}
+
+function stateWord(p: PodRow): string {
+  if (p.downSince) return 'not answering';
+  switch (p.state) {
+    case 'offline':
+      return 'offline';
+    case 'auth_failed':
+      return 'its password was refused';
+    case 'no_password':
+      return 'no password is set';
+    default:
+      return 'not checked yet';
+  }
+}
+
+const list = (names: string[]) =>
+  names.length <= 1
+    ? (names[0] ?? '')
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/** Why each queued job is still waiting, in plain words. Jobs that aren't queued are left out. */
+export function waitingReasons(db: Db, rows: JobRow[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const queued = rows.filter((r) => r.status === 'queued');
+  if (queued.length === 0) return out;
+  const allPods = db.select().from(pods).all();
+  const withRoom = new Set(podsWithRoom(db).map((p) => p.id));
+  const held = new Set(
+    db
+      .select({ id: batches.id })
+      .from(batches)
+      .where(eq(batches.state, 'stopped'))
+      .all()
+      .map((b) => b.id),
+  );
+  const wfNames = new Map(
+    db
+      .select({ id: workflows.id, name: workflows.name, version: workflows.version })
+      .from(workflows)
+      .where(inArray(workflows.id, [...new Set(queued.map((r) => r.workflowId))]))
+      .all()
+      .map((w) => [w.id, `${w.name} v${w.version}`]),
+  );
+  for (const r of queued) {
+    out.set(r.id, reason(r, allPods, withRoom, held, wfNames.get(r.workflowId) ?? 'its workflow'));
+  }
+  return out;
+}
+
+function reason(
+  r: JobRow,
+  allPods: PodRow[],
+  withRoom: Set<string>,
+  held: Set<string>,
+  wf: string,
+): string {
+  if (r.batchId && held.has(r.batchId))
+    return 'Its batch is stopped. Press Keep going on Pods & batches to send it.';
+  if (allPods.length === 0)
+    return 'No pod is added yet. It goes out once you add a pod and it passes Check.';
+  const pin = r.pinnedPodId ? allPods.find((p) => p.id === r.pinnedPodId) : undefined;
+  const allowed = allPods.filter(
+    (p) => (!r.pinnedPodId || p.id === r.pinnedPodId) && p.id !== r.avoidPodId,
+  );
+  if (allowed.length === 0)
+    return 'The only pod it may use is the one it just left. Add another pod or move it.';
+  const answering = allowed.filter(
+    (p) => (p.state === 'ready' || p.state === 'unknown') && !p.downSince,
+  );
+  if (answering.length === 0) {
+    if (pin) return `Waiting for ${pin.name}, the only pod it may use: ${stateWord(pin)}.`;
+    return `No pod is answering (${allowed.map((p) => `${p.name}: ${stateWord(p)}`).join('; ')}). It goes out once one is back and passes Check.`;
+  }
+  const fits = answering.map((p) => ({ p, fit: podFitsWorkflow(p, r.workflowId) }));
+  const good = fits.filter((f) => f.fit === true).map((f) => f.p);
+  if (good.length) {
+    if (good.some((p) => withRoom.has(p.id))) return 'Going to a pod in a moment.';
+    return `Waiting for ${list(good.map((p) => p.name))} to free up.`;
+  }
+  const unchecked = fits.filter((f) => f.fit === undefined).map((f) => f.p);
+  if (unchecked.length)
+    return `Waiting for ${list(unchecked.map((p) => p.name))} to pass Check for ${wf}.`;
+  return r.error ?? `No pod has everything ${wf} needs. Add it to a pod, then check the pod again.`;
+}
+
+/** A condition matching jobs of one Queue type, or undefined for every type. */
+export function typeCondition(db: Db, type: JobType | undefined): SQL | undefined {
+  if (!type) return undefined;
+  if (type === 'shot') return eq(jobs.kind, 'shot_video');
+  if (type === 'test') return eq(jobs.kind, 'test');
+  const refs = buildRefs(db);
+  if (type === 'picture') {
+    const known = [...refs.keys()];
+    const asset = inArray(jobs.kind, ASSET_JOB_KINDS);
+    return known.length ? and(asset, notInArray(jobs.id, known)) : asset;
+  }
+  const ids = [...refs].filter(([, r]) => r.kind === type).map(([id]) => id);
+  // No ids: match nothing.
+  return ids.length ? inArray(jobs.id, ids) : eq(jobs.id, '');
+}

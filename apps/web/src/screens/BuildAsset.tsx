@@ -24,7 +24,7 @@ export function BuildAssetScreen() {
   const qc = useQueryClient();
   // The Director's "Build this" buttons open here with the kind, name and look filled in.
   const ask = useSearch({ strict: false });
-  const [buildId, setBuildId] = useState<string | null>(null);
+  const [buildId, setBuildId] = useState<string | null>(ask.build ?? null);
   const [kind, setKind] = useState<BuildKind>(ask.kind ?? 'character');
   // Nothing is made until they press Send, so the Director's look is only a draft.
   const [asked, setAsked] = useState<string | null>(() =>
@@ -387,7 +387,13 @@ function Builder({
                         <span className="text-sm text-muted">Making it</span>
                       )}
                       {v.status === 'waiting' && (
-                        <span className="text-sm text-muted">Waiting for a pod</span>
+                        <Link
+                          to="/render"
+                          search={{ view: 'queue', group: 'waiting' }}
+                          className="text-sm text-muted"
+                        >
+                          Waiting for a pod
+                        </Link>
                       )}
                       {v.accepted && <span className="text-sm text-accent">Accepted</span>}
                       {!v.accepted && v.status !== 'making' && v.status !== 'waiting' && (

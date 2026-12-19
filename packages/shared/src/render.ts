@@ -281,6 +281,10 @@ export const JobOutput = z.object({
 });
 export type JobOutput = z.infer<typeof JobOutput>;
 
+/** What a job is for, as the Queue filters it. `picture` is an asset picture whose build is gone. */
+export const JobType = z.enum(['shot', 'character', 'scene', 'prop', 'test', 'picture']);
+export type JobType = z.infer<typeof JobType>;
+
 export const Job = z.object({
   id: z.string(),
   kind: JobKind,
@@ -315,8 +319,37 @@ export const Job = z.object({
   /** Only this pod may take it (after a move). */
   pinned_pod_id: z.string().nullable(),
   batch_id: z.string().nullable(),
+  /** What the job makes, for people: "S03, The bridge", "Character look: Mira". */
+  label: z.string(),
+  /** Shot, test, or the kind of asset a Build an asset picture is for. */
+  type: JobType,
+  /** The Build an asset session that asked for it, for asset pictures. */
+  build_id: z.string().nullable(),
+  /** Why a queued job hasn't gone to a pod yet; null when it isn't queued. */
+  waiting_reason: z.string().nullable(),
 });
 export type Job = z.infer<typeof Job>;
+
+/** The Queue's filters: which statuses each one covers. */
+export const JobGroup = z.enum(['waiting', 'sending', 'done', 'failed']);
+export type JobGroup = z.infer<typeof JobGroup>;
+export const JOB_GROUP_STATUSES: Record<JobGroup, JobStatus[]> = {
+  waiting: ['queued'],
+  sending: ['uploading', 'running', 'downloading'],
+  done: ['succeeded'],
+  failed: ['failed', 'lost'],
+};
+
+/** How many jobs each Queue filter holds. */
+export const QueueCounts = z.object({
+  waiting: z.number().int(),
+  sending: z.number().int(),
+  done: z.number().int(),
+  failed: z.number().int(),
+  /** Lost renders, which also count in failed and wait for you to move or discard them. */
+  lost: z.number().int(),
+});
+export type QueueCounts = z.infer<typeof QueueCounts>;
 
 /**
  * Jobs that haven't reached a pod yet, grouped by the models their workflows load, so a pod
