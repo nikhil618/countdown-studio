@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { useQuery, useQueries } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { api } from '../api';
 import { useCurrent } from '../state';
-import { ErrorText, Filmstrip, btnPrimary, btnQuiet } from '../components/ui';
+import { ErrorText, Filmstrip, btnLink, btnPrimary, btnQuiet } from '../components/ui';
+import { DeleteProjectDialog, EditProjectDialog } from '../components/ProjectDialogs';
 
 function countLine(c: { shots: number; rendered: number }) {
   if (c.shots === 0) return 'No shots yet';
@@ -23,6 +25,8 @@ export function ProjectsScreen() {
   });
   const detailOf = (id: string) => details.find((d) => d.data?.project.id === id)?.data;
   const now = currentId ? detailOf(currentId) : undefined;
+  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
+  const close = () => setDialog(null);
 
   return (
     <main className="mx-auto flex w-full max-w-[1560px] flex-col gap-12 px-6 py-10">
@@ -39,19 +43,31 @@ export function ProjectsScreen() {
                 .
               </p>
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               <Link to="/direct" className={btnPrimary}>
                 Keep directing
               </Link>
               <Link to="/render" className={btnQuiet}>
                 See the batch
               </Link>
+              <button type="button" className={btnQuiet} onClick={() => setDialog('edit')}>
+                Edit
+              </button>
+              <button
+                type="button"
+                className={`${btnLink} text-warn!`}
+                onClick={() => setDialog('delete')}
+              >
+                Delete
+              </button>
             </div>
           </div>
           <Filmstrip shots={now.shots} height="h-16" />
           <p className="m-0 text-[13px] text-muted">
             Outlined frames are planned, filled ones are rendered.
           </p>
+          {dialog === 'edit' && <EditProjectDialog project={now.project} onClose={close} />}
+          {dialog === 'delete' && <DeleteProjectDialog project={now.project} onClose={close} />}
         </section>
       )}
 

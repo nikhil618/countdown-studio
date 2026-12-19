@@ -119,6 +119,8 @@ export const api = {
   },
   markProblemsSeen: (ids?: string[]) =>
     call('POST', '/api/problems/seen', z.object({ marked: z.number() }), { ids }),
+  deleteProblem: (id: string) => call('DELETE', `/api/problems/${id}`, null),
+  clearProblems: () => call('POST', '/api/problems/delete', z.object({ deleted: z.number() }), {}),
   backups: () => call('GET', '/api/backups', Backups),
   backupNow: () => call('POST', '/api/backups', Backup),
 

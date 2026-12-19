@@ -146,6 +146,53 @@ describe('problems', () => {
     expect((await problems()).unseen).toBe(0);
   });
 
+  it('deletes one problem, or clears them all', async () => {
+    const { shot } = await setup();
+    fake!.failNext = true;
+    await inject('POST', `/api/shots/${shot.id}/submit`, {});
+    for (let i = 0; i < 5; i++) await round();
+    fake!.down = true;
+    await app.dispatcher.pingAll();
+    let list = await problems();
+    expect(list.items).toHaveLength(2);
+
+    const one = list.items[0]!.id;
+    expect((await inject('DELETE', `/api/problems/${one}`)).statusCode).toBe(204);
+    expect((await inject('DELETE', `/api/problems/${one}`)).statusCode).toBe(404);
+    list = await problems();
+    expect(list.items.map((p) => p.id)).not.toContain(one);
+    expect(list.unseen).toBe(1);
+
+    expect((await inject('POST', '/api/problems/delete', {})).json()).toEqual({ deleted: 1 });
+    expect(await problems()).toEqual({ items: [], unseen: 0 });
+  });
+
+  it('refuses to delete a project while a render is on a pod, then clears its problems', async () => {
+    const { shot, project } = await setup();
+    fake!.failNext = true;
+    await inject('POST', `/api/shots/${shot.id}/submit`, {});
+    for (let i = 0; i < 5; i++) await round();
+    expect((await problems()).items).toHaveLength(1);
+
+    fake!.pollsToFinish = 1000;
+    const job = Job.parse((await inject('POST', `/api/shots/${shot.id}/submit`, {})).json());
+    for (let i = 0; i < 3; i++) await round();
+    const busy = await inject('DELETE', `/api/projects/${project.id}`, {
+      confirmation: 'Countdown',
+    });
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json().detail.code).toBe('PROJECT_RENDERING');
+
+    // Once the render is off the pod, the project and its problems go.
+    await inject('POST', `/api/jobs/${job.id}/cancel`, {});
+    for (let i = 0; i < 3; i++) await round();
+    const del = await inject('DELETE', `/api/projects/${project.id}`, {
+      confirmation: 'Countdown',
+    });
+    expect(del.statusCode).toBe(204);
+    expect((await problems()).items).toHaveLength(0);
+  });
+
   it('answers an unexpected error with a reference to the log', async () => {
     app = await makeApp();
     app.get('/api/boom', async () => {

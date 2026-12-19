@@ -4,7 +4,7 @@ import { Link, useRouter, type ErrorComponentProps } from '@tanstack/react-route
 import { create } from 'zustand';
 import type { Problem, ProblemKind } from '@studio/shared';
 import { api } from '../api';
-import { btnLink, btnPrimary, btnQuiet } from './ui';
+import { ErrorText, btnLink, btnPrimary, btnQuiet } from './ui';
 
 export const PROBLEM_LABEL: Record<ProblemKind, string> = {
   job_failed: 'Render failed',
@@ -126,13 +126,30 @@ export function ProblemsButton() {
     mutationFn: (ids?: string[]) => api.markProblemsSeen(ids),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['problems'] }),
   });
+  const remove = useMutation({
+    mutationFn: (id: string) => api.deleteProblem(id),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['problems'] }),
+  });
+  const clear = useMutation({
+    mutationFn: () => api.clearProblems(),
+    onSettled: () => {
+      setConfirmClear(false);
+      void qc.invalidateQueries({ queryKey: ['problems'] });
+    },
+  });
+  const [confirmClear, setConfirmClear] = useState(false);
   const unseen = q.data?.unseen ?? 0;
+  const count = q.data?.items.length ?? 0;
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const close = () => {
+      setOpen(false);
+      setConfirmClear(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
     const onClick = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+      if (box.current && !box.current.contains(e.target as Node)) close();
     };
     document.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onClick);
@@ -149,7 +166,10 @@ export function ProblemsButton() {
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={unseen ? `Problems, ${unseen} new` : 'Problems'}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setOpen((o) => !o);
+          setConfirmClear(false);
+        }}
         className={`inline-flex min-h-9 items-center gap-2 rounded-lg border px-3 text-[13px] ${
           unseen ? 'border-warn/50 text-warn' : 'border-line text-muted'
         } bg-transparent hover:bg-white/5`}
@@ -175,7 +195,35 @@ export function ProblemsButton() {
                 Mark all as seen
               </button>
             )}
+            {count > 0 && !confirmClear && (
+              <button type="button" className={btnLink} onClick={() => setConfirmClear(true)}>
+                Clear all
+              </button>
+            )}
           </div>
+          {confirmClear && (
+            <div
+              role="group"
+              aria-label="Clear all problems"
+              className="flex flex-wrap items-center gap-2 border-b border-line bg-warn/10 px-4 py-2.5"
+            >
+              <p className="m-0 flex-1 text-[13px] text-ink">
+                Delete every problem in the list? This can’t be undone.
+              </p>
+              <button
+                type="button"
+                className={btnQuiet}
+                disabled={clear.isPending}
+                onClick={() => clear.mutate()}
+              >
+                Delete all
+              </button>
+              <button type="button" className={btnLink} onClick={() => setConfirmClear(false)}>
+                Keep them
+              </button>
+            </div>
+          )}
+          <ErrorText error={remove.error ?? clear.error} />
           <ul className="m-0 flex list-none flex-col overflow-y-auto p-0">
             {q.data?.items.length === 0 && (
               <li className="px-4 py-6 text-sm text-muted">
@@ -191,6 +239,8 @@ export function ProblemsButton() {
                   if (!p.seen) seen.mutate([p.id]);
                   setOpen(false);
                 }}
+                onDelete={() => remove.mutate(p.id)}
+                deleting={remove.isPending && remove.variables === p.id}
               />
             ))}
           </ul>
@@ -200,7 +250,17 @@ export function ProblemsButton() {
   );
 }
 
-function ProblemItem({ p, onOpen }: { p: Problem; onOpen: () => void }) {
+function ProblemItem({
+  p,
+  onOpen,
+  onDelete,
+  deleting,
+}: {
+  p: Problem;
+  onOpen: () => void;
+  onDelete: () => void;
+  deleting: boolean;
+}) {
   const link = problemLink(p.kind);
   return (
     <li className="flex flex-col gap-1 border-b border-line px-4 py-3 last:border-b-0">
@@ -212,6 +272,16 @@ function ProblemItem({ p, onOpen }: { p: Problem; onOpen: () => void }) {
         <time dateTime={p.at} className="shrink-0 text-[12px] text-faint">
           {when(p.at)}
         </time>
+        <button
+          type="button"
+          aria-label={`Delete ${title(p)}`}
+          title="Delete"
+          disabled={deleting}
+          onClick={onDelete}
+          className="-my-1 -mr-2 inline-flex size-8 shrink-0 items-center justify-center self-center rounded-lg text-muted hover:bg-white/5 hover:text-ink disabled:opacity-45"
+        >
+          ×
+        </button>
       </div>
       <p className="m-0 text-[13px] break-words text-muted">{p.message}</p>
       <Link to={link.to} hash={link.hash} onClick={onOpen} className="text-[13px]">
