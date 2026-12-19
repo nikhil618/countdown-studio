@@ -199,7 +199,9 @@ export const jobs = sqliteTable('jobs', {
   error: text('error'),
   outputs: text('outputs', { mode: 'json' })
     .notNull()
-    .$type<{ sha256: string; filename: string; mime: string; bytes: number }[]>(),
+    .$type<
+      { sha256: string; filename: string; mime: string; bytes: number; name?: string | null }[]
+    >(),
   note: text('note').notNull().default(''),
   createdAt: text('created_at').notNull(),
   startedAt: text('started_at'),
@@ -333,11 +335,16 @@ export const assetBuilds = sqliteTable('asset_builds', {
     .$type<{ you: boolean; text: string; round?: number }[]>(),
   rounds: text('rounds', { mode: 'json' })
     .notNull()
-    .$type<{ note: string; prompt: string; job_ids: string[] }[]>(),
-  look: text('look', { mode: 'json' }).$type<{ job_id: string; prompt: string } | null>(),
+    .$type<{ note: string; prompt: string; job_ids: string[]; description?: string }[]>(),
+  look: text('look', { mode: 'json' }).$type<{
+    job_id: string;
+    prompt: string;
+    description?: string;
+  } | null>(),
+  /** `output` names the job output a view shows, when one job makes several views. */
   views: text('views', { mode: 'json' })
     .notNull()
-    .$type<{ name: string; job_id: string; accepted: boolean }[]>(),
+    .$type<{ name: string; job_id: string; accepted: boolean; output?: string }[]>(),
   savedAssetId: text('saved_asset_id').references(() => assets.id, { onDelete: 'set null' }),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),

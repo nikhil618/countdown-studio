@@ -195,6 +195,47 @@ pods with the default workflow for that purpose, then the views H3 needs (front,
 and so on). Accept the views, check the exact words every prompt will use, and save it to the
 library. Set a default **Character**, **Scene** and **Prop** workflow in Settings first.
 
+Characters come with two built-in workflows, set as defaults when the studio starts:
+
+- **Character look (Qwen-Image 2512)** makes the four options from the builder's prompt as
+  clean full-body reference pictures.
+- **Character turnaround (Qwen-Image-Edit 2511)** (purpose **Character views**) turns the
+  accepted look into a three-figure turnaround sheet (front, three-quarter, back) and a bust
+  strip cut from it, in one run. Without a Character views default, the builder makes the
+  four separate views instead.
+
+The builder also writes the character's description field by field (identity, face, body,
+hair, outfit, footwear, headwear, style). It is saved as the asset's notes, and the Director
+sees a short form of it next to the exact words. To set up a pod for these workflows, see
+[Character workflows on a pod](#character-workflows-on-a-pod).
+
+### Character workflows on a pod
+
+The built-in character workflows use only core ComfyUI nodes, so any recent ComfyUI works. They
+were sized for an RTX 5090 (32 GB). Put these files on the pod:
+
+| File                                                          | Folder under `ComfyUI/models/` | Source                                  | License    |
+| ------------------------------------------------------------- | ------------------------------ | --------------------------------------- | ---------- |
+| `qwen_image_2512_fp8_e4m3fn.safetensors`                      | `diffusion_models`             | Comfy-Org/Qwen-Image_ComfyUI            | Apache 2.0 |
+| `qwen_image_edit_2511_fp8mixed.safetensors`                   | `diffusion_models`             | Comfy-Org/Qwen-Image-Edit_ComfyUI       | Apache 2.0 |
+| `Qwen-Image-2512-Lightning-4steps-V1.0-bf16.safetensors`      | `loras`                        | lightx2v/Qwen-Image-2512-Lightning      | Apache 2.0 |
+| `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors` | `loras`                        | lightx2v/Qwen-Image-Edit-2511-Lightning | Apache 2.0 |
+| `qwen_2.5_vl_7b_fp8_scaled.safetensors`                       | `text_encoders`                | Comfy-Org/Qwen-Image_ComfyUI            | Apache 2.0 |
+| `qwen_image_vae.safetensors`                                  | `vae`                          | Comfy-Org/Qwen-Image_ComfyUI            | Apache 2.0 |
+
+All of these allow commercial use, so pictures made with them can go into videos you publish
+and monetise. Video itself is rendered by your shot workflow (MiniMax H3), under its own
+license. ComfyUI is GPL-3.0; it runs on your pod and the studio only talks to it over HTTP.
+
+If your pod has the edit model under another file name (some repacks name the fp8 file
+differently), **Check** on the pod lists it as missing. Duplicate the workflow on
+**Workflows** and point it at your file, or rename the file on the pod.
+
+Jobs wait until a pod has what they need. Waiting jobs are grouped by the model files they
+load, and a pod works through one group before switching models. `GET /api/queue/groups` lists
+the groups, how many jobs each has, and which pods can take them, so you know which models to
+put on the next pod you start.
+
 ### Change the system prompts
 
 **Prompts** lists every model job with the text it starts from. Edit it with the variables

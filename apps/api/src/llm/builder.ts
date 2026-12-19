@@ -47,28 +47,45 @@ const update = (db: Db, id: string, patch: Partial<Row>) =>
     .where(eq(assetBuilds.id, id))
     .run();
 
-function pictures(db: Db, ids: string[]): Map<string, BuildPicture> {
+type JobRow = typeof jobs.$inferSelect;
+
+function jobRows(db: Db, ids: string[]): Map<string, JobRow> {
   const rows = ids.length ? db.select().from(jobs).where(inArray(jobs.id, ids)).all() : [];
-  return new Map(
-    rows.map((j) => {
-      const out = j.outputs.find((o) => o.mime.startsWith('image/')) ?? j.outputs[0];
-      const status: BuildPicture['status'] =
-        j.status === 'succeeded' && out
-          ? 'ready'
-          : j.status === 'failed' || j.status === 'canceled' || j.status === 'succeeded'
-            ? 'failed'
-            : 'making';
-      return [
-        j.id,
-        {
-          job_id: j.id,
-          status,
-          url: status === 'ready' ? fileUrl(out!.sha256) : null,
-          error: status === 'failed' ? (j.error ?? 'No picture came back.') : null,
-        },
-      ];
-    }),
-  );
+  return new Map(rows.map((j) => [j.id, j]));
+}
+
+/** The picture a job made: its named output when asked for, else its first picture. */
+function pickOutput(j: JobRow, output?: string) {
+  if (output) return j.outputs.find((o) => o.name === output);
+  return j.outputs.find((o) => o.mime.startsWith('image/')) ?? j.outputs[0];
+}
+
+function picture(rows: Map<string, JobRow>, id: string, output?: string): BuildPicture {
+  const j = rows.get(id);
+  if (!j)
+    return {
+      job_id: id,
+      status: 'failed',
+      url: null,
+      error: 'The job is gone.',
+      waiting_for: null,
+    };
+  const out = pickOutput(j, output);
+  const status: BuildPicture['status'] =
+    j.status === 'succeeded' && out
+      ? 'ready'
+      : j.status === 'failed' || j.status === 'canceled' || j.status === 'succeeded'
+        ? 'failed'
+        : j.status === 'staged' || j.status === 'queued'
+          ? 'waiting'
+          : 'making';
+  return {
+    job_id: j.id,
+    status,
+    url: status === 'ready' ? fileUrl(out!.sha256) : null,
+    error: status === 'failed' ? (j.error ?? 'No picture came back.') : null,
+    waiting_for: status === 'waiting' ? (j.error ?? 'Waiting for a pod.') : null,
+  };
 }
 
 export function buildDto(db: Db, r: Row): AssetBuild {
@@ -77,20 +94,29 @@ export function buildDto(db: Db, r: Row): AssetBuild {
     ...(r.look ? [r.look.job_id] : []),
     ...r.views.map((v) => v.job_id),
   ];
-  const pics = pictures(db, ids);
-  const pic = (id: string): BuildPicture =>
-    pics.get(id) ?? { job_id: id, status: 'failed', url: null, error: 'The job is gone.' };
+  const rows = jobRows(db, ids);
+  const pic = (id: string, output?: string) => picture(rows, id, output);
   return {
     id: r.id,
     project_id: r.projectId,
     kind: r.kind as BuildKind,
     name: r.name,
     exact_words: r.exactWords,
+    description: r.look?.description ?? r.rounds.at(-1)?.description ?? '',
     edit_asset_id: r.editAssetId,
     chat: r.log,
-    rounds: r.rounds.map((x) => ({ note: x.note, prompt: x.prompt, options: x.job_ids.map(pic) })),
+    rounds: r.rounds.map((x) => ({
+      note: x.note,
+      prompt: x.prompt,
+      description: x.description ?? '',
+      options: x.job_ids.map((id) => pic(id)),
+    })),
     look: r.look ? { ...pic(r.look.job_id), prompt: r.look.prompt } : null,
-    views: r.views.map((v) => ({ ...pic(v.job_id), name: v.name, accepted: v.accepted })),
+    views: r.views.map((v) => ({
+      ...pic(v.job_id, v.output),
+      name: v.name,
+      accepted: v.accepted,
+    })),
     saved_asset_id: r.savedAssetId,
     running: busy.has(r.id),
     created_at: r.createdAt,
@@ -163,11 +189,13 @@ export function patchBuild(db: Db, id: string, b: { name?: string; exact_words?:
   return getBuild(db, id);
 }
 
+function defaultsFor(db: Db, r: Row) {
+  return r.projectId ? projectDefaults(db, r.projectId).effective : globalDefaults(db);
+}
+
 function workflowFor(db: Db, r: Row): string {
   const kind = r.kind as BuildKind;
-  const id = r.projectId
-    ? projectDefaults(db, r.projectId).effective[kind]
-    : globalDefaults(db)[kind];
+  const id = defaultsFor(db, r)[kind];
   if (!id) {
     throw badRequest({
       code: 'NO_WORKFLOW',
@@ -177,11 +205,26 @@ function workflowFor(db: Db, r: Row): string {
   return id;
 }
 
+/**
+ * The workflow that makes a character's reference sheets in one run, when one is chosen in
+ * Settings. Without it, views are made one by one with the look workflow.
+ */
+function sheetWorkflowFor(db: Db, r: Row): string | null {
+  return r.kind === 'character' ? (defaultsFor(db, r).character_views ?? null) : null;
+}
+
+/** Views a sheet workflow makes, by output name. */
+const SHEET_VIEWS = [
+  { name: 'Turnaround', output: 'turnaround' },
+  { name: 'Bust', output: 'bust' },
+];
+
 /** The picture a job made, as an input for the next job. */
-function outputRef(db: Db, jobId: string, name: string) {
+function outputRef(db: Db, jobId: string, name: string, output?: string) {
   const j = db.select().from(jobs).where(eq(jobs.id, jobId)).get();
-  const out = j?.outputs.find((o) => o.mime.startsWith('image/'));
-  if (!out) throw conflict({ code: 'NOT_READY', message: 'That picture is not ready yet.' });
+  const out = j && j.status === 'succeeded' ? pickOutput(j, output) : undefined;
+  if (!out || !out.mime.startsWith('image/'))
+    throw conflict({ code: 'NOT_READY', message: 'That picture is not ready yet.' });
   return {
     sha256: out.sha256,
     filename: `${name}.${out.filename.split('.').pop() ?? 'png'}`,
@@ -196,7 +239,13 @@ function editRef(db: Db, r: Row) {
   return [{ sha256: a.latest.sha256, filename: a.latest.filename, mime: a.latest.mime }];
 }
 
-function makeLooks(deps: BuilderDeps, id: string, prompt: string, note: string) {
+function makeLooks(
+  deps: BuilderDeps,
+  id: string,
+  prompt: string,
+  note: string,
+  description?: string,
+) {
   const r = row(deps.db, id);
   const wf = workflowFor(deps.db, r);
   const refs = editRef(deps.db, r);
@@ -209,7 +258,10 @@ function makeLooks(deps: BuilderDeps, id: string, prompt: string, note: string) 
       pictures: refs,
     }),
   );
-  const rounds = [...row(deps.db, id).rounds, { note, prompt, job_ids: ids }];
+  const rounds = [
+    ...row(deps.db, id).rounds,
+    { note, prompt, job_ids: ids, ...(description && { description }) },
+  ];
   update(deps.db, id, { rounds });
   deps.kick();
   return rounds.length;
@@ -224,20 +276,37 @@ export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
   const round = r.rounds.find((x) => x.job_ids.includes(jobId));
   if (!round) throw notFound('Option');
   const look = outputRef(deps.db, jobId, 'look');
-  const wf = workflowFor(deps.db, r);
-  const views = BUILD_VIEWS[r.kind as BuildKind].map((v) => ({
-    name: v.name,
-    job_id: queueImageJob(deps.db, {
-      workflowId: wf,
+  const sheet = sheetWorkflowFor(deps.db, r);
+  let views: Row['views'];
+  if (sheet) {
+    const job = queueImageJob(deps.db, {
+      workflowId: sheet,
       kind: 'asset_view',
       projectId: r.projectId,
-      prompt: viewPrompt(round.prompt, v.ask),
-      pictures: [look],
-    }),
-    accepted: false,
-  }));
+      prompt: round.prompt,
+      pictures: [look, ...editRef(deps.db, r)],
+    });
+    views = SHEET_VIEWS.map((v) => ({ ...v, job_id: job, accepted: false }));
+  } else {
+    const wf = workflowFor(deps.db, r);
+    views = BUILD_VIEWS[r.kind as BuildKind].map((v) => ({
+      name: v.name,
+      job_id: queueImageJob(deps.db, {
+        workflowId: wf,
+        kind: 'asset_view',
+        projectId: r.projectId,
+        prompt: viewPrompt(round.prompt, v.ask),
+        pictures: [look],
+      }),
+      accepted: false,
+    }));
+  }
   update(deps.db, id, {
-    look: { job_id: jobId, prompt: round.prompt },
+    look: {
+      job_id: jobId,
+      prompt: round.prompt,
+      ...(round.description && { description: round.description }),
+    },
     views,
     log: [
       ...r.log,
@@ -262,6 +331,32 @@ export function dropLook(db: Db, id: string) {
 export function remakeView(deps: BuilderDeps, id: string, name: string, note: string) {
   const r = row(deps.db, id);
   if (!r.look) throw conflict({ code: 'NO_LOOK', message: 'Accept a look first.' });
+  const view = r.views.find((v) => v.name.toLowerCase() === name.toLowerCase());
+  const look = outputRef(deps.db, r.look.job_id, 'look');
+  if (view?.output) {
+    // A sheet: one run makes every view that came from the same job.
+    const sheet = sheetWorkflowFor(deps.db, r);
+    if (!sheet) {
+      throw badRequest({
+        code: 'NO_WORKFLOW',
+        message: 'Choose a default character views workflow in Settings first.',
+      });
+    }
+    const job = queueImageJob(deps.db, {
+      workflowId: sheet,
+      kind: 'asset_view',
+      projectId: r.projectId,
+      prompt: note ? `${r.look.prompt}\n\n${note}` : r.look.prompt,
+      pictures: [look, ...editRef(deps.db, r)],
+    });
+    update(deps.db, id, {
+      views: r.views.map((v) =>
+        v.job_id === view.job_id ? { ...v, job_id: job, accepted: false } : v,
+      ),
+    });
+    deps.kick();
+    return getBuild(deps.db, id);
+  }
   const spec = BUILD_VIEWS[r.kind as BuildKind].find(
     (v) => v.name.toLowerCase() === name.toLowerCase(),
   );
@@ -271,7 +366,7 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
     kind: 'asset_view',
     projectId: r.projectId,
     prompt: viewPrompt(r.look.prompt, spec.ask, note),
-    pictures: [outputRef(deps.db, r.look.job_id, 'look')],
+    pictures: [look],
   });
   update(deps.db, id, {
     views: r.views.map((v) => (v.name === spec.name ? { ...v, job_id: job, accepted: false } : v)),
@@ -311,7 +406,7 @@ export function saveBuild(db: Db, id: string, addToProject: boolean) {
   const file = { ...look, bytes: blob.bytes };
   const views = r.views.map((v) => ({
     name: v.name,
-    sha256: outputRef(db, v.job_id, v.name).sha256,
+    sha256: outputRef(db, v.job_id, v.name, v.output).sha256,
   }));
   let assetId: string;
   let version: number;
@@ -334,7 +429,11 @@ export function saveBuild(db: Db, id: string, addToProject: boolean) {
     .set({ views })
     .where(and(eq(assetVersions.assetId, assetId), eq(assetVersions.version, version)))
     .run();
-  patchAsset(db, assetId, r.kind, { name: r.name.trim(), exact_words: r.exactWords });
+  patchAsset(db, assetId, r.kind, {
+    name: r.name.trim(),
+    exact_words: r.exactWords,
+    ...(r.look?.description && { notes: r.look.description }),
+  });
   if (addToProject && r.projectId && r.editAssetId) {
     db.insert(projectAssets)
       .values({ projectId: r.projectId, assetId, version })
@@ -347,9 +446,45 @@ export function saveBuild(db: Db, id: string, addToProject: boolean) {
 
 // ---------- The builder chat ----------
 
+const field = (about: string) => z.string().max(600).optional().describe(about);
+/** What a character looks like, field by field; saved with the asset as its description. */
+const CharacterDescription = z.object({
+  identity: field('Who they are at a glance: age, build of person, role in the story'),
+  face: field('Face shape, skin, eyes, distinctive marks, usual expression'),
+  body: field('Height, build, posture'),
+  hair: field('Colour, length, style, including how it looks from behind'),
+  outfit: field('Every garment with colour, material and fit, layer by layer'),
+  footwear: field('Shoes or boots, or barefoot'),
+  headwear: field('Hat or other headwear, or none'),
+  style: field('Rendering style: photoreal, animated, painterly, and so on'),
+});
+type CharacterDescription = z.infer<typeof CharacterDescription>;
+
+const LABELS: Record<keyof CharacterDescription, string> = {
+  identity: 'Identity',
+  face: 'Face',
+  body: 'Body',
+  hair: 'Hair',
+  outfit: 'Outfit',
+  footwear: 'Footwear',
+  headwear: 'Headwear',
+  style: 'Style',
+};
+
+/** The description as plain lines, in a fixed order, leaving out empty fields. */
+export function describeCharacter(d: CharacterDescription): string {
+  return (Object.keys(LABELS) as (keyof CharacterDescription)[])
+    .map((k) => (d[k]?.trim() ? `${LABELS[k]}: ${d[k]!.trim()}` : ''))
+    .filter(Boolean)
+    .join('\n');
+}
+
 const MakeLooks = z.object({
   prompt: z.string().min(1).max(6000).describe('The picture prompt for the image workflow'),
   note: z.string().max(200).describe('A few words on what this round tries, for the filmmaker'),
+  description: CharacterDescription.optional().describe(
+    'Characters only: the look field by field. The prompt must agree with it.',
+  ),
 });
 const SetWords = z.object({ words: z.string().min(1).max(2000) });
 const RemakeView = z.object({ view: z.string(), note: z.string().max(1000) });
@@ -450,7 +585,8 @@ export async function builderMessage(deps: BuilderDeps, id: string, text: string
         try {
           if (b.name === 'make_looks') {
             const i = MakeLooks.parse(b.input);
-            const n = makeLooks(deps, id, i.prompt, i.note);
+            const desc = i.description ? describeCharacter(i.description) : '';
+            const n = makeLooks(deps, id, i.prompt, i.note, desc || undefined);
             const cur = row(db, id);
             update(db, id, { log: [...cur.log, { you: false, text: '', round: n - 1 }] });
             out = `Round ${n}: ${OPTIONS} options are being made. The filmmaker sees them when they're done.`;

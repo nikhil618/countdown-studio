@@ -245,9 +245,12 @@ export const BUILD_VIEWS: Record<BuildKind, { name: string; ask: string }[]> = {
 
 export const BuildPicture = z.object({
   job_id: z.string(),
-  status: z.enum(['making', 'ready', 'failed']),
+  /** `waiting`: no pod has taken it yet (none is ready, or none has the models it needs). */
+  status: z.enum(['waiting', 'making', 'ready', 'failed']),
   url: z.string().nullable(),
   error: z.string().nullable(),
+  /** Why it is waiting, while it waits. */
+  waiting_for: z.string().nullable(),
 });
 export type BuildPicture = z.infer<typeof BuildPicture>;
 
@@ -257,12 +260,19 @@ export const AssetBuild = z.object({
   kind: BuildKind,
   name: z.string(),
   exact_words: z.string(),
+  /** Characters: the look field by field (from the accepted look, else the latest round). */
+  description: z.string(),
   edit_asset_id: z.string().nullable(),
   chat: z.array(
     z.object({ you: z.boolean(), text: z.string(), round: z.number().int().optional() }),
   ),
   rounds: z.array(
-    z.object({ note: z.string(), prompt: z.string(), options: z.array(BuildPicture) }),
+    z.object({
+      note: z.string(),
+      prompt: z.string(),
+      description: z.string(),
+      options: z.array(BuildPicture),
+    }),
   ),
   look: BuildPicture.extend({ prompt: z.string() }).nullable(),
   views: z.array(BuildPicture.extend({ name: z.string(), accepted: z.boolean() })),

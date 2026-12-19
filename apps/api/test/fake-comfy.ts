@@ -160,21 +160,30 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
         },
       };
     }
+    // Every save node in the graph saves one file; graphs without one save from node 8.
+    const graph = state.prompts.find((p) => p.id === id)?.graph ?? {};
+    const savers = Object.entries(graph)
+      .filter(([, n]) => /^Save/.test(n.class_type))
+      .map(([nid]) => nid);
+    const ext = exts.get(id) ?? state.ext;
     return {
       [id]: {
         status: { status_str: 'success', completed: true, messages: [] },
-        outputs: {
-          '8': {
-            images: [
-              {
-                filename: `studio_${id}.${exts.get(id) ?? state.ext}`,
-                subfolder: '',
-                type: 'output',
-              },
-            ],
-            animated: [true],
-          },
-        },
+        outputs: Object.fromEntries(
+          (savers.length ? savers : ['8']).map((nid) => [
+            nid,
+            {
+              images: [
+                {
+                  filename: nid === '8' ? `studio_${id}.${ext}` : `studio_${id}_${nid}.${ext}`,
+                  subfolder: '',
+                  type: 'output',
+                },
+              ],
+              animated: [true],
+            },
+          ]),
+        ),
       },
     };
   });

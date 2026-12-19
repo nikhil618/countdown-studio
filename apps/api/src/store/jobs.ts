@@ -71,7 +71,7 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       frames: r.frames ?? null,
       prompt: r.prompt,
       error: r.error ?? null,
-      outputs: r.outputs.map((o) => ({ ...o, url: fileUrl(o.sha256) })),
+      outputs: r.outputs.map((o) => ({ ...o, name: o.name ?? null, url: fileUrl(o.sha256) })),
       note: r.note,
       gpu_seconds,
       cost:

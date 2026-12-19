@@ -100,6 +100,7 @@ export function ErrorText({ error }: { error: unknown }) {
 export const PURPOSE_LABEL = {
   shot_video: 'Shot video',
   character: 'Character',
+  character_views: 'Character views',
   scene: 'Scene',
   prop: 'Prop',
 } as const;

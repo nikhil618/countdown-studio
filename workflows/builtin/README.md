@@ -17,7 +17,9 @@ becomes a new version of that workflow, and old renders keep pointing at the ver
 }
 ```
 
-- `purpose` is one of `shot_video`, `character`, `scene` or `prop`.
+- `purpose` is one of `shot_video`, `character`, `character_views`, `scene` or `prop`.
+  `character_views` workflows take the accepted character picture (picture slot 1, and an
+  optional face reference in slot 2) and save named outputs `turnaround` and `bust`.
 - `graph` is what ComfyUI saves with **Workflow → Export (API)**. The regular save file
   (the one with `nodes` and `links`) is refused.
 - `mapping` says which node inputs the studio fills. Leave it out and the studio guesses
@@ -35,10 +37,29 @@ becomes a new version of that workflow, and old renders keep pointing at the ver
   "pictures": [{ "node_id": "52", "input": "image" }],
   "audios": [],
   "batch": [],
-  "output_node_id": "60"
+  "output_node_id": "60",
+  "outputs": []
 }
 ```
 
 Frames are `round(duration × fps ÷ frame_multiple) × frame_multiple + frame_offset`, so
 a model that wants 4n+1 frames uses `frame_multiple: 4, frame_offset: 1`. Picture and audio
-slots a shot doesn't fill are removed from the graph before it is sent.
+slots a job doesn't fill are removed from the graph before it is sent. For a graph that needs
+the loader to stay (one that switches on whether a picture came in), set
+`"when_empty": "blank"` on the slot and the studio sends a 1×1 placeholder picture instead:
+`{ "node_id": "15", "input": "image", "when_empty": "blank" }`.
+
+A workflow that saves several pictures lists them in `outputs`, each with a lower-case name:
+`[{ "node_id": "16", "name": "turnaround" }, { "node_id": "18", "name": "bust" }]`. When
+`outputs` is set, it replaces `output_node_id`.
+
+## What ships here
+
+| File                                             | Purpose           | Models (all Apache 2.0)                          |
+| ------------------------------------------------ | ----------------- | ------------------------------------------------ |
+| `character-look-qwen-image-2512.json`            | `character`       | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
+| `character-turnaround-qwen-image-edit-2511.json` | `character_views` | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
+
+Both use the Qwen2.5-VL 7B text encoder and the Qwen-Image VAE, and only core ComfyUI nodes.
+The full file list for a pod is in the main README under "Character workflows on a pod".
+Anything added here must have license terms that allow commercial use.

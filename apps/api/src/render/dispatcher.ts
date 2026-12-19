@@ -1,7 +1,8 @@
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { ON_POD_STATUSES } from '@studio/shared';
 import { ComfyClient, ComfyError, historyError, outputFiles } from '../comfy/client.js';
-import { applyMapping } from '../comfy/mapping.js';
+import { createHash } from 'node:crypto';
+import { applyMapping, needsBlank } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
 import { jobs, pods } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
@@ -30,6 +31,7 @@ import {
 } from '../store/pods.js';
 import { loadWorkflow } from '../store/workflows.js';
 import { stoppedBatchIds } from '../store/batches.js';
+import { inGroups } from '../store/queue.js';
 import { getSystemSettings, recordProblem } from '../store/system.js';
 
 type Log = {
@@ -54,6 +56,13 @@ export type DispatcherOptions = {
 
 const CLIENT_ID = 'countdown-studio';
 
+/** A 1×1 PNG, sent to picture slots set to `blank` when a job has no picture for them. */
+const BLANK_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  'base64',
+);
+const BLANK_SHA = createHash('sha256').update(BLANK_PNG).digest('hex');
+
 /**
  * Runs jobs on a pool of pods, in-process. Each tick:
  * - pings pods that stopped answering, and deals with ones silent for too long: jobs that never
@@ -73,6 +82,8 @@ export class Dispatcher {
   private lastDownPing = new Map<string, number>();
   private ticking?: Promise<void>;
   private stopped = false;
+  /** Models of the job last handed out, so its group finishes before another starts. */
+  private lastGroup?: string;
 
   constructor(
     private db: Db,
@@ -255,7 +266,12 @@ export class Dispatcher {
       .orderBy(asc(jobs.createdAt))
       .all();
     const held = stoppedBatchIds(this.db);
-    const queued = waiting.filter((j) => !j.batchId || !held.has(j.batchId));
+    // Jobs that need the same models go together, so a pod works through one set at a time.
+    const { jobs: queued, key } = inGroups(
+      this.db,
+      waiting.filter((j) => !j.batchId || !held.has(j.batchId)),
+      this.lastGroup,
+    );
     if (queued.length === 0) return;
     await this.ensureChecks([...new Set(queued.map((j) => j.workflowId))]);
     for (const j of queued) {
@@ -268,6 +284,7 @@ export class Dispatcher {
         .where(and(eq(jobs.id, j.id), eq(jobs.status, 'queued')))
         .run();
       if (j.shotId) refreshShotStatus(this.db, j.shotId);
+      this.lastGroup = key.get(j.workflowId);
       this.track(j.id, () => this.launch(jobRow(this.db, j.id)));
     }
   }
@@ -370,7 +387,10 @@ export class Dispatcher {
     const w = loadWorkflow(this.db, j.workflowId);
     let usedCache = false;
     try {
-      const upload = async (f: { sha256: string; filename: string; mime: string }) => {
+      const upload = async (
+        f: { sha256: string; filename: string; mime: string },
+        bytes?: Buffer,
+      ) => {
         const cached = cachedPodFile(this.db, podId, f.sha256);
         if (cached) {
           usedCache = true;
@@ -380,7 +400,7 @@ export class Dispatcher {
         let up = this.uploads.get(key);
         if (!up) {
           up = (async () => {
-            const data = await streamToBuffer(this.blobs.read(f.sha256));
+            const data = bytes ?? (await streamToBuffer(this.blobs.read(f.sha256)));
             const name = await client.uploadImage(
               `${f.sha256.slice(0, 16)}${ext(f)}`,
               data,
@@ -397,6 +417,12 @@ export class Dispatcher {
       for (const f of j.inputs.pictures) pictures.push(await upload(f));
       const audios: string[] = [];
       for (const f of j.inputs.audios) audios.push(await upload(f));
+      const blank = needsBlank(w.mapping, pictures.length)
+        ? await upload(
+            { sha256: BLANK_SHA, filename: 'studio_blank_1x1.png', mime: 'image/png' },
+            BLANK_PNG,
+          )
+        : undefined;
       if (!this.still(j.id, 'uploading', podId)) return;
       const graph = applyMapping(w.graph, w.mapping, {
         prompt: j.prompt,
@@ -406,6 +432,7 @@ export class Dispatcher {
         seed: j.seed,
         pictures,
         audios,
+        blank,
         batch: w.purpose === 'shot_video' ? undefined : 1,
       });
       const promptId = await client.queuePrompt(graph, CLIENT_ID);
@@ -479,7 +506,7 @@ export class Dispatcher {
     if (!h.status?.completed && h.status?.status_str !== 'success') return;
 
     const w = loadWorkflow(this.db, j.workflowId);
-    const files = outputFiles(h, w.mapping.output_node_id);
+    const files = outputFiles(h, w.mapping.output_node_id, w.mapping.outputs);
     if (files.length === 0) {
       return finishJob(this.db, j.id, 'failed', {
         error: 'The workflow finished but saved no files. Check its output node.',
@@ -496,7 +523,7 @@ export class Dispatcher {
         const { stream, mime } = await client.view(f);
         const { sha256, bytes } = await this.blobs.put(stream);
         ensureBlob(this.db, { sha256, bytes, mime, filename: f.filename });
-        outputs.push({ sha256, bytes, mime, filename: f.filename });
+        outputs.push({ sha256, bytes, mime, filename: f.filename, name: f.name });
       }
       if (!still('downloading')) return;
       finishJob(this.db, j.id, 'succeeded', { outputs });

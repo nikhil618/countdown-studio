@@ -166,15 +166,29 @@ export class ComfyClient {
 }
 
 /** Files a finished prompt produced, from its output node first. */
-export function outputFiles(h: HistoryEntry, outputNodeId: string | null): HistoryFile[] {
+/**
+ * The files a finished prompt saved. With named outputs, only those nodes' files, each tagged
+ * with its name; otherwise the output node's files (or every node's, if it saved none).
+ */
+export function outputFiles(
+  h: HistoryEntry,
+  outputNodeId: string | null,
+  named: { node_id: string; name: string }[] = [],
+): (HistoryFile & { name: string | null })[] {
   const outputs = h.outputs ?? {};
-  const order = outputNodeId && outputs[outputNodeId] ? [outputNodeId] : Object.keys(outputs);
-  const files: HistoryFile[] = [];
-  for (const id of order) {
+  const order: { id: string; name: string | null }[] = named.length
+    ? named.map((o) => ({ id: o.node_id, name: o.name }))
+    : (outputNodeId && outputs[outputNodeId] ? [outputNodeId] : Object.keys(outputs)).map((id) => ({
+        id,
+        name: null,
+      }));
+  const files: (HistoryFile & { name: string | null })[] = [];
+  for (const { id, name } of order) {
     for (const key of ['videos', 'gifs', 'images', 'audio']) {
       const list = outputs[id]?.[key];
       if (Array.isArray(list))
-        for (const f of list as HistoryFile[]) if (f?.filename && f.type !== 'temp') files.push(f);
+        for (const f of list as HistoryFile[])
+          if (f?.filename && f.type !== 'temp') files.push({ ...f, name });
     }
   }
   return files;

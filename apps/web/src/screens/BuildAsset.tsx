@@ -82,7 +82,10 @@ export function BuildAssetScreen() {
 }
 
 const making = (b?: AssetBuild) =>
-  !!b && [...b.rounds.flatMap((r) => r.options), ...b.views].some((p) => p.status === 'making');
+  !!b &&
+  [...b.rounds.flatMap((r) => r.options), ...b.views].some(
+    (p) => p.status === 'making' || p.status === 'waiting',
+  );
 
 function Picture({ p, label }: { p: BuildPicture; label: string }) {
   return (
@@ -91,6 +94,11 @@ function Picture({ p, label }: { p: BuildPicture; label: string }) {
       {p.status === 'failed' && (
         <span className="absolute inset-0 flex items-center justify-center p-3 text-center text-[13px] text-warn">
           {p.error}
+        </span>
+      )}
+      {p.status === 'waiting' && (
+        <span className="absolute inset-0 flex items-center justify-center p-3 text-center text-[13px] text-muted">
+          {p.waiting_for ?? 'Waiting for a pod'}
         </span>
       )}
       {p.status === 'making' && (
@@ -362,8 +370,11 @@ function Builder({
                       {v.status === 'making' && (
                         <span className="text-sm text-muted">Making it</span>
                       )}
+                      {v.status === 'waiting' && (
+                        <span className="text-sm text-muted">Waiting for a pod</span>
+                      )}
                       {v.accepted && <span className="text-sm text-accent">Accepted</span>}
-                      {!v.accepted && v.status !== 'making' && (
+                      {!v.accepted && v.status !== 'making' && v.status !== 'waiting' && (
                         <>
                           <button
                             type="button"

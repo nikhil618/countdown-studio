@@ -75,7 +75,13 @@ const family = {
   versions: [{ id: 'wf_1', version: 1, live: true, tested: true, created_at: t }],
   default_for: [{ scope: 'global', workflow_id: 'wf_1' }],
 };
-const defaults = { shot_video: 'wf_1', character: null, scene: null, prop: null };
+const defaults = {
+  shot_video: 'wf_1',
+  character: null,
+  character_views: null,
+  scene: null,
+  prop: null,
+};
 
 function serve(routes: Record<string, unknown>) {
   vi.stubGlobal(
