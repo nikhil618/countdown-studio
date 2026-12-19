@@ -70,6 +70,7 @@ function CloudModel() {
     onSuccess: (v) => qc.setQueryData(['llm'], v),
   });
   const test = useMutation({ mutationFn: api.testLlm });
+  const clear = useMutation({ mutationFn: api.clearDebug });
   const s = q.data;
   const [keyEnv, setKeyEnv] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
@@ -230,6 +231,40 @@ function CloudModel() {
               </p>
             )}
             <ErrorText error={save.error ?? test.error} />
+          </div>
+          <div className="flex flex-col gap-2 border-t border-line pt-3.5">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15px]">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-checked={s.debug}
+                className="size-[18px] flex-none accent-accent"
+                checked={s.debug}
+                onChange={(e) => put({ debug: e.target.checked })}
+              />
+              Debug mode
+            </label>
+            <p className="m-0 text-[13px] text-muted">
+              {s.debug
+                ? 'On. Each model call keeps the exact system prompt and messages it sent. Open “Debug: prompts sent” under a Director reply, or in the asset builder, to read them. The newest 500 calls are kept on this computer.'
+                : 'Shows the exact system prompt and messages sent to the model under each Director reply. Nothing is kept while it is off.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                className={btnQuiet}
+                disabled={clear.isPending}
+                onClick={() => clear.mutate()}
+              >
+                Clear kept prompts
+              </button>
+              {clear.isSuccess && (
+                <span role="status" className="text-sm text-muted">
+                  Cleared.
+                </span>
+              )}
+              <ErrorText error={clear.error} />
+            </div>
           </div>
         </>
       )}

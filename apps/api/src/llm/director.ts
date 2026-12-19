@@ -178,7 +178,15 @@ async function runTurn(
     shotId,
   });
 
-  const call = { db, llm: deps.llm, settings, projectId, shotId, signal: run.abort.signal };
+  const call = {
+    db,
+    llm: deps.llm,
+    settings,
+    projectId,
+    shotId,
+    turnId: run.turnId,
+    signal: run.abort.signal,
+  };
   let steps = 0;
   let lastInput = 0;
   let note: string | null = null;

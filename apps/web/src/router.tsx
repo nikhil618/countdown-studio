@@ -12,7 +12,7 @@ import { DirectScreen } from './screens/Direct';
 import { BuildAssetScreen } from './screens/BuildAsset';
 import { TakesScreen } from './screens/Takes';
 import { RenderScreen } from './screens/Render';
-import { BuildKind } from '@studio/shared';
+import { BuildKind, PromptPurpose } from '@studio/shared';
 import { api } from './api';
 import { useCurrent } from './state';
 import { useLiveEvents } from './components/events';
@@ -72,7 +72,16 @@ const routeTree = rootRoute.addChildren([
     },
   }),
   route('/workflows', WorkflowsScreen),
-  route('/prompts', PromptsScreen),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/prompts',
+    component: PromptsScreen,
+    // "Edit this prompt" from debug mode opens the job it came from.
+    validateSearch: (s: Record<string, unknown>): { job?: PromptPurpose } => {
+      const job = PromptPurpose.safeParse(s.job);
+      return job.success ? { job: job.data } : {};
+    },
+  }),
   route('/settings', SettingsScreen),
 ]);
 

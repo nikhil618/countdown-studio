@@ -31,6 +31,8 @@ export const Asset = z.object({
   notes: z.string(),
   /** Exact words used for this asset in every prompt. */
   exact_words: z.string(),
+  /** Free labels. Imports that share a tag can be combined into one character. */
+  tags: z.array(z.string()).default([]),
   current_version: z.number().int().positive(),
   latest: AssetVersion,
   created_at: z.string(),
@@ -47,13 +49,41 @@ export type AssetDetail = z.infer<typeof AssetDetail>;
 export const ImportResult = z.object({ asset: AssetDetail, deduplicated: z.boolean() });
 export type ImportResult = z.infer<typeof ImportResult>;
 
+export const Tag = z
+  .string()
+  .trim()
+  .min(1)
+  .max(40)
+  .transform((t) => t.toLowerCase());
+
 export const PatchAssetBody = z
   .object({
     name: z.string().trim().min(1).max(200),
     notes: z.string().max(10_000),
     exact_words: z.string().max(10_000),
+    tags: z.array(Tag).max(20),
   })
   .partial();
+
+/** Turns every picture that shares a tag into one asset: one main picture, the rest as views. */
+export const CombineTagBody = z.object({
+  tag: Tag,
+  kind: z.enum(['character', 'costume', 'scene', 'prop']).default('character'),
+  name: z.string().trim().min(1).max(200).optional(),
+  /** The picture to use as the main one; the first tagged picture otherwise. */
+  main_id: z.string().optional(),
+  /** Also bring it into this project. */
+  project_id: z.string().optional(),
+  /** Remove the separate imports afterwards, except any a shot still uses. */
+  remove_sources: z.boolean().default(true),
+});
+export type CombineTagBody = z.infer<typeof CombineTagBody>;
+export const CombineTagResult = z.object({
+  asset: AssetDetail,
+  combined: z.number().int(),
+  removed: z.number().int(),
+  kept: z.array(z.string()),
+});
 export type PatchAssetBody = z.infer<typeof PatchAssetBody>;
 
 // ---------- Projects ----------

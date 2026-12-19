@@ -268,4 +268,26 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX problems_at ON problems(at);
   `,
+  `
+  ALTER TABLE assets ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+  CREATE TABLE llm_debug (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    prompt_version INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    project_id TEXT,
+    turn_id TEXT,
+    build_id TEXT,
+    system TEXT NOT NULL,
+    messages TEXT NOT NULL,
+    tools TEXT NOT NULL DEFAULT '[]',
+    output TEXT NOT NULL DEFAULT '',
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+  );
+  CREATE INDEX llm_debug_turn ON llm_debug(turn_id);
+  CREATE INDEX llm_debug_build ON llm_debug(build_id);
+  `,
 ];

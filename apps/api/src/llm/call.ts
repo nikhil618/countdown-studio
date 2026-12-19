@@ -1,6 +1,9 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import type { LlmSettings, PromptPurpose } from '@studio/shared';
+import type { LlmDebugCall, LlmSettings, PromptPurpose } from '@studio/shared';
+import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
+import { llmDebug } from '../db/schema.js';
+import { now } from '../lib/http.js';
 import { recordProblem } from '../store/system.js';
 import { modelFor, recordUsage, type ClientFactory } from './settings.js';
 
@@ -35,6 +38,9 @@ export type CallContext = {
   promptVersion: number;
   projectId?: string | null;
   shotId?: string | null;
+  /** Where the call came from, so debug mode can show it beside the right reply. */
+  turnId?: string | null;
+  buildId?: string | null;
   signal?: AbortSignal;
   onText?: (text: string) => void;
 };
@@ -72,6 +78,7 @@ export async function callModel(
     msg = await stream.finalMessage();
   } catch (e) {
     const name = (e as { name?: string })?.name;
+    if (ctx.settings.debug) recordDebug(ctx, model, params, null, describeLlmError(e));
     if (name !== 'APIUserAbortError' && name !== 'AbortError') {
       recordProblem(ctx.db, {
         kind: 'llm_failed',
@@ -82,6 +89,7 @@ export async function callModel(
     }
     throw e;
   }
+  if (ctx.settings.debug) recordDebug(ctx, model, params, msg, null);
   recordUsage(ctx.db, {
     purpose: ctx.purpose,
     promptVersion: ctx.promptVersion,
@@ -91,6 +99,85 @@ export async function callModel(
     usage: msg.usage as unknown as Anthropic.Usage,
   });
   return msg;
+}
+
+const DEBUG_KEEP = 500;
+
+type Blockish = {
+  type: string;
+  text?: string;
+  name?: string;
+  input?: unknown;
+  content?: unknown;
+  is_error?: boolean;
+};
+
+/** A message's content as plain text: tool calls and results shown inline, pictures named. */
+export function contentText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return (content as Blockish[])
+    .map((b) => {
+      if (b.type === 'text') return b.text ?? '';
+      if (b.type === 'tool_use') return `[calls ${b.name}] ${JSON.stringify(b.input)}`;
+      if (b.type === 'tool_result')
+        return `[${b.is_error ? 'tool error' : 'tool result'}] ${contentText(b.content)}`;
+      if (b.type === 'image') return '[picture]';
+      if (b.type === 'thinking' || b.type === 'redacted_thinking') return '';
+      return `[${b.type}]`;
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Keeps exactly what was sent, for Settings' debug mode. Only the newest calls are kept. */
+function recordDebug(
+  ctx: CallContext,
+  model: string,
+  params: Omit<Params, 'model'>,
+  msg: BetaMessage | null,
+  error: string | null,
+) {
+  try {
+    const system =
+      typeof params.system === 'string'
+        ? params.system
+        : (params.system ?? []).map((b) => b.text).join('\n\n');
+    ctx.db
+      .insert(llmDebug)
+      .values({
+        at: now(),
+        purpose: ctx.purpose,
+        promptVersion: ctx.promptVersion,
+        model: msg?.model ?? model,
+        projectId: ctx.projectId ?? null,
+        turnId: ctx.turnId ?? null,
+        buildId: ctx.buildId ?? null,
+        system,
+        messages: params.messages.map((m) => ({ role: m.role, text: contentText(m.content) })),
+        tools: (params.tools ?? []).map((t) => ('name' in t ? t.name : t.type)),
+        output: msg ? contentText(msg.content) : '',
+        inputTokens: msg
+          ? msg.usage.input_tokens +
+            (msg.usage.cache_read_input_tokens ?? 0) +
+            (msg.usage.cache_creation_input_tokens ?? 0)
+          : 0,
+        outputTokens: msg?.usage.output_tokens ?? 0,
+        error,
+      })
+      .run();
+    ctx.db
+      .delete(llmDebug)
+      .where(
+        lt(
+          llmDebug.id,
+          sql`(SELECT id FROM ${llmDebug} ORDER BY id DESC LIMIT 1 OFFSET ${DEBUG_KEEP - 1})`,
+        ),
+      )
+      .run();
+  } catch {
+    // Debug notes never get in the way of the call itself.
+  }
 }
 
 export const textOf = (msg: { content: { type: string; text?: string }[] }) =>
@@ -111,4 +198,44 @@ export function describeLlmError(e: unknown): string {
   if (err?.name === 'APIConnectionError') return 'Could not reach the cloud model provider.';
   if (err?.name === 'APIUserAbortError' || err?.name === 'AbortError') return 'Stopped.';
   return err?.message ?? String(e);
+}
+
+/** Debug calls for one Director turn, one asset build or one project, oldest first. */
+export function listDebugCalls(
+  db: Db,
+  q: { turn_id?: string; build_id?: string; project_id?: string; limit: number },
+): LlmDebugCall[] {
+  const conds = [
+    q.turn_id && eq(llmDebug.turnId, q.turn_id),
+    q.build_id && eq(llmDebug.buildId, q.build_id),
+    q.project_id && eq(llmDebug.projectId, q.project_id),
+  ].filter((c) => !!c);
+  return db
+    .select()
+    .from(llmDebug)
+    .where(conds.length ? and(...conds) : undefined)
+    .orderBy(desc(llmDebug.id))
+    .limit(q.limit)
+    .all()
+    .reverse()
+    .map((r) => ({
+      id: r.id,
+      at: r.at,
+      purpose: r.purpose,
+      prompt_version: r.promptVersion,
+      model: r.model,
+      turn_id: r.turnId,
+      build_id: r.buildId,
+      system: r.system,
+      messages: r.messages as { role: string; text: string }[],
+      tools: r.tools,
+      output: r.output,
+      input_tokens: r.inputTokens,
+      output_tokens: r.outputTokens,
+      error: r.error,
+    }));
+}
+
+export function clearDebugCalls(db: Db) {
+  db.delete(llmDebug).run();
 }

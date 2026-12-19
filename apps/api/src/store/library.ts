@@ -1,5 +1,12 @@
 import { and, eq, inArray, desc } from 'drizzle-orm';
-import type { Asset, AssetDetail, AssetKind, AssetVersion, PatchAssetBody } from '@studio/shared';
+import type {
+  Asset,
+  AssetDetail,
+  AssetKind,
+  AssetVersion,
+  CombineTagBody,
+  PatchAssetBody,
+} from '@studio/shared';
 import type { Db } from '../db/index.js';
 import {
   assets,
@@ -10,7 +17,7 @@ import {
   shotRefs,
   shots,
 } from '../db/schema.js';
-import { conflict, notFound, now } from '../lib/http.js';
+import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { shotCodes } from './codes.js';
 
@@ -82,6 +89,7 @@ export function assetDtos(db: Db, rows: AssetRow[]): AssetDetail[] {
       name: r.name,
       notes: r.notes,
       exact_words: r.exactWords,
+      tags: r.tags,
       current_version: r.currentVersion,
       latest,
       created_at: r.createdAt,
@@ -136,7 +144,14 @@ export function ensureBlob(db: Db, f: StoredFile) {
  */
 export function importAsset(
   db: Db,
-  input: { kind: AssetKind; name: string; notes: string; projectId?: string; file: StoredFile },
+  input: {
+    kind: AssetKind;
+    name: string;
+    notes: string;
+    tags?: string[];
+    projectId?: string;
+    file: StoredFile;
+  },
 ): { asset: AssetDetail; deduplicated: boolean } {
   return db.transaction((tx) => {
     if (
@@ -170,6 +185,13 @@ export function importAsset(
     if (existing) {
       id = existing.asset.id;
       deduplicated = true;
+      // The same file imported again with a tag still gets the tag.
+      const add = (input.tags ?? []).filter((t) => !existing.asset.tags.includes(t));
+      if (add.length)
+        tx.update(assets)
+          .set({ tags: [...existing.asset.tags, ...add] })
+          .where(eq(assets.id, id))
+          .run();
     } else {
       ensureBlob(tx as unknown as Db, input.file);
       id = newId('ast');
@@ -180,6 +202,7 @@ export function importAsset(
           kind: input.kind,
           name: input.name,
           notes: input.notes,
+          tags: [...new Set(input.tags ?? [])],
           createdAt: t,
           updatedAt: t,
         })
@@ -242,6 +265,7 @@ export function patchAsset(db: Db, id: string, kind: string, body: PatchAssetBod
       ...(body.name !== undefined && { name: body.name }),
       ...(body.notes !== undefined && { notes: body.notes }),
       ...(body.exact_words !== undefined && { exactWords: body.exact_words }),
+      ...(body.tags !== undefined && { tags: [...new Set(body.tags)] }),
       updatedAt: now(),
     })
     .where(eq(assets.id, id))
@@ -260,4 +284,122 @@ export function deleteAsset(db: Db, id: string, kind: string) {
     });
   }
   db.delete(assets).where(eq(assets.id, id)).run();
+}
+
+/** Every tag in the library, with how many pictures carry it. */
+export function listTags(db: Db): { tag: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const r of db.select({ tags: assets.tags, kind: assets.kind }).from(assets).all()) {
+    if (r.kind === 'voice') continue;
+    for (const t of r.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => a.tag.localeCompare(b.tag));
+}
+
+/**
+ * Combines every picture that carries a tag into one new asset. The main picture becomes
+ * version 1 and the others become its views, the way the asset builder saves a character.
+ * Projects that had any of the pictures get the new asset; separate imports no shot uses are
+ * removed when asked.
+ */
+export function combineTag(db: Db, body: CombineTagBody) {
+  return db.transaction((tx) => {
+    const t = tx as unknown as Db;
+    const rows = tx
+      .select()
+      .from(assets)
+      .orderBy(assets.createdAt)
+      .all()
+      .filter((r) => r.kind !== 'voice' && r.tags.includes(body.tag));
+    if (rows.length < 1)
+      throw badRequest({ code: 'TAG_EMPTY', message: `No pictures are tagged ${body.tag}.` });
+    if (
+      body.project_id &&
+      !tx.select().from(projects).where(eq(projects.id, body.project_id)).get()
+    )
+      throw notFound('Project');
+    const main = rows.find((r) => r.id === body.main_id) ?? rows[0]!;
+    const current = (id: string) => {
+      const r = rows.find((x) => x.id === id)!;
+      return tx
+        .select()
+        .from(assetVersions)
+        .where(and(eq(assetVersions.assetId, id), eq(assetVersions.version, r.currentVersion)))
+        .get()!;
+    };
+    const mainV = current(main.id);
+    const others = rows.filter((r) => r.id !== main.id);
+    const id = newId('ast');
+    const at = now();
+    tx.insert(assets)
+      .values({
+        id,
+        kind: body.kind,
+        name: body.name ?? body.tag.replace(/^./, (c) => c.toUpperCase()),
+        notes: rows
+          .map((r) => r.notes.trim())
+          .filter(Boolean)
+          .join('\n\n'),
+        exactWords: rows.map((r) => r.exactWords.trim()).find(Boolean) ?? '',
+        tags: [body.tag],
+        createdAt: at,
+        updatedAt: at,
+      })
+      .run();
+    tx.insert(assetVersions)
+      .values({
+        assetId: id,
+        version: 1,
+        sha256: mainV.sha256,
+        filename: mainV.filename,
+        createdAt: at,
+        views: others.map((r) => ({ name: r.name, sha256: current(r.id).sha256 })),
+      })
+      .run();
+    const pinnedIn = new Set(
+      tx
+        .select({ p: projectAssets.projectId })
+        .from(projectAssets)
+        .where(
+          inArray(
+            projectAssets.assetId,
+            rows.map((r) => r.id),
+          ),
+        )
+        .all()
+        .map((x) => x.p),
+    );
+    if (body.project_id) pinnedIn.add(body.project_id);
+    for (const p of pinnedIn)
+      tx.insert(projectAssets).values({ projectId: p, assetId: id, version: 1 }).run();
+
+    let removed = 0;
+    const kept: string[] = [];
+    if (body.remove_sources) {
+      const used = new Set(
+        tx
+          .select({ a: shotRefs.assetId })
+          .from(shotRefs)
+          .where(
+            inArray(
+              shotRefs.assetId,
+              rows.map((r) => r.id),
+            ),
+          )
+          .all()
+          .map((x) => x.a),
+      );
+      for (const r of rows) {
+        if (used.has(r.id)) {
+          kept.push(r.name);
+          continue;
+        }
+        tx.delete(assets).where(eq(assets.id, r.id)).run();
+        removed += 1;
+      }
+    }
+    return { asset: getAsset(t, id), combined: rows.length, removed, kept };
+  });
 }

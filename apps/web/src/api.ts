@@ -19,6 +19,8 @@ import {
   type CreateProjectBody,
   HealthResponse,
   ImportResult,
+  CombineTagResult,
+  type CombineTagBody,
   type PatchAssetBody,
   type PatchProjectBody,
   Project,
@@ -40,6 +42,7 @@ import {
   type WorkflowPurpose,
   LlmSettingsView,
   LlmTestResult,
+  LlmDebugCall,
   PromptInfo,
   PromptPreview,
   type PromptPurpose,
@@ -141,13 +144,19 @@ export const api = {
     return call('GET', `/api/library${qs.size ? `?${qs}` : ''}`, z.array(Asset));
   },
   asset: (kind: AssetKind, id: string) => call('GET', `/api/library/${kind}/${id}`, AssetDetail),
-  importAsset: (fields: { kind: AssetKind; name?: string; project_id?: string }, file: File) =>
-    call('POST', '/api/library/import', ImportResult, upload(fields, file)),
+  importAsset: (
+    fields: { kind: AssetKind; name?: string; project_id?: string; tags?: string },
+    file: File,
+  ) => call('POST', '/api/library/import', ImportResult, upload(fields, file)),
   patchAsset: (kind: AssetKind, id: string, body: PatchAssetBody) =>
     call('PATCH', `/api/library/${kind}/${id}`, AssetDetail, body),
   replaceAsset: (kind: AssetKind, id: string, file: File) =>
     call('POST', `/api/library/${kind}/${id}/versions`, ImportResult, upload({}, file)),
   deleteAsset: (kind: AssetKind, id: string) => call('DELETE', `/api/library/${kind}/${id}`, null),
+  tags: () =>
+    call('GET', '/api/library/tags', z.array(z.object({ tag: z.string(), count: z.number() }))),
+  combineTag: (body: Partial<CombineTagBody> & { tag: string }) =>
+    call('POST', '/api/library/combine', CombineTagResult, body),
 
   pods: () => call('GET', '/api/pods', z.array(Pod)),
   createPod: (body: CreatePodBody) => call('POST', '/api/pods', Pod, body),
@@ -234,6 +243,15 @@ export const api = {
   setLlmSettings: (body: Partial<Omit<LlmSettingsView, 'key_set'>>) =>
     call('PUT', '/api/director/model', LlmSettingsView, body),
   testLlm: () => call('POST', '/api/director/model/test', LlmTestResult, {}),
+  debugCalls: (q: { turn_id?: string; build_id?: string; project_id?: string; limit?: number }) => {
+    const qs = new URLSearchParams(
+      Object.entries(q)
+        .filter(([, v]) => v !== undefined)
+        .map(([k, v]) => [k, String(v)]),
+    );
+    return call('GET', `/api/director/debug?${qs}`, z.array(LlmDebugCall));
+  },
+  clearDebug: () => call('DELETE', '/api/director/debug', null),
 
   prompts: (projectId?: string) =>
     call(
