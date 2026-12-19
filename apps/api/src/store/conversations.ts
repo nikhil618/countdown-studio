@@ -13,6 +13,7 @@ import {
   conversationMarks,
   jobs,
   projectAssets,
+  projects,
   shots,
 } from '../db/schema.js';
 import { badRequest, now } from '../lib/http.js';
@@ -23,8 +24,8 @@ import { shotCodes } from './codes.js';
 type Mark = typeof conversationMarks.$inferSelect;
 
 export const buildKey = (id: string) => `build:${id}`;
-export const directorKey = (projectId: string, shotId: string | null) =>
-  `director:${projectId}:${shotId ?? 'general'}`;
+/** The project's one Director chat. */
+export const directorKey = (projectId: string) => `director:${projectId}`;
 
 const snippet = (s: string) => {
   // Plain words for a one-line preview: no Markdown marks.
@@ -99,6 +100,7 @@ export function buildState(
     starred: false,
     tags: [],
     archived: false,
+    shots: [],
   };
 }
 
@@ -159,7 +161,9 @@ function directorConversations(db: Db, projectId: string): Conversation[] {
     const id = t.shot_id && titles.has(t.shot_id) ? t.shot_id : '';
     groups.set(id, [...(groups.get(id) ?? []), t]);
   }
-  const out: Conversation[] = [];
+  // One chat; the shots it talked about are listed inside it.
+  type Shot = Conversation['shots'][number];
+  const shotsIn: Shot[] = [];
   for (const [id, turns] of groups) {
     const shotId = id || null;
     const last = turns.at(-1)!;
@@ -181,24 +185,57 @@ function directorConversations(db: Db, projectId: string): Conversation[] {
     } else if (pending) {
       status = 'making';
       text = `${plural(pending, 'take')} rendering or waiting.`;
-    } else if (history.running && last === history.turns.at(-1)) {
-      status = 'making';
-      text = 'The Director is answering.';
     }
-    out.push({
-      key: directorKey(projectId, shotId),
-      type: 'director',
-      kind: 'director',
+    shotsIn.push({
+      shot_id: shotId,
       title: shotId
         ? `${codes.get(shotId) ? `${codes.get(shotId)} ` : ''}${titles.get(shotId)}`
         : 'General talk',
+      turn_id: last.turn_id,
+      status,
+      status_text: text,
+      pending,
+      done,
+    });
+  }
+  // Newest talk first.
+  const order = new Map(history.turns.map((t, i) => [t.turn_id, i]));
+  shotsIn.sort((a, b) => (order.get(b.turn_id) ?? 0) - (order.get(a.turn_id) ?? 0));
+
+  const needs = shotsIn.filter((x) => x.status === 'needs_you');
+  const pending = shotsIn.reduce((n, x) => n + x.pending, 0);
+  const done = shotsIn.reduce((n, x) => n + x.done, 0);
+  let status: Conversation['status'] = 'paused';
+  let text = 'Nothing waiting on you.';
+  if (needs.length === 1) {
+    status = 'needs_you';
+    text = needs[0]!.shot_id
+      ? `${needs[0]!.title}: ${needs[0]!.status_text}`
+      : needs[0]!.status_text;
+  } else if (needs.length > 1) {
+    status = 'needs_you';
+    text = `${needs.length} shots need you.`;
+  } else if (history.running) {
+    status = 'making';
+    text = 'The Director is answering.';
+  } else if (pending) {
+    status = 'making';
+    text = `${plural(pending, 'take')} rendering or waiting.`;
+  }
+  const last = history.turns.at(-1)!;
+  return [
+    {
+      key: directorKey(projectId),
+      type: 'director',
+      kind: 'director',
+      title: 'Director',
       project_id: projectId,
       build_id: null,
-      shot_id: shotId,
+      shot_id: null,
       turn_id: last.turn_id,
       last_text: snippet(last.reply || last.user),
       last_at: last.created_at,
-      messages: turns.filter((t) => t.user).length,
+      messages: history.turns.filter((t) => t.user).length,
       status,
       status_text: text,
       pending,
@@ -211,9 +248,9 @@ function directorConversations(db: Db, projectId: string): Conversation[] {
       starred: false,
       tags: [],
       archived: false,
-    });
-  }
-  return out;
+      shots: shotsIn,
+    },
+  ];
 }
 
 /** Every conversation in a project, newest first, with its star, tags and archive. */
@@ -257,16 +294,8 @@ function projectOf(db: Db, key: string): string | null {
       .get();
     if (r) return r.p;
   }
-  if (type === 'director' && a && b) {
-    if (
-      b === 'general' ||
-      db
-        .select({ id: shots.id })
-        .from(shots)
-        .where(and(eq(shots.id, b), eq(shots.projectId, a)))
-        .get()
-    )
-      return a;
+  if (type === 'director' && a && b === undefined) {
+    if (db.select({ id: projects.id }).from(projects).where(eq(projects.id, a)).get()) return a;
   }
   throw badRequest('That conversation does not exist.');
 }

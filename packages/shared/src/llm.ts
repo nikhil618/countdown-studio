@@ -409,9 +409,9 @@ export const SaveBuildBody = z.object({ add_to_project: z.boolean().default(true
 export const ConversationStatus = z.enum(['needs_you', 'making', 'waiting', 'saved', 'paused']);
 export type ConversationStatus = z.infer<typeof ConversationStatus>;
 
-/** One conversation in a project: an asset build, or the Director's talk about one shot. */
+/** One conversation in a project: an asset build, or the project's Director chat. */
 export const Conversation = z.object({
-  /** `build:<id>`, or `director:<project id>:<shot id or "general">`. */
+  /** `build:<id>`, or `director:<project id>` for the project's one Director chat. */
   key: z.string(),
   type: z.enum(['build', 'director']),
   /** The build's kind, or `director`. */
@@ -442,6 +442,20 @@ export const Conversation = z.object({
   starred: z.boolean(),
   tags: z.array(z.string()),
   archived: z.boolean(),
+  /** The Director chat: each shot it talked about, with where that shot stands. */
+  shots: z
+    .array(
+      z.object({
+        shot_id: z.string().nullable(),
+        title: z.string(),
+        turn_id: z.string(),
+        status: ConversationStatus,
+        status_text: z.string(),
+        pending: z.number().int(),
+        done: z.number().int(),
+      }),
+    )
+    .default([]),
 });
 export type Conversation = z.infer<typeof Conversation>;
 
