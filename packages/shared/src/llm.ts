@@ -394,9 +394,68 @@ export const BuildMessageBody = z.object({
   attachments: z.array(Attachment).max(MAX_ATTACHMENTS).default([]),
 });
 export const PatchBuildBody = z.object({
+  /** Only before anything is said or made. */
+  kind: BuildKind.optional(),
   name: z.string().trim().max(200).optional(),
   exact_words: z.string().max(10_000).optional(),
 });
 export const AcceptLookBody = z.object({ job_id: z.string() });
 export const RetryViewBody = z.object({ note: z.string().max(2000).default('') });
 export const SaveBuildBody = z.object({ add_to_project: z.boolean().default(true) });
+
+// ---------- Conversations ----------
+
+/** Where a conversation stands, from what it is waiting on. */
+export const ConversationStatus = z.enum(['needs_you', 'making', 'waiting', 'saved', 'paused']);
+export type ConversationStatus = z.infer<typeof ConversationStatus>;
+
+/** One conversation in a project: an asset build, or the Director's talk about one shot. */
+export const Conversation = z.object({
+  /** `build:<id>`, or `director:<project id>:<shot id or "general">`. */
+  key: z.string(),
+  type: z.enum(['build', 'director']),
+  /** The build's kind, or `director`. */
+  kind: z.enum(['character', 'scene', 'prop', 'director']),
+  title: z.string(),
+  project_id: z.string().nullable(),
+  build_id: z.string().nullable(),
+  shot_id: z.string().nullable(),
+  /** The newest turn in it, for Direct to scroll to. */
+  turn_id: z.string().nullable(),
+  last_text: z.string(),
+  last_at: z.string(),
+  messages: z.number().int(),
+  status: ConversationStatus,
+  /** What it needs from you, or why it waits, in plain words. */
+  status_text: z.string(),
+  /** Renders still out, and renders finished. */
+  pending: z.number().int(),
+  done: z.number().int(),
+  /** Up to 4 pictures from it: the newest options, or the chosen look. */
+  thumbs: z.array(z.string()),
+  /** Builds waiting for a pick: the newest options, to pick from without opening the chat. */
+  options: z.array(BuildPicture),
+  /** Builds: how many views are made and waiting for your OK. */
+  views_to_accept: z.number().int(),
+  ready_to_save: z.boolean(),
+  saved_asset_id: z.string().nullable(),
+  starred: z.boolean(),
+  tags: z.array(z.string()),
+  archived: z.boolean(),
+});
+export type Conversation = z.infer<typeof Conversation>;
+
+export const ConversationList = z.object({
+  conversations: z.array(Conversation),
+  tags: z.array(z.object({ tag: z.string(), count: z.number().int() })),
+  /** Conversations that need you, archived ones left out. */
+  needs_you: z.number().int(),
+});
+export type ConversationList = z.infer<typeof ConversationList>;
+
+export const PatchConversationBody = z.object({
+  starred: z.boolean().optional(),
+  tags: z.array(z.string().trim().toLowerCase().min(1).max(40)).max(20).optional(),
+  archived: z.boolean().optional(),
+});
+export type PatchConversationBody = z.infer<typeof PatchConversationBody>;

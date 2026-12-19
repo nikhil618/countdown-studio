@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
 import {
   joinPromptSections,
   modelLabel,
@@ -42,6 +42,11 @@ type Live = {
 
 export function DirectScreen() {
   const { projectId, shotByProject, setShot } = useCurrent();
+  // Opened from Chats or the Queue on one shot.
+  const ask = useSearch({ strict: false });
+  useEffect(() => {
+    if (projectId && ask.shot) setShot(projectId, ask.shot);
+  }, [projectId, ask.shot, setShot]);
   const project = useQuery({
     queryKey: ['project', projectId],
     queryFn: () => api.project(projectId!),
@@ -153,9 +158,21 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history.data?.running]);
+  // Opened on one turn (from Chats): show it once, then follow new messages as usual.
+  const turnAsked = useSearch({ strict: false }).turn;
+  const shown = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
-  }, [history.data, live]);
+    const el = scroller.current;
+    if (!el) return;
+    const t =
+      turnAsked && shown.current !== turnAsked
+        ? el.querySelector<HTMLElement>(`[data-turn="${CSS.escape(turnAsked)}"]`)
+        : null;
+    if (t) {
+      shown.current = turnAsked;
+      el.scrollTop = t.offsetTop - el.offsetTop - 12;
+    } else if (!turnAsked || shown.current === turnAsked) el.scrollTop = el.scrollHeight;
+  }, [history.data, live, turnAsked]);
 
   const files = useAttachments();
   const canSend = !live && !files.uploading && (!!draft.trim() || files.attachments.length > 0);
@@ -298,6 +315,7 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
           {!live && noRefs && (
             <Link
               to="/library/build"
+              search={{ from: 'direct' }}
               className="inline-flex min-h-9 items-center rounded-lg border border-line px-3 text-[13px] text-[#cfd3e5] no-underline"
             >
               Build a character or prop
@@ -371,7 +389,10 @@ function Turn({
 }) {
   const needs = turn.steps.flatMap((s) => s.needs ?? []);
   return (
-    <div className={`flex flex-col gap-2.5 ${turn.compacted ? 'opacity-60' : ''}`}>
+    <div
+      data-turn={turn.turn_id}
+      className={`flex flex-col gap-2.5 ${turn.compacted ? 'opacity-60' : ''}`}
+    >
       {turn.user && (
         <p className="m-0 max-w-[88%] self-end rounded-[14px_14px_4px_14px] bg-[#423a6a] px-3.5 py-2.5 [overflow-wrap:anywhere]">
           {turn.user}
@@ -453,7 +474,7 @@ function NeedsCard({
               ) : (
                 <Link
                   to="/library/build"
-                  search={{ kind: n.kind, name: n.name, about: n.description }}
+                  search={{ kind: n.kind, name: n.name, about: n.description, from: 'direct' }}
                   className={`${btnQuiet} min-h-9 shrink-0`}
                 >
                   Build {n.name}

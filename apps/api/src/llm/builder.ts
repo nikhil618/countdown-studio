@@ -136,20 +136,29 @@ export function buildDto(db: Db, r: Row): AssetBuild {
 
 export const getBuild = (db: Db, id: string) => buildDto(db, row(db, id));
 
-export function listBuilds(db: Db, projectId?: string) {
+export function listBuilds(db: Db, projectId?: string, assetId?: string) {
   return db
     .select()
     .from(assetBuilds)
     .where(
-      projectId
-        ? or(eq(assetBuilds.projectId, projectId), isNull(assetBuilds.projectId))
-        : undefined,
+      and(
+        projectId
+          ? or(eq(assetBuilds.projectId, projectId), isNull(assetBuilds.projectId))
+          : undefined,
+        // The builds that made a library asset, or a version of it.
+        assetId
+          ? or(eq(assetBuilds.savedAssetId, assetId), eq(assetBuilds.editAssetId, assetId))
+          : undefined,
+      ),
     )
     .orderBy(desc(assetBuilds.updatedAt))
     .limit(100)
     .all()
     .map((r) => buildDto(db, r));
 }
+
+const greeting = (kind: BuildKind, name: string) =>
+  `Describe the ${kind}${name ? ` ${name}` : ''} and I’ll make ${OPTIONS} options to choose from.`;
 
 export function createBuild(
   db: Db,
@@ -159,8 +168,7 @@ export function createBuild(
     throw notFound('Project');
   let name = b.name;
   let words = '';
-  const greet = `Describe the ${b.kind}${name ? ` ${name}` : ''} and I’ll make ${OPTIONS} options to choose from.`;
-  let first = greet;
+  let first = greeting(b.kind, name);
   if (b.edit_asset_id) {
     const a = getAsset(db, b.edit_asset_id);
     if (a.kind !== b.kind) throw badRequest('That asset is a different kind.');
@@ -190,8 +198,21 @@ export function createBuild(
   return getBuild(db, id);
 }
 
-export function patchBuild(db: Db, id: string, b: { name?: string; exact_words?: string }) {
-  row(db, id);
+export function patchBuild(
+  db: Db,
+  id: string,
+  b: { kind?: BuildKind; name?: string; exact_words?: string },
+) {
+  const r = row(db, id);
+  if (b.kind && b.kind !== r.kind) {
+    // A build only changes kind while nothing has been said or made in it.
+    if (r.rounds.length || r.editAssetId || r.log.some((m) => m.you))
+      throw conflict({ code: 'BUILD_STARTED', message: 'Start a new build to make another kind.' });
+    update(db, id, {
+      kind: b.kind,
+      log: [{ you: false, text: greeting(b.kind, b.name ?? r.name) }],
+    });
+  }
   update(db, id, {
     ...(b.name !== undefined && { name: b.name }),
     ...(b.exact_words !== undefined && { exactWords: b.exact_words }),

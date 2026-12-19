@@ -290,4 +290,14 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX llm_debug_turn ON llm_debug(turn_id);
   CREATE INDEX llm_debug_build ON llm_debug(build_id);
   `,
+  `
+  CREATE TABLE conversation_marks (
+    key TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    starred INTEGER NOT NULL DEFAULT 0,
+    tags TEXT NOT NULL DEFAULT '[]',
+    archived INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];

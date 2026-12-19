@@ -6,6 +6,7 @@ import {
   BuildMessageBody,
   CreateBuildBody,
   PatchBuildBody,
+  PatchConversationBody,
   RetryViewBody,
   SaveBuildBody,
   ChatBody,
@@ -21,6 +22,8 @@ import {
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { parse } from '../lib/http.js';
+import { listConversations, patchConversation } from '../store/conversations.js';
+import { getProject } from '../store/projects.js';
 import {
   LlmNotConfigured,
   getLlmSettings,
@@ -229,11 +232,30 @@ export async function llmRoutes(
     writeShotPrompt(deps, parse(ProjectId, req.params).id, parse(WritePromptBody, req.body).notes),
   );
 
+  // ---------- Conversations ----------
+
+  app.get('/projects/:id/conversations', async (req) => {
+    const id = parse(ProjectId, req.params).id;
+    getProject(db, id);
+    return listConversations(db, id);
+  });
+  app.patch('/conversations/:key', async (req) =>
+    patchConversation(
+      db,
+      parse(z.object({ key: z.string().max(200) }), req.params).key,
+      parse(PatchConversationBody, req.body),
+    ),
+  );
+
   // ---------- Asset builder ----------
 
   const BuildId = z.object({ id: z.string() });
   const ViewId = z.object({ id: z.string(), name: z.string() });
-  app.get('/asset-builds', async (req) => listBuilds(db, parse(Q, req.query).project_id));
+  const BuildsQ = z.object({ project_id: z.string().optional(), asset_id: z.string().optional() });
+  app.get('/asset-builds', async (req) => {
+    const q = parse(BuildsQ, req.query);
+    return listBuilds(db, q.project_id, q.asset_id);
+  });
   app.post('/asset-builds', async (req, reply) =>
     reply.status(201).send(createBuild(db, parse(CreateBuildBody, req.body))),
   );

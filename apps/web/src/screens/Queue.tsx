@@ -274,6 +274,10 @@ function Actions({
       <Link to="/direct/$shotId/takes" params={{ shotId: j.shot_id }} className={btnLink}>
         Open takes
       </Link>
+    ) : j.shot_id ? (
+      <Link to="/direct" search={{ shot: j.shot_id }} className={btnLink}>
+        Open in Direct
+      </Link>
     ) : j.build_id ? (
       <Link to="/library/build" search={{ build: j.build_id }} className={btnLink}>
         {j.status === 'failed' ? 'Remake in Build an asset' : 'Open the build'}

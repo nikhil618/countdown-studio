@@ -389,3 +389,13 @@ export const llmDebug = sqliteTable('llm_debug', {
   outputTokens: integer('output_tokens').notNull().default(0),
   error: text('error'),
 });
+
+/** Star, tags and archive for a conversation (a build, or the Director's talk about one shot). */
+export const conversationMarks = sqliteTable('conversation_marks', {
+  key: text('key').primaryKey(),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  starred: integer('starred', { mode: 'boolean' }).notNull().default(false),
+  tags: text('tags', { mode: 'json' }).notNull().default([]).$type<string[]>(),
+  archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+  updatedAt: text('updated_at').notNull(),
+});
