@@ -253,7 +253,7 @@ async function runTurn(
           });
           continue;
         }
-        let r: { result: string; label: string; ok: boolean };
+        let r: Awaited<ReturnType<typeof runTool>>;
         try {
           r = await runTool(
             {
@@ -272,8 +272,14 @@ async function runTurn(
         } catch (e) {
           r = { result: `Failed: ${describeLlmError(e)}`, label: `Tried ${b.name}`, ok: false };
         }
-        emit({ type: 'step', step: { tool: b.name, label: r.label, ok: r.ok } });
-        done.push({ id: b.id, tool: b.name, label: r.label, ok: r.ok });
+        const step: ChatStep = {
+          tool: b.name,
+          label: r.label,
+          ok: r.ok,
+          ...(r.needs && { needs: r.needs }),
+        };
+        emit({ type: 'step', step });
+        done.push({ id: b.id, ...step });
         results.push({
           type: 'tool_result',
           tool_use_id: b.id,
@@ -361,6 +367,7 @@ export function chatHistory(db: Db, projectId: string): ChatHistory {
             tool: b.name,
             label: l?.label ?? `Tried ${stepLabel(b)}`,
             ok: l?.ok ?? false,
+            ...(l?.needs && { needs: l.needs }),
           });
         }
       }

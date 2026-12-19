@@ -25,6 +25,35 @@
     font-family: var(--font-sans);
   }
 
+  /* Scrollbars in the studio's colors, everywhere. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #4a4e63 transparent;
+  }
+  *:hover {
+    scrollbar-color: #5f6480 transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #4a4e63;
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #6b7090;
+  }
+  html {
+    color-scheme: dark;
+  }
+
   a {
     color: var(--color-accent);
   }

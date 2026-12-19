@@ -1,6 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
-import { H3_SECTIONS, joinPromptSections, type Shot } from '@studio/shared';
+import { H3_SECTIONS, joinPromptSections, type AssetNeed, type Shot } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { HttpError } from '../lib/http.js';
 import { projectAssetList } from '../store/projects.js';
@@ -24,12 +24,14 @@ export type ToolEnv = {
 
 export class ToolError extends Error {}
 
+type ToolOut = { result: string; label: string; needs?: AssetNeed[] };
+
 type ToolDef<S extends z.ZodType> = {
   name: string;
   description: string;
   input: S;
   /** A short line for the step list, like "Added 3 shots". */
-  run: (env: ToolEnv, input: z.infer<S>) => Promise<{ result: string; label: string }>;
+  run: (env: ToolEnv, input: z.infer<S>) => Promise<ToolOut>;
 };
 const tool = <S extends z.ZodType>(d: ToolDef<S>) => d as unknown as ToolDef<z.ZodType>;
 
@@ -60,7 +62,7 @@ function resolveRefs(db: Db, projectId: string, pictures: string[], voices: stri
       const have = assets.filter((x) => (x.kind === 'voice') === voice).map((x) => x.name);
       throw new ToolError(
         `${name} is not a ${voice ? 'voice' : 'character, place or prop'} in this project. ` +
-          `Available: ${have.join(', ') || 'none'}. Ask the filmmaker to bring it in or build it.`,
+          `Available: ${have.join(', ') || 'none'}. Call request_assets so the filmmaker can build it first.`,
       );
     }
     return { asset_id: a.asset_id, role: voice ? ('voice' as const) : ('picture' as const) };
@@ -280,7 +282,10 @@ export const TOOLS = [
       const s = findShot(env.db, env.projectId, i.shot);
       const sections = await writePromptSections(env, s, i.notes);
       const chars = joinPromptSections(sections).length;
-      const warn = chars > 7000 ? ` It is ${chars} characters, over H3's 7,000.` : '';
+      const noRefs = !s.refs.some((r) => r.role === 'picture')
+        ? ' The shot has no Picture refs: if it shows a character, place or prop that is not in the project, call request_assets.'
+        : '';
+      const warn = (chars > 7000 ? ` It is ${chars} characters, over H3's 7,000.` : '') + noRefs;
       const has = s.prompt_sections && Object.values(s.prompt_sections).some((v) => v.trim());
       if (!has) {
         patchShot(env.db, s.id, { expected_revision: s.revision, prompt_sections: sections });
@@ -301,6 +306,47 @@ export const TOOLS = [
       return {
         result: `Proposed ${p.id}: a new prompt for ${s.code} (${chars} characters).${warn}`,
         label: `Suggested a new prompt for ${s.code}`,
+      };
+    },
+  }),
+  tool({
+    name: 'request_assets',
+    description:
+      "Asks the filmmaker to build characters, places or props that shots need but the project doesn't have. Each one shows as a button that opens the asset builder with your description filled in. Call it instead of writing a prompt or picking refs that would leave an identity unlocked.",
+    input: z.object({
+      needs: z
+        .array(
+          z.object({
+            name: z.string().trim().min(1).max(200),
+            kind: z.enum(['character', 'scene', 'prop']).describe('scene means a place'),
+            description: z
+              .string()
+              .max(2000)
+              .describe(
+                'What it looks like, for the asset builder: age, build, clothes, materials, light',
+              ),
+            shots: z.array(ShotCode).max(500).default([]),
+          }),
+        )
+        .min(1)
+        .max(12),
+    }),
+    run: async (env, i) => {
+      const have = new Set(
+        projectAssetList(env.db, env.projectId).map((a) => a.name.trim().toLowerCase()),
+      );
+      const needs = i.needs.filter((n) => !have.has(n.name.trim().toLowerCase()));
+      const already = i.needs.length - needs.length;
+      if (!needs.length)
+        throw new ToolError('All of those are already in the project. Use them as refs.');
+      const n = needs.length;
+      return {
+        result:
+          `Asked the filmmaker to build ${needs.map((x) => x.name).join(', ')}. ` +
+          'Wait for them before writing prompts that depend on these.' +
+          (already ? ` ${already} named were already in the project.` : ''),
+        label: `${n} ${n === 1 ? 'asset needs' : 'assets need'} building first`,
+        needs,
       };
     },
   }),
@@ -351,7 +397,7 @@ export async function runTool(
   env: ToolEnv,
   name: string,
   input: unknown,
-): Promise<{ result: string; label: string; ok: boolean }> {
+): Promise<ToolOut & { ok: boolean }> {
   const t = TOOLS.find((x) => x.name === name);
   if (!t) return { result: `There is no tool ${name}.`, label: name, ok: false };
   const parsed = t.input.safeParse(input);

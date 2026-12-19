@@ -24,7 +24,7 @@ export function TopBar({ project }: { project?: string }) {
     'inline-flex min-h-11 items-center px-3 text-sm font-medium text-muted no-underline hover:text-ink';
 
   return (
-    <header className="flex min-h-14 flex-wrap items-center gap-x-7 gap-y-1 border-b border-line bg-ground px-6">
+    <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center gap-x-7 gap-y-1 border-b border-line bg-ground px-6">
       <Link
         to="/"
         className="inline-flex min-h-11 items-center gap-2.5 text-[15px] font-semibold text-ink no-underline"

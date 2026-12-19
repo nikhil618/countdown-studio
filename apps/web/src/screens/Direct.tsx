@@ -7,13 +7,15 @@ import {
   modelsFor,
   type ChatEvent,
   type ChatStep,
+  type AssetNeed,
   type ChatTurn,
   type ProjectDetail,
   type Proposal,
   type Shot,
 } from '@studio/shared';
 import { api, streamChat } from '../api';
-import { useCurrent } from '../state';
+import { CHAT_WIDTH, useCurrent } from '../state';
+import { Markdown } from '../components/Markdown';
 import { ErrorText, VoiceIcon, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 
 const MAX_PICTURES = 9;
@@ -43,18 +45,25 @@ export function DirectScreen() {
   const d = project.data;
   const shot = d.shots.find((s) => s.id === shotByProject[projectId]) ?? d.shots[0];
   return (
-    <main className="flex min-h-0 flex-1 flex-wrap xl:h-[calc(100vh-56px)] xl:flex-nowrap">
+    <main className="flex min-h-0 flex-1 flex-wrap xl:h-[calc(100dvh-56px)] xl:flex-none xl:flex-nowrap xl:overflow-hidden">
       <Chat detail={d} shot={shot} />
-      <section aria-label="Shot" className="flex min-w-0 flex-[999_1_620px] flex-col">
-        {shot ? (
-          <ShotPane key={shot.id} detail={d} shot={shot} onPick={(id) => setShot(projectId, id)} />
-        ) : (
-          <div className="flex flex-1 items-center justify-center p-8">
-            <p className="m-0 max-w-md text-center text-[17px] text-muted">
-              No shots yet. Ask the Director to break the story into shots.
-            </p>
-          </div>
-        )}
+      <section aria-label="Shot" className="flex min-h-0 min-w-0 flex-[999_1_620px] flex-col">
+        <div className="flex min-h-0 flex-1 flex-col xl:overflow-y-auto">
+          {shot ? (
+            <ShotPane
+              key={shot.id}
+              detail={d}
+              shot={shot}
+              onPick={(id) => setShot(projectId, id)}
+            />
+          ) : (
+            <div className="flex flex-1 items-center justify-center p-8">
+              <p className="m-0 max-w-md text-center text-[17px] text-muted">
+                No shots yet. Ask the Director to break the story into shots.
+              </p>
+            </div>
+          )}
+        </div>
         <Strip detail={d} current={shot?.id} onPick={(id) => setShot(projectId, id)} />
       </section>
     </main>
@@ -82,6 +91,11 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
   const [error, setError] = useState<unknown>(null);
   const [modelOpen, setModelOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const chatWidth = useCurrent((s) => s.chatWidth);
+  const have = useMemo(
+    () => new Set(detail.assets.map((a) => a.name.trim().toLowerCase())),
+    [detail.assets],
+  );
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['chat', pid] });
@@ -137,19 +151,33 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
     },
   });
   const modelName = llm.data && modelLabel(llm.data.provider, llm.data.model);
-  const chips = shot
-    ? [
-        `Write the prompt for ${shot.code}`,
-        `Check ${shot.code} for continuity`,
-        'Plan the next shots',
-      ]
-    : ['Break the story into shots'];
+  // A shot with no Picture refs has nothing to lock its look, and the Director's last
+  // request may still be unbuilt: in both cases, building comes before writing the prompt.
+  const unbuilt = (history.data?.turns.at(-1)?.steps ?? [])
+    .flatMap((st) => st.needs ?? [])
+    .some((n) => !have.has(n.name.trim().toLowerCase()));
+  const noRefs = !!shot && (unbuilt || !shot.refs.some((r) => r.role === 'picture'));
+  const chips = !shot
+    ? ['Break the story into shots']
+    : noRefs
+      ? [`Find what ${shot.code} needs`, 'Plan the next shots']
+      : [
+          `Write the prompt for ${shot.code}`,
+          `Check ${shot.code} for continuity`,
+          'Plan the next shots',
+        ];
+  const chipText = (c: string) =>
+    shot && c === `Find what ${shot.code} needs`
+      ? `Find what ${shot.code} needs: pick refs from the project for it, and ask me to build any character, place or prop it shows that isn't in the project yet.`
+      : c;
 
   return (
     <section
       aria-label="Director chat"
-      className="flex max-w-full min-w-0 flex-[1_1_380px] flex-col border-r border-line bg-[#1b1d2c] xl:flex-[0_0_392px]"
+      style={{ '--chat-w': `${chatWidth}px` } as React.CSSProperties}
+      className="relative flex max-w-full min-w-0 flex-[1_1_380px] flex-col border-r border-line bg-[#1b1d2c] xl:min-h-0 xl:flex-[0_0_var(--chat-w)]"
     >
+      <ChatResizer />
       <div className="relative flex items-center justify-between gap-3 border-b border-line px-5 py-3">
         <h2 className="m-0 text-[15px] font-medium">Director</h2>
         <button
@@ -185,7 +213,7 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
 
       <div
         ref={scroller}
-        className="flex min-h-[360px] flex-[1_1_0] flex-col gap-5 overflow-y-auto p-5"
+        className="flex min-h-[360px] flex-[1_1_0] flex-col gap-5 overflow-y-auto p-5 xl:min-h-0"
         aria-live="polite"
       >
         {history.data?.turns.length === 0 && !live && (
@@ -195,11 +223,12 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
           </p>
         )}
         {history.data?.turns.map((t) => (
-          <Turn key={t.turn_id} turn={t} pid={pid} />
+          <Turn key={t.turn_id} turn={t} pid={pid} have={have} onSend={live ? undefined : send} />
         ))}
         {live && (
           <Turn
             pid={pid}
+            have={have}
             live
             turn={{
               turn_id: 'live',
@@ -224,12 +253,20 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
               <button
                 key={c}
                 type="button"
-                onClick={() => send(c)}
+                onClick={() => send(chipText(c))}
                 className="min-h-9 rounded-lg border border-line px-3 text-[13px] text-[#cfd3e5]"
               >
                 {c}
               </button>
             ))}
+          {!live && noRefs && (
+            <Link
+              to="/library/build"
+              className="inline-flex min-h-9 items-center rounded-lg border border-line px-3 text-[13px] text-[#cfd3e5] no-underline"
+            >
+              Build a character or prop
+            </Link>
+          )}
         </div>
         <div className="flex flex-col gap-1 rounded-[14px] border border-[#75798c] bg-ground px-3.5 pt-3 pb-2">
           <label htmlFor="say" className="text-[13px] text-muted">
@@ -276,7 +313,68 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
   );
 }
 
-function Turn({ turn, pid, live }: { turn: ChatTurn; pid: string; live?: boolean }) {
+/** Drag (or use the arrow keys on) the chat's right edge to resize it on wide screens. */
+function ChatResizer() {
+  const { chatWidth, setChatWidth } = useCurrent();
+  const drag = useRef<{ x: number; w: number } | null>(null);
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the Director chat"
+      aria-valuemin={CHAT_WIDTH.min}
+      aria-valuemax={CHAT_WIDTH.max}
+      aria-valuenow={chatWidth}
+      tabIndex={0}
+      title="Drag to resize. Double-click to reset."
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { x: e.clientX, w: chatWidth };
+      }}
+      onPointerMove={(e) => {
+        if (drag.current) setChatWidth(drag.current.w + e.clientX - drag.current.x);
+      }}
+      onPointerUp={() => (drag.current = null)}
+      onPointerCancel={() => (drag.current = null)}
+      onDoubleClick={() => setChatWidth(CHAT_WIDTH.initial)}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 64 : 16;
+        const next =
+          e.key === 'ArrowLeft'
+            ? chatWidth - step
+            : e.key === 'ArrowRight'
+              ? chatWidth + step
+              : e.key === 'Home'
+                ? CHAT_WIDTH.min
+                : e.key === 'End'
+                  ? CHAT_WIDTH.max
+                  : null;
+        if (next === null) return;
+        e.preventDefault();
+        setChatWidth(next);
+      }}
+      className="group absolute top-0 -right-[7px] bottom-0 z-20 hidden w-3.5 cursor-col-resize touch-none outline-none xl:block"
+    >
+      <span className="mx-auto block h-full w-0.5 bg-transparent transition-colors group-hover:bg-accent-strong group-focus-visible:bg-accent group-active:bg-accent" />
+    </div>
+  );
+}
+
+function Turn({
+  turn,
+  pid,
+  live,
+  have,
+  onSend,
+}: {
+  turn: ChatTurn;
+  pid: string;
+  live?: boolean;
+  have: Set<string>;
+  onSend?: (text: string) => void;
+}) {
+  const needs = turn.steps.flatMap((s) => s.needs ?? []);
   return (
     <div className={`flex flex-col gap-2.5 ${turn.compacted ? 'opacity-60' : ''}`}>
       {turn.user && (
@@ -294,13 +392,98 @@ function Turn({ turn, pid, live }: { turn: ChatTurn; pid: string; live?: boolean
           ))}
         </p>
       )}
-      {(turn.reply || live) && (
-        <p className="m-0 whitespace-pre-wrap">{turn.reply || (live ? 'Thinking…' : '')}</p>
+      {turn.reply ? (
+        <Markdown text={turn.reply} />
+      ) : (
+        live && <p className="m-0 text-muted">Thinking…</p>
       )}
+      {needs.length > 0 && <NeedsCard needs={needs} have={have} onSend={onSend} />}
       {turn.proposals.map((p) => (
         <ProposalCard key={p.id} p={p} pid={pid} />
       ))}
       {turn.note && <p className="m-0 text-sm text-warn">{turn.note}</p>}
+    </div>
+  );
+}
+
+const KIND_LABEL: Record<AssetNeed['kind'], string> = {
+  character: 'Character',
+  prop: 'Prop',
+  scene: 'Place',
+};
+
+/** What the Director asked to have built before it goes on, each a way into the builder. */
+function NeedsCard({
+  needs,
+  have,
+  onSend,
+}: {
+  needs: AssetNeed[];
+  have: Set<string>;
+  onSend?: (text: string) => void;
+}) {
+  const built = (n: AssetNeed) => have.has(n.name.trim().toLowerCase());
+  const left = needs.filter((n) => !built(n)).length;
+  const shots = [...new Set(needs.flatMap((n) => n.shots))];
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-warn/45 bg-[#272431] p-3.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm font-medium">
+          {left ? 'Build these first' : 'Everything is built'}
+        </span>
+        <span className={`text-[13px] ${left ? 'text-warn' : 'text-accent'}`}>
+          {left ? `${left} of ${needs.length} to build` : 'Ready for refs'}
+        </span>
+      </div>
+      <p className="m-0 text-[13px] text-muted">
+        {left
+          ? 'These aren’t in the project yet. H3 needs them as Picture refs to keep them the same in every shot. Each button opens the builder with the Director’s description ready to send.'
+          : 'They’re in the project now, so the Director can use them as refs.'}
+      </p>
+      <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+        {needs.map((n) => (
+          <li key={`${n.kind}:${n.name}`} className="flex flex-col gap-1.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-sm">
+                {n.name}{' '}
+                <span className="text-[13px] text-faint">
+                  {KIND_LABEL[n.kind]}
+                  {n.shots.length ? `, ${n.shots.join(', ')}` : ''}
+                </span>
+              </span>
+              {built(n) ? (
+                <span className="shrink-0 text-[13px] text-accent">✓ Built</span>
+              ) : (
+                <Link
+                  to="/library/build"
+                  search={{ kind: n.kind, name: n.name, about: n.description }}
+                  className={`${btnQuiet} min-h-9 shrink-0`}
+                >
+                  Build {n.name}
+                </Link>
+              )}
+            </div>
+            {n.description && !built(n) && (
+              <p className="m-0 text-[13px] text-muted">{n.description}</p>
+            )}
+          </li>
+        ))}
+      </ul>
+      {!left && onSend && (
+        <div>
+          <button
+            type="button"
+            className={btnQuiet}
+            onClick={() =>
+              onSend(
+                `${needs.map((n) => n.name).join(', ')} ${needs.length === 1 ? 'is' : 'are'} built. Pick the refs${shots.length ? ` for ${shots.join(', ')}` : ''} and write the prompt${shots.length > 1 ? 's' : ''}.`,
+              )
+            }
+          >
+            Pick refs and write the prompt
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -503,7 +686,7 @@ function ShotPane({
             </button>
           </div>
         </div>
-        <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#262837]">
+        <div className="relative aspect-video w-full max-w-[calc(38dvh*16/9)] overflow-hidden rounded-lg bg-[#262837]">
           {clip ? (
             <video
               key={clip.url}
@@ -529,7 +712,7 @@ function ShotPane({
           </label>
           <textarea
             id="happens"
-            rows={3}
+            rows={2}
             value={desc}
             onChange={(e) => setDesc(e.target.value)}
             onBlur={() => desc !== shot.description && save.mutate(desc)}
@@ -683,7 +866,7 @@ function Strip({
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['batch', detail.project.id] }),
   });
   return (
-    <div className="flex flex-col gap-2.5 border-t border-line bg-[#1b1d2c] pt-3 pb-3.5">
+    <div className="flex shrink-0 flex-col gap-2.5 border-t border-line bg-[#1b1d2c] pt-3 pb-3.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-6">
         <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
           <h2 className="m-0 text-[15px] font-medium">{detail.project.name}</h2>

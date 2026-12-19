@@ -177,10 +177,22 @@ export const Proposal = z.object({
 });
 export type Proposal = z.infer<typeof Proposal>;
 
+/** Something a shot needs that the project doesn't have yet, so it must be built first. */
+export const AssetNeed = z.object({
+  name: z.string(),
+  kind: z.enum(['character', 'scene', 'prop']),
+  description: z.string(),
+  /** The shots that need it, by code. */
+  shots: z.array(z.string()).default([]),
+});
+export type AssetNeed = z.infer<typeof AssetNeed>;
+
 export const ChatStep = z.object({
   tool: z.string(),
   label: z.string(),
   ok: z.boolean(),
+  /** Set by request_assets: what to build before the shot can go on. */
+  needs: z.array(AssetNeed).optional(),
 });
 export type ChatStep = z.infer<typeof ChatStep>;
 

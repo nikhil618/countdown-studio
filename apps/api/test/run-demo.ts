@@ -91,6 +91,36 @@ const fake = fakeLlm(async (p) => {
       ],
     };
   }
+  if (last.includes('Find what'))
+    return {
+      content: [
+        tu(`t${++n}`, 'request_assets', {
+          needs: [
+            {
+              name: 'The sewer thing',
+              kind: 'character',
+              description: 'Long grey arm, three hooked claws, two red eyes in the dark',
+              shots: ['S1-C1', 'S1-C2'],
+            },
+            {
+              name: 'Pharmacy bag',
+              kind: 'prop',
+              description: 'Small white paper bag, green cross, rain-soaked',
+              shots: ['S1-C2'],
+            },
+          ],
+        }),
+      ],
+    };
+  if (last.includes('Asked the filmmaker'))
+    return {
+      content: [
+        {
+          type: 'text',
+          text: 'S1-C1 needs two things the project **doesn’t have yet**:\n\n1. **The sewer thing**, so its claws match in every shot\n2. **Pharmacy bag**, the bag Kai carries\n\nBuild them and I’ll pick the refs and write the prompt.',
+        },
+      ],
+    };
   if (last.includes('tool_result')) {
     if (last.includes('Added'))
       return { content: [tu(`t${++n}`, 'write_prompt', { shot: 'S1-C1' })] };
