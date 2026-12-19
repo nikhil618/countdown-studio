@@ -17,6 +17,17 @@ export const WorkflowCheck = z.object({
 });
 export type WorkflowCheck = z.infer<typeof WorkflowCheck>;
 
+/** Memory and ComfyUI start-up settings a pod reported at its last full check. */
+export const PodMemory = z.object({
+  vram_total_gb: z.number().nullable(),
+  ram_total_gb: z.number().nullable(),
+  /** ComfyUI's command-line flags (from /system_stats). */
+  flags: z.array(z.string()),
+  /** Settings that make models reload between jobs, and what to change. */
+  warnings: z.array(z.string()),
+});
+export type PodMemory = z.infer<typeof PodMemory>;
+
 export const Pod = z.object({
   id: z.string(),
   name: z.string(),
@@ -36,6 +47,8 @@ export const Pod = z.object({
   active_jobs: z.number().int(),
   /** Result of the last workflow check (POST /pods/:id/check). */
   checks: z.array(WorkflowCheck).nullable(),
+  /** From the last full check: memory and settings that keep models loaded, or not. */
+  memory: PodMemory.nullable(),
   /** Pictures and voices already uploaded to this pod (sent once, then reused). */
   files_cached: z.number().int(),
   /** When the pod stopped answering; null while it answers. */

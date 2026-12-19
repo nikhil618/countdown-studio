@@ -23,6 +23,7 @@ const pod = (id: string, name: string, extra: object = {}) => ({
   gpu: 'RTX 5090',
   active_jobs: 0,
   checks: [],
+  memory: null,
   files_cached: 3,
   down_since: null,
   created_at: t,

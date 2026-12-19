@@ -30,6 +30,7 @@ const pod = {
   gpu: null,
   active_jobs: 0,
   checks: null,
+  memory: null,
   files_cached: 0,
   down_since: null,
   created_at: t,
@@ -147,6 +148,33 @@ describe('Settings screen', () => {
     const tip = screen.getByRole('button', { name: 'Licence note for shot video' });
     expect(tip).toHaveAccessibleDescription(/MiniMax H3 license/);
     expect(screen.getAllByRole('button', { name: /Licence note/ })).toHaveLength(1);
+  });
+});
+
+describe('Pod memory', () => {
+  it('lists settings that unload models after a check', async () => {
+    serve({
+      ...routes,
+      '/api/pods': [
+        {
+          ...pod,
+          state: 'ready',
+          password_set: true,
+          last_error: null,
+          gpu: 'NVIDIA GeForce RTX 5090',
+          memory: {
+            vram_total_gb: 32,
+            ram_total_gb: 32,
+            flags: ['--disable-smart-memory'],
+            warnings: ['ComfyUI is started with --disable-smart-memory.'],
+          },
+        },
+      ],
+    });
+    open('/settings');
+    const list = await screen.findByRole('list', { name: /Settings that unload models/ });
+    expect(list).toHaveTextContent('--disable-smart-memory');
+    expect(screen.getByText(/RTX 5090 \(32 GB VRAM, 32 GB RAM\)/)).toBeInTheDocument();
   });
 });
 

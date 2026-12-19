@@ -132,6 +132,8 @@ export const pods = sqliteTable('pods', {
   lastCheckedAt: text('last_checked_at'),
   gpu: text('gpu'),
   checks: text('checks', { mode: 'json' }).$type<unknown[] | null>(),
+  /** Memory and ComfyUI flags from the last full check (PodMemory). */
+  memory: text('memory', { mode: 'json' }).$type<unknown | null>(),
   /** When the pod stopped answering (null while it answers). */
   downSince: text('down_since'),
   createdAt: text('created_at').notNull(),
