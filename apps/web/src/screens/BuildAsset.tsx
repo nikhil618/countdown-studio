@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
   BUILD_VIEWS,
   type AssetBuild,
@@ -10,6 +10,7 @@ import {
 } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
+import type { BuildSearch } from '../router';
 import { DebugPrompts } from '../components/DebugPrompts';
 import { ChatResizer } from '../components/ChatResizer';
 import {
@@ -33,17 +34,19 @@ const HINT: Record<BuildKind, string> = {
 };
 const RING = 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]';
 
+/** A build nothing has been said or made in yet: a blank page to reuse instead of piling up. */
+const blankBuild = (x: AssetBuild) =>
+  !x.saved_asset_id && !x.edit_asset_id && !x.rounds.length && !x.chat.some((m) => m.you);
+
 export function BuildAssetScreen() {
   const { projectId } = useCurrent();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   // The Director's "Build this" buttons open here with the kind, name and look filled in.
-  const ask = useSearch({ strict: false });
-  const [buildId, setBuildId] = useState<string | null>(ask.build ?? null);
-  const [kind, setKind] = useState<BuildKind>(ask.kind ?? 'character');
+  const ask = useSearch({ strict: false }) as BuildSearch;
+  const buildId = ask.build ?? null;
   // Nothing is made until they press Send, so the Director's look is only a draft.
-  const [asked, setAsked] = useState<string | null>(() =>
-    ask.about ? (ask.name ? `${ask.name}: ${ask.about}` : ask.about) : null,
-  );
+  const asked = ask.about ? (ask.name ? `${ask.name}: ${ask.about}` : ask.about) : null;
   const project = useQuery({
     queryKey: ['project', projectId],
     queryFn: () => api.project(projectId!),
@@ -51,34 +54,79 @@ export function BuildAssetScreen() {
     retry: false,
   });
   const pid = project.data?.project.id;
-  const recent = useQuery({ queryKey: ['builds', pid ?? ''], queryFn: () => api.builds(pid) });
+  const projectSettled = !projectId || project.isFetched;
+  const recent = useQuery({
+    queryKey: ['builds', pid ?? ''],
+    queryFn: () => api.builds(pid),
+    enabled: projectSettled,
+  });
+  const chats = useQuery({
+    queryKey: ['conversations', pid],
+    queryFn: () => api.conversations(pid!),
+    enabled: !!pid,
+  });
   const build = useQuery({
     queryKey: ['build', buildId],
     queryFn: () => api.build(buildId!),
     enabled: !!buildId,
     refetchInterval: (q) => (making(q.state.data) ? 2000 : false),
   });
+  // The build goes in the address, so Back, refresh and links all come back to this chat.
+  const show = (id: string, replace = true) =>
+    void navigate({
+      to: '/library/build',
+      search: {
+        build: id,
+        ...(asked && { about: ask.about, name: ask.name }),
+        ...(ask.from && { from: ask.from }),
+      },
+      replace,
+    });
   const start = useMutation({
-    mutationFn: (a: { kind: BuildKind; name?: string }) =>
-      api.createBuild({ kind: a.kind, project_id: pid, name: a.name }),
-    onSuccess: (b) => {
+    mutationFn: async (a: {
+      kind: BuildKind;
+      name?: string;
+      reuse?: AssetBuild;
+      fresh?: boolean;
+    }) =>
+      a.reuse
+        ? a.reuse.kind === a.kind && (!a.name || a.reuse.name === a.name)
+          ? a.reuse
+          : api.patchBuild(a.reuse.id, { kind: a.kind, ...(a.name && { name: a.name }) })
+        : api.createBuild({ kind: a.kind, project_id: pid, name: a.name }),
+    onSuccess: (b, a) => {
       qc.setQueryData(['build', b.id], b);
-      setBuildId(b.id);
+      void qc.invalidateQueries({ queryKey: ['builds'] });
+      show(b.id, !a.fresh);
     },
   });
-  // Start a build as soon as the screen opens.
+  // With no build in the address, reopen where they left off instead of starting over.
   const started = useRef(false);
   useEffect(() => {
-    if (!buildId && !started.current && recent.isFetched) {
-      started.current = true;
-      start.mutate({ kind, name: ask.name });
-    }
-  }, [buildId, recent.isFetched, kind, start, ask.name]);
+    if (buildId || started.current || !recent.isFetched || (pid && !chats.isFetched)) return;
+    started.current = true;
+    const archived = new Set(
+      (chats.data?.conversations ?? []).filter((c) => c.archived).map((c) => c.build_id),
+    );
+    const open = (recent.data ?? []).filter((x) => !x.saved_asset_id && !archived.has(x.id));
+    const blank = open.find(blankBuild);
+    const kind = ask.kind ?? 'character';
+    let target: AssetBuild | undefined;
+    if (ask.name) {
+      const want = ask.name.trim().toLowerCase();
+      target = open.find(
+        (x) => x.name.trim().toLowerCase() === want && (!ask.kind || x.kind === ask.kind),
+      );
+    } else if (!ask.fresh && !ask.kind) target = open[0];
+    if (target) show(target.id);
+    else start.mutate({ kind, name: ask.name, reuse: blank });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buildId, recent.isFetched, chats.isFetched, pid]);
 
   const b = build.data;
-  const unsaved = (recent.data ?? []).filter(
-    (x) => !x.saved_asset_id && x.id !== buildId && x.rounds.length,
-  );
+  const others = (chats.data?.conversations ?? []).filter(
+    (c) => c.type === 'build' && c.build_id !== buildId && !c.archived,
+  ).length;
 
   return (
     <main className="flex min-h-0 flex-1 flex-wrap xl:h-[calc(100vh-56px)] xl:flex-nowrap">
@@ -88,13 +136,13 @@ export function BuildAssetScreen() {
           b={b}
           projectName={project.data?.project.name}
           initialDraft={b.rounds.length || b.chat.some((m) => m.you) ? '' : (asked ?? '')}
-          onKind={(k) => {
-            setKind(k);
-            setAsked(null);
-            start.mutate({ kind: k });
-          }}
-          resume={unsaved}
-          onResume={setBuildId}
+          from={ask.from}
+          others={others}
+          onKind={(k) =>
+            start.mutate({ kind: k, reuse: blankBuild(b) ? b : undefined, fresh: !blankBuild(b) })
+          }
+          onNew={() => start.mutate({ kind: b.kind, fresh: true })}
+          starting={start.isPending}
         />
       ) : (
         <div className="flex-1 p-8 text-muted">
@@ -110,6 +158,58 @@ const making = (b?: AssetBuild) =>
   [...b.rounds.flatMap((r) => r.options), ...b.views].some(
     (p) => p.status === 'making' || p.status === 'waiting',
   );
+
+type QueueRow = {
+  key: string;
+  name: string;
+  sub: string;
+  state: string;
+  dot: string;
+  tone: string;
+  pending: boolean;
+  failed: boolean;
+  /** The round whose chat message sent it; null for views. */
+  round: number | null;
+};
+
+/** Every render this build sent, newest first: each round of options, then each view. */
+export function queueOf(b: AssetBuild): QueueRow[] {
+  const row = (key: string, name: string, pics: BuildPicture[], round: number | null): QueueRow => {
+    const waiting = pics.find((p) => p.status === 'waiting');
+    const making = pics.some((p) => p.status === 'making');
+    const failed = pics.filter((p) => p.status === 'failed').length;
+    const pending = making || !!waiting;
+    const state = making
+      ? 'Rendering'
+      : waiting
+        ? 'Waiting'
+        : failed === pics.length
+          ? 'Failed'
+          : 'Done';
+    return {
+      key,
+      name,
+      round,
+      pending,
+      failed: state === 'Failed',
+      sub: pending
+        ? (waiting?.waiting_for ?? `${b.kind[0]!.toUpperCase()}${b.kind.slice(1)} workflow`)
+        : failed && state !== 'Failed'
+          ? `${pics.length - failed} of ${pics.length} came back`
+          : `${b.kind[0]!.toUpperCase()}${b.kind.slice(1)} workflow`,
+      state,
+      dot: pending ? '#f2c94c' : state === 'Failed' ? '#eb8c7f' : '#6fcf97',
+      tone: pending ? '#f2c94c' : state === 'Failed' ? '#eb8c7f' : '#cfd3e5',
+    };
+  };
+  const rows = [
+    ...b.rounds.map((r, i) =>
+      row(`r${i}`, `${r.options.length} options${i ? `: ${r.note}` : ''}`, r.options, i),
+    ),
+    ...b.views.map((v) => row(`v${v.name}`, `${v.name} view`, [v], null)),
+  ];
+  return rows.reverse();
+}
 
 function Picture({ p, label }: { p: BuildPicture; label: string }) {
   return (
@@ -139,15 +239,20 @@ function Builder({
   projectName,
   initialDraft,
   onKind,
-  resume,
-  onResume,
+  onNew,
+  starting,
+  from,
+  others,
 }: {
   b: AssetBuild;
   projectName?: string;
   initialDraft: string;
   onKind: (k: BuildKind) => void;
-  resume: AssetBuild[];
-  onResume: (id: string) => void;
+  onNew: () => void;
+  starting: boolean;
+  from?: 'direct';
+  /** Other builds in this project, to point to Chats. */
+  others: number;
 }) {
   const qc = useQueryClient();
   const set = (x: AssetBuild) => qc.setQueryData(['build', b.id], x);
@@ -159,6 +264,24 @@ function Builder({
   const [words, setWords] = useState(b.exact_words);
   const [also, setAlso] = useState(true);
   const chat = useRef<HTMLDivElement>(null);
+  const [tab, setTab] = useState<'chat' | 'queue'>('chat');
+  const queue = queueOf(b);
+  const pendingCount = queue.filter((q) => q.pending).length;
+  const failedCount = queue.filter((q) => q.failed).length;
+  /** The option number picked in a round, or 0. */
+  const pickIn = (r: number) =>
+    (b.rounds[r]?.options.findIndex((o) => o.job_id === pick) ?? -1) + 1;
+  // A queued render opens the chat message that sent it.
+  const openInChat = (r: number | null) => {
+    setTab('chat');
+    if (r !== null) setRound(r);
+    requestAnimationFrame(() => {
+      const el = chat.current;
+      if (!el) return;
+      const at = r === null ? null : el.querySelector<HTMLElement>(`[data-round="${r}"]`);
+      el.scrollTop = at ? at.offsetTop - el.offsetTop - 12 : el.scrollHeight;
+    });
+  };
   // Follow the newest round, and words the Director sets, as they arrive.
   const [seen, setSeen] = useState({ rounds: b.rounds.length, words: b.exact_words });
   if (seen.rounds !== b.rounds.length || seen.words !== b.exact_words) {
@@ -240,13 +363,82 @@ function Builder({
         <ChatResizer />
         <div className="flex min-h-[68px] items-center justify-between gap-3 border-b border-line px-5 py-3">
           <h2 className="m-0 text-[15px] font-medium">Director</h2>
-          <Link to="/library" className="text-[13px] no-underline">
-            Back to the library
-          </Link>
+          <div
+            role="group"
+            aria-label="Director panel"
+            className="flex rounded-[10px] bg-[#232532] p-[3px]"
+          >
+            {(
+              [
+                ['chat', 'Chat'],
+                ['queue', pendingCount ? `Queue, ${pendingCount}` : 'Queue'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={tab === k}
+                onClick={() => setTab(k)}
+                className={`inline-flex min-h-[38px] items-center gap-[7px] rounded-lg px-3.5 text-[13px] font-medium ${tab === k ? 'bg-[#423a6a] text-ink' : 'text-muted'}`}
+              >
+                {k === 'queue' && pendingCount > 0 && (
+                  <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#f2c94c]" />
+                )}
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
+        {tab === 'queue' && (
+          <div className="flex min-h-[360px] flex-[1_1_0] flex-col gap-1 overflow-y-auto px-5 pt-4 pb-5">
+            <p aria-live="polite" className="m-0 mb-2 text-[13px] text-muted">
+              {queue.length
+                ? `${pendingCount ? `${pendingCount} rendering or waiting, ` : ''}${queue.length - pendingCount - failedCount} done${failedCount ? `, ${failedCount} failed` : ''}. Newest first.`
+                : ''}
+            </p>
+            {queue.map((q) => (
+              <button
+                key={q.key}
+                type="button"
+                onClick={() => openInChat(q.round)}
+                className="flex min-h-14 items-center gap-3 border-b border-[rgba(233,233,237,0.1)] py-1.5 text-left"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 flex-none rounded-full"
+                  style={{ background: q.dot }}
+                />
+                <span className="min-w-0 flex-1 text-sm leading-snug">
+                  {q.name}
+                  <br />
+                  <span className="text-[13px] text-muted">{q.sub}</span>
+                </span>
+                <span className="flex-none text-[13px]" style={{ color: q.tone }}>
+                  {q.state}
+                </span>
+              </button>
+            ))}
+            {!queue.length && (
+              <p className="m-0 text-sm text-muted">
+                Nothing queued yet. Describe what you want in the chat and the Director sends it to
+                a pod.
+              </p>
+            )}
+            {queue.length > 0 && (
+              <Link
+                to="/render"
+                search={{ view: 'queue', type: b.kind }}
+                className="mt-3 text-[13px]"
+              >
+                See every job in Render, Queue
+              </Link>
+            )}
+          </div>
+        )}
         <div
           ref={chat}
           aria-live="polite"
+          hidden={tab !== 'chat'}
           className="flex min-h-[360px] flex-[1_1_0] flex-col gap-5 overflow-y-auto p-5"
         >
           {b.chat.map((m, i) =>
@@ -258,20 +450,43 @@ function Builder({
                 <SentAttachments files={m.attachments ?? []} />
               </div>
             ) : m.round !== undefined ? (
-              <button
+              <div
                 key={i}
-                type="button"
-                onClick={() => setRound(m.round!)}
-                aria-pressed={round === m.round}
-                className={`grid grid-cols-4 gap-1.5 rounded-lg border border-line bg-[#232532] p-3 ${round === m.round ? 'border-accent-strong' : ''}`}
-                aria-label={`Show round ${m.round + 1}`}
+                data-round={m.round}
+                className={`flex flex-col gap-2.5 rounded-lg border bg-[#232532] p-3 ${round === m.round ? 'border-accent-strong' : 'border-line'}`}
               >
-                {b.rounds[m.round]?.options.map((o) => (
-                  <span key={o.job_id} className="block h-12 overflow-hidden rounded bg-[#262837]">
-                    {o.url && <img src={o.url} alt="" className="h-full w-full object-cover" />}
-                  </span>
-                ))}
-              </button>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {b.rounds[m.round]?.options.map((o, j) => (
+                    <button
+                      key={o.job_id}
+                      type="button"
+                      aria-pressed={pick === o.job_id}
+                      aria-label={`Option ${j + 1} of round ${m.round! + 1}`}
+                      onClick={() => {
+                        setRound(m.round!);
+                        if (o.status === 'ready' && !b.look) setPick(o.job_id);
+                      }}
+                      className={`block h-12 overflow-hidden rounded bg-[#262837] ${pick === o.job_id ? RING : ''}`}
+                    >
+                      {o.url && <img src={o.url} alt="" className="h-full w-full object-cover" />}
+                    </button>
+                  ))}
+                </div>
+                {m.round === b.rounds.length - 1 && !b.look && (
+                  <div>
+                    <button
+                      type="button"
+                      className={btnQuiet}
+                      disabled={!pickIn(m.round) || look.isPending}
+                      onClick={() => pick && look.mutate(pick)}
+                    >
+                      {pickIn(m.round)
+                        ? `Accept option ${pickIn(m.round)}`
+                        : 'Pick an option first'}
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <p key={i} className="m-0 whitespace-pre-wrap">
                 {m.text}
@@ -332,19 +547,31 @@ function Builder({
       >
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <h1 className="m-0 text-2xl font-medium tracking-tight">{name || `New ${what}`}</h1>
-          <div role="group" aria-label="What are you building?" className="flex gap-2">
-            {KINDS.map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={k === b.kind}
-                disabled={k !== b.kind && (b.rounds.length > 0 || !!b.edit_asset_id)}
-                onClick={() => k !== b.kind && onKind(k)}
-                className={`min-h-11 rounded-lg border px-3.5 text-sm disabled:opacity-45 ${k === b.kind ? 'border-accent-strong bg-[#423a6a]' : 'border-line'}`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className={btnLink}
+              disabled={starting || blankBuild(b)}
+              onClick={onNew}
+            >
+              New build
+            </button>
+            <div role="group" aria-label="What are you building?" className="flex gap-2">
+              {KINDS.map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={k === b.kind}
+                  disabled={
+                    starting || (k !== b.kind && (b.rounds.length > 0 || !!b.edit_asset_id))
+                  }
+                  onClick={() => k !== b.kind && onKind(k)}
+                  className={`min-h-11 rounded-lg border px-3.5 text-sm disabled:opacity-45 ${k === b.kind ? 'border-accent-strong bg-[#423a6a]' : 'border-line'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
         <p aria-live="polite" className="m-0 text-[#cfd3e5]">
@@ -355,19 +582,10 @@ function Builder({
             <p className="m-0 max-w-[420px] text-center text-[17px] text-[#cfd3e5]">
               Describe the {what} in the chat. Four options show up here.
             </p>
-            {resume.length > 0 && (
-              <div className="flex flex-wrap justify-center gap-2">
-                {resume.slice(0, 4).map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    className={btnLink}
-                    onClick={() => onResume(r.id)}
-                  >
-                    Go back to {r.name || `the ${r.kind}`}
-                  </button>
-                ))}
-              </div>
+            {others > 0 && (
+              <Link to="/chats" search={{ kind: what }} className="text-[15px]">
+                Your other builds are in Chats
+              </Link>
             )}
           </div>
         )}
@@ -562,6 +780,11 @@ function Builder({
               <Link to="/library" className={btnPrimary}>
                 Open the library
               </Link>
+              {from === 'direct' && (
+                <Link to="/direct" className={btnQuiet}>
+                  Back to Direct
+                </Link>
+              )}
             </>
           ) : (
             <>

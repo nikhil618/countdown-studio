@@ -299,6 +299,12 @@ function AssetPanel(props: {
 }) {
   const { kind, id, projectId, projectName, pinned, onChanged } = props;
   const asset = useQuery({ queryKey: ['asset', id], queryFn: () => api.asset(kind, id) });
+  // The build chats that made it, newest first.
+  const made = useQuery({
+    queryKey: ['builds-for', id],
+    queryFn: () => api.builds(undefined, id),
+    enabled: kind === 'character' || kind === 'prop' || kind === 'scene',
+  });
   const [words, setWords] = useState<string>();
   const [name, setName] = useState<string>();
   const a = asset.data;
@@ -463,6 +469,15 @@ function AssetPanel(props: {
           </span>
         )}
       </div>
+      {(made.data?.length ?? 0) > 0 && (
+        <p className="m-0 flex flex-wrap items-center gap-x-3 text-[13px] text-muted">
+          How it was made:
+          <Link to="/library/build" search={{ build: made.data![0]!.id }}>
+            Open the build chat
+          </Link>
+          {made.data!.length > 1 && <span>({made.data!.length} builds, newest first)</span>}
+        </p>
+      )}
       {a.versions.length > 1 && (
         <p className="m-0 text-[13px] text-muted">
           {a.versions.length} versions kept. Projects keep the version they started with until you

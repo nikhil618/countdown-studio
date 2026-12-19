@@ -12,13 +12,36 @@ import { DirectScreen } from './screens/Direct';
 import { BuildAssetScreen } from './screens/BuildAsset';
 import { TakesScreen } from './screens/Takes';
 import { RenderScreen } from './screens/Render';
+import { ChatsScreen } from './screens/Chats';
 import { BuildKind, JobGroup, JobType, PromptPurpose } from '@studio/shared';
 import { api } from './api';
 import { useCurrent } from './state';
 import { useLiveEvents } from './components/events';
 import { CrashScreen, OfflineBanner, Toasts } from './components/problems';
 
-export type BuildSearch = { kind?: BuildKind; name?: string; about?: string; build?: string };
+export type BuildSearch = {
+  kind?: BuildKind;
+  name?: string;
+  about?: string;
+  build?: string;
+  /** Start a new build instead of reopening the last one. */
+  fresh?: boolean;
+  /** Where the Build button was, for the way back after saving. */
+  from?: 'direct';
+};
+export type DirectSearch = { shot?: string; turn?: string };
+export type ChatsSearch = { show?: ChatsShow; kind?: ChatsKind; tag?: string; q?: string };
+export const CHATS_SHOW = [
+  'active',
+  'needs_you',
+  'working',
+  'saved',
+  'starred',
+  'archived',
+] as const;
+export type ChatsShow = (typeof CHATS_SHOW)[number];
+export const CHATS_KIND = ['director', 'character', 'prop', 'scene'] as const;
+export type ChatsKind = (typeof CHATS_KIND)[number];
 export type RenderSearch = { view?: 'queue'; group?: JobGroup; type?: JobType };
 
 function Shell() {
@@ -53,7 +76,31 @@ const routeTree = rootRoute.addChildren([
   route('/', ProjectsScreen),
   route('/projects/new', NewProjectScreen),
   route('/library', LibraryScreen),
-  route('/direct', DirectScreen),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/direct',
+    component: DirectScreen,
+    validateSearch: (s: Record<string, unknown>): DirectSearch => ({
+      ...(typeof s.shot === 'string' && s.shot && { shot: s.shot }),
+      ...(typeof s.turn === 'string' && s.turn && { turn: s.turn }),
+    }),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/chats',
+    component: ChatsScreen,
+    validateSearch: (s: Record<string, unknown>): ChatsSearch => {
+      const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.slice(0, 200) : undefined);
+      const show = CHATS_SHOW.find((x) => x === s.show);
+      const kind = CHATS_KIND.find((x) => x === s.kind);
+      return {
+        ...(show && show !== 'active' && { show }),
+        ...(kind && { kind }),
+        ...(str(s.tag) && { tag: str(s.tag) }),
+        ...(str(s.q) && { q: str(s.q) }),
+      };
+    },
+  }),
   route('/direct/$shotId/takes', TakesScreen),
   createRoute({
     getParentRoute: () => rootRoute,
@@ -84,6 +131,8 @@ const routeTree = rootRoute.addChildren([
         ...(str(s.name) && { name: str(s.name) }),
         ...(str(s.about) && { about: str(s.about) }),
         ...(str(s.build) && { build: str(s.build) }),
+        ...((s.fresh === true || s.fresh === 'true' || s.fresh === 1) && { fresh: true }),
+        ...(s.from === 'direct' && { from: 'direct' as const }),
       };
     },
   }),

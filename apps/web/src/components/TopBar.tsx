@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { api } from '../api';
+import { useCurrent } from '../state';
 import { ProblemsButton } from './problems';
 import { Badge } from './ui';
 
 const NAV = [
   { to: '/direct', label: 'Direct' },
   { to: '/library', label: 'Library' },
+  { to: '/chats', label: 'Chats' },
   { to: '/render', label: 'Render' },
   { to: '/workflows', label: 'Workflows' },
   { to: '/prompts', label: 'Prompts' },
@@ -27,6 +29,14 @@ export function TopBar({ project }: { project?: string }) {
     refetchInterval: 3000,
   });
   const waiting = counts.data?.waiting ?? 0;
+  const projectId = useCurrent((s) => s.projectId);
+  const chats = useQuery({
+    queryKey: ['conversations', projectId],
+    queryFn: () => api.conversations(projectId!),
+    enabled: !!projectId && !!project,
+    refetchInterval: 5000,
+  });
+  const needsYou = chats.data?.needs_you ?? 0;
   const navLink =
     'inline-flex min-h-11 items-center px-3 text-sm font-medium text-muted no-underline hover:text-ink';
 
@@ -55,6 +65,11 @@ export function TopBar({ project }: { project?: string }) {
             }}
           >
             {item.label}
+            {item.to === '/chats' && needsYou > 0 && (
+              <span className="ml-1.5">
+                <Badge n={needsYou} label="need you" />
+              </span>
+            )}
             {item.to === '/render' && waiting > 0 && (
               <span className="ml-1.5">
                 <Badge n={waiting} label="waiting for a pod" />

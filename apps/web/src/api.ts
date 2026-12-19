@@ -53,6 +53,8 @@ import {
   type PromptPurpose,
   AssetBuild,
   ChatHistory,
+  ConversationList,
+  type PatchConversationBody,
   Proposal,
   Shot,
   StoryAnalysis,
@@ -316,11 +318,26 @@ export const api = {
       {},
     ),
 
-  builds: (projectId?: string) =>
+  builds: (projectId?: string, assetId?: string) => {
+    const q = new URLSearchParams({
+      ...(projectId && { project_id: projectId }),
+      ...(assetId && { asset_id: assetId }),
+    }).toString();
+    return call('GET', `/api/asset-builds${q ? `?${q}` : ''}`, z.array(AssetBuild));
+  },
+  conversations: (projectId: string) =>
+    call('GET', `/api/projects/${projectId}/conversations`, ConversationList),
+  patchConversation: (key: string, body: PatchConversationBody) =>
     call(
-      'GET',
-      `/api/asset-builds${projectId ? `?project_id=${projectId}` : ''}`,
-      z.array(AssetBuild),
+      'PATCH',
+      `/api/conversations/${encodeURIComponent(key)}`,
+      z.object({
+        key: z.string(),
+        starred: z.boolean(),
+        tags: z.array(z.string()),
+        archived: z.boolean(),
+      }),
+      body,
     ),
   build: (id: string) => call('GET', `/api/asset-builds/${id}`, AssetBuild),
   createBuild: (body: {
@@ -329,7 +346,7 @@ export const api = {
     project_id?: string;
     edit_asset_id?: string;
   }) => call('POST', '/api/asset-builds', AssetBuild, body),
-  patchBuild: (id: string, body: { name?: string; exact_words?: string }) =>
+  patchBuild: (id: string, body: { kind?: BuildKind; name?: string; exact_words?: string }) =>
     call('PATCH', `/api/asset-builds/${id}`, AssetBuild, body),
   buildMessage: (id: string, text: string, attachments: Attachment[] = []) =>
     call('POST', `/api/asset-builds/${id}/messages`, AssetBuild, { text, attachments }),
