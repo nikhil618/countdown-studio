@@ -1,14 +1,24 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
-import type {
-  AssetKind,
-  CreateProjectBody,
-  PatchProjectBody,
-  Project,
-  ProjectAsset,
-  ProjectDetail,
+import {
+  ON_POD_STATUSES,
+  type AssetKind,
+  type CreateProjectBody,
+  type PatchProjectBody,
+  type Project,
+  type ProjectAsset,
+  type ProjectDetail,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { assets, assetVersions, projectAssets, projects, shotRefs, shots } from '../db/schema.js';
+import {
+  assets,
+  assetVersions,
+  jobs,
+  problems,
+  projectAssets,
+  projects,
+  shotRefs,
+  shots,
+} from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { partsOf } from './codes.js';
@@ -149,11 +159,29 @@ export function patchProject(db: Db, id: string, body: PatchProjectBody): Projec
   return getProject(db, id);
 }
 
-/** Deletes a project and its shots. The person must type the project's name to confirm. */
+/**
+ * Deletes a project with its shots, renders, batches, chat and problems. Library assets stay.
+ * The person must type the project's name to confirm. Refused while a render is on a pod.
+ */
 export function deleteProject(db: Db, id: string, confirmation: string) {
   const cur = row(db, id);
   if (confirmation.trim() !== cur.name) throw badRequest('Type the project’s name to confirm');
-  db.delete(projects).where(eq(projects.id, id)).run();
+  const onPod = db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.projectId, id), inArray(jobs.status, ON_POD_STATUSES)))
+    .all();
+  if (onPod.length) {
+    throw conflict({
+      code: 'PROJECT_RENDERING',
+      message: `${onPod.length} render${onPod.length === 1 ? ' is' : 's are'} still on a pod. Stop the batch and wait for ${onPod.length === 1 ? 'it' : 'them'} to finish, then delete.`,
+      job_ids: onPod.map((j) => j.id),
+    });
+  }
+  db.transaction((tx) => {
+    tx.delete(problems).where(eq(problems.projectId, id)).run();
+    tx.delete(projects).where(eq(projects.id, id)).run();
+  });
 }
 
 /** Brings an asset into a project, or switches the version it pins. Defaults to the latest. */

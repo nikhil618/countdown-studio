@@ -66,6 +66,44 @@ describe('problems', () => {
     expect(await screen.findByRole('button', { name: 'Problems' })).toBeInTheDocument();
   });
 
+  it('deletes one problem, and clears all after a confirm', async () => {
+    const calls: string[] = [];
+    let items = [problem, { ...problem, id: 'prob_2', kind: 'pod_down', shot_code: null }];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        calls.push(`${method} ${url}`);
+        if (method === 'DELETE') {
+          items = items.filter((p) => !url.endsWith(p.id));
+          return new Response(null, { status: 204 });
+        }
+        if (url === '/api/problems/delete') {
+          const n = items.length;
+          items = [];
+          return Response.json({ deleted: n });
+        }
+        return Response.json({ items, unseen: items.length });
+      }),
+    );
+    mount(ProblemsButton);
+    fireEvent.click(await screen.findByRole('button', { name: 'Problems, 2 new' }));
+    const panel = screen.getByRole('dialog', { name: 'Problems' });
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'Delete Render ran too long, S1-C2' }),
+    );
+    await waitFor(() => expect(calls).toContain('DELETE /api/problems/prob_1'));
+    await waitFor(() =>
+      expect(within(panel).queryByText('Render ran too long, S1-C2')).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Clear all' }));
+    expect(calls).not.toContain('POST /api/problems/delete');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Delete all' }));
+    await waitFor(() => expect(calls).toContain('POST /api/problems/delete'));
+    expect(await within(panel).findByText(/Nothing has gone wrong/)).toBeInTheDocument();
+  });
+
   it('pops up an alert for a new problem', async () => {
     mount(Toasts);
     act(() => toastProblem(problem));

@@ -11,8 +11,9 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/index.js';
 import type { BackupService } from '../lib/backups.js';
-import { HttpError, parse } from '../lib/http.js';
+import { HttpError, notFound, parse } from '../lib/http.js';
 import {
+  deleteProblems,
   getSystemSettings,
   listProblems,
   markProblemsSeen,
@@ -54,6 +55,16 @@ export async function systemRoutes(
   app.post('/problems/seen', async (req) => {
     const b = parse(SeenBody, req.body);
     return { marked: markProblemsSeen(db, b.ids) };
+  });
+  // Clears problems: the ones named, or all of them when no ids are given.
+  app.post('/problems/delete', async (req) => {
+    const b = parse(SeenBody, req.body ?? {});
+    return { deleted: deleteProblems(db, b.ids) };
+  });
+  app.delete('/problems/:id', async (req, reply) => {
+    const { id } = parse(z.object({ id: z.string() }), req.params);
+    if (!deleteProblems(db, [id])) throw notFound('Problem');
+    return reply.status(204).send();
   });
 
   app.get('/backups', async (): Promise<Backups> => ({

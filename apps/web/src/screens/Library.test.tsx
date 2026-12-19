@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { makeRouter } from '../router';
@@ -95,5 +95,63 @@ describe('Projects screen', () => {
     expect(
       await screen.findByRole('heading', { name: 'Start your first project' }),
     ).toBeInTheDocument();
+  });
+
+  it('edits and deletes the open project', async () => {
+    const project = {
+      id: 'prj_1',
+      name: 'The Countdown',
+      story: 'Kai runs.',
+      direction: 'Rain, neon',
+      frame_shape: '16:9',
+      revision: 3,
+      created_at: '2026-12-18T00:00:00Z',
+      updated_at: '2026-12-18T00:00:00Z',
+      counts: { shots: 0, rendered: 0 },
+    };
+    const detail = { project, parts: [], shots: [], assets: [] };
+    const calls: { method: string; url: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        const body = init?.body ? JSON.parse(init.body as string) : undefined;
+        calls.push({ method, url, body });
+        if (url === '/api/projects') return Response.json([project]);
+        if (url === '/api/projects/prj_1' && method === 'GET') return Response.json(detail);
+        if (url === '/api/projects/prj_1' && method === 'PATCH')
+          return Response.json({ ...detail, project: { ...project, ...body, revision: 4 } });
+        if (url === '/api/projects/prj_1' && method === 'DELETE')
+          return new Response(null, { status: 204 });
+        return Response.json({ detail: 'Not found' }, { status: 404 });
+      }),
+    );
+    open('/');
+    await screen.findByRole('heading', { name: 'The Countdown' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    let dialog = screen.getByRole('dialog', { name: 'Edit project' });
+    const save = within(dialog).getByRole('button', { name: 'Save changes' });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Countdown' } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        url: '/api/projects/prj_1',
+        body: { expected_revision: 3, name: 'Countdown' },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    dialog = await screen.findByRole('dialog', { name: /^Delete .*\?$/ });
+    const del = within(dialog).getByRole('button', { name: 'Delete project' });
+    expect(del).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Type The Countdown to confirm'), {
+      target: { value: 'The Countdown' },
+    });
+    fireEvent.click(del);
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
   });
 });

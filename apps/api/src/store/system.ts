@@ -107,6 +107,14 @@ export function markProblemsSeen(db: Db, ids?: string[]): number {
   return r.changes;
 }
 
+/** Deletes problems: the ones named, or all of them. */
+export function deleteProblems(db: Db, ids?: string[]): number {
+  return db
+    .delete(problems)
+    .where(ids ? inArray(problems.id, ids) : undefined)
+    .run().changes;
+}
+
 export function toProblem(p: typeof problems.$inferSelect, shotCode: string | null): Problem {
   return {
     id: p.id,
