@@ -27,8 +27,9 @@ export function TopBar({ project }: { project?: string }) {
     <header className="flex min-h-14 flex-wrap items-center gap-x-7 gap-y-1 border-b border-line bg-ground px-6">
       <Link
         to="/"
-        className="inline-flex min-h-11 items-center text-[15px] font-semibold text-ink no-underline"
+        className="inline-flex min-h-11 items-center gap-2.5 text-[15px] font-semibold text-ink no-underline"
       >
+        <img src="/favicon.svg" alt="" width={28} height={28} className="shrink-0" />
         Countdown Studio
       </Link>
       {project && (
