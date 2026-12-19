@@ -69,6 +69,7 @@ Open `.env` and fill in what you have. It is git-ignored and never leaves your m
 | `LOG_DIR`               | Optional. Folder for daily log files. Default `logs` inside `DATA_DIR`               |
 | `LOG_KEEP_DAYS`         | Optional. Days of log files to keep. Default 14                                      |
 | `ANTHROPIC_API_KEY`     | Key for the Director and the other model jobs. See **Connect the cloud model**       |
+| `OPENROUTER_API_KEY`    | Instead of the Anthropic key, when the provider is OpenRouter                        |
 | `POD_1_PASSWORD`, …     | One variable per pod password or token. Any name works, for example `POD_2_PASSWORD` |
 | `BUILTIN_WORKFLOWS_DIR` | Optional. Another folder of built-in workflows                                       |
 
@@ -174,6 +175,20 @@ besides renders that leaves your computer.
 
 If the model declines a request, it is retried once on a fallback model, where the model
 supports it.
+
+#### Through OpenRouter instead
+
+The studio can reach the models through [OpenRouter](https://openrouter.ai) instead, using
+OpenRouter's Messages endpoint, which uses the same format.
+
+1. Make a key at openrouter.ai and put it in `.env` as `OPENROUTER_API_KEY=...`. Restart.
+2. In **Settings → Cloud model**, set **Provider** to OpenRouter. The model switches to
+   `anthropic/claude-opus-5.5` and the key name to `OPENROUTER_API_KEY`.
+3. Click **Test the connection**.
+
+You can type any OpenRouter model name, but prompt caching only works on Claude models, and
+other models may handle the Director's tools and thinking less well. OpenRouter doesn't have
+the automatic retry on a declined request.
 
 ### Direct a project
 
@@ -283,7 +298,7 @@ blank page.
 | Port 8790 in use                              | Set another `PORT` in `.env`                                                           |
 | Blank page after `pnpm start`                 | Run `pnpm build` first; the API serves the built web app                               |
 | `ANTHROPIC_API_KEY is not set`                | Add the key to `.env` and restart, or clear the key name to use `ant auth login`       |
-| `The API key was refused`                     | The key is wrong or revoked. Make a new one in the Anthropic Console                   |
+| `The API key was refused`                     | The key is wrong or revoked. Make a new one in the Anthropic Console (or OpenRouter)   |
 | `Choose a default … workflow`                 | Set the Character, Scene or Prop default in **Settings → Workflow defaults**           |
 | `Rendered for more than 60 minutes`           | Raise the render time limit in **Settings**, or check the pod for a stuck node         |
 | A strip says the studio isn't answering       | The API stopped. Start it again; renders on pods carry on and are picked up            |

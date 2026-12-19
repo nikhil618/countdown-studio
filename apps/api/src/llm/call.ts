@@ -18,7 +18,7 @@ const PURPOSE_LABEL: Partial<Record<PromptPurpose, string>> = {
 type Params = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 export type BetaMessage = Anthropic.Beta.Messages.BetaMessage;
 
-/** Models that take server-side refusal fallbacks (`fallbacks: 'default'`). */
+/** Anthropic models that take server-side refusal fallbacks (`fallbacks: 'default'`). */
 const FALLBACK_MODELS = new Set([
   'claude-opus-5-5',
   'claude-opus-5',
@@ -50,7 +50,8 @@ export async function callModel(
 ): Promise<BetaMessage> {
   const model = params.model ?? modelFor(ctx.settings, ctx.purpose);
   const client = ctx.llm(ctx.settings);
-  const fallback = FALLBACK_MODELS.has(model);
+  // Server-side fallbacks are an Anthropic API feature; OpenRouter does not take them.
+  const fallback = ctx.settings.provider === 'anthropic' && FALLBACK_MODELS.has(model);
   const stream = client.beta.messages.stream(
     {
       ...params,
@@ -107,7 +108,7 @@ export function describeLlmError(e: unknown): string {
   if (err?.status === 429) return 'The model is rate limited right now. Try again in a minute.';
   if (err?.status === 529 || err?.status === 503) return 'The model is overloaded. Try again soon.';
   if (err?.name === 'APIConnectionTimeoutError') return 'The model took too long to answer.';
-  if (err?.name === 'APIConnectionError') return 'Could not reach the Anthropic API.';
+  if (err?.name === 'APIConnectionError') return 'Could not reach the cloud model provider.';
   if (err?.name === 'APIUserAbortError' || err?.name === 'AbortError') return 'Stopped.';
   return err?.message ?? String(e);
 }

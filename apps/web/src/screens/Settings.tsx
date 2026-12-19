@@ -2,8 +2,12 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
-  LLM_MODELS,
   LlmEffort,
+  LlmProvider,
+  PROVIDER_DEFAULTS,
+  PROVIDER_LABEL,
+  modelLabel,
+  modelsFor,
   WorkflowPurpose,
   type LlmSettingsView,
   type Pod,
@@ -68,12 +72,17 @@ function CloudModel() {
   const test = useMutation({ mutationFn: api.testLlm });
   const s = q.data;
   const [keyEnv, setKeyEnv] = useState<string | null>(null);
+  const [model, setModel] = useState<string | null>(null);
   const put = (patch: Partial<Omit<LlmSettingsView, 'key_set'>>) => {
     test.reset();
     save.mutate(patch);
   };
-  const models = (cur: string) =>
-    LLM_MODELS.some((m) => m.id === cur) ? LLM_MODELS : [...LLM_MODELS, { id: cur, label: cur }];
+  const list = s ? modelsFor(s.provider) : [];
+  const smallModels =
+    !s || s.small_model === 'same' || list.some((m) => m.id === s.small_model)
+      ? list
+      : [...list, { id: s.small_model, label: s.small_model }];
+  const router = s?.provider === 'openrouter';
 
   return (
     <section id="llm" aria-labelledby="llm-h" className="flex flex-col gap-3.5">
@@ -93,23 +102,43 @@ function CloudModel() {
           <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4">
             <label className={lbl}>
               Provider
-              <select className={select} value={s.provider} disabled>
-                <option value="anthropic">Anthropic</option>
+              <select
+                className={select}
+                value={s.provider}
+                onChange={(e) => put({ provider: e.target.value as LlmProvider })}
+              >
+                {LlmProvider.options.map((p) => (
+                  <option key={p} value={p}>
+                    {PROVIDER_LABEL[p]}
+                  </option>
+                ))}
               </select>
             </label>
             <label className={lbl}>
               Model
-              <select
-                className={select}
-                value={s.model}
-                onChange={(e) => put({ model: e.target.value })}
-              >
-                {models(s.model).map((m) => (
+              <input
+                className={`${input} ${mono}`}
+                list="llm-models"
+                value={model ?? s.model}
+                spellCheck={false}
+                aria-describedby="llm-model-name"
+                onChange={(e) => setModel(e.target.value)}
+                onBlur={() => {
+                  const m = model?.trim();
+                  if (m && m !== s.model) put({ model: m });
+                  setModel(null);
+                }}
+              />
+              <datalist id="llm-models">
+                {list.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
                   </option>
                 ))}
-              </select>
+              </datalist>
+              <span id="llm-model-name" className="text-xs">
+                {modelLabel(s.provider, s.model)}
+              </span>
             </label>
             <label className={lbl}>
               Model for small jobs
@@ -119,7 +148,7 @@ function CloudModel() {
                 onChange={(e) => put({ small_model: e.target.value })}
               >
                 <option value="same">Same as above</option>
-                {LLM_MODELS.map((m) => (
+                {smallModels.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
                   </option>
@@ -145,7 +174,7 @@ function CloudModel() {
               <input
                 className={`${input} ${mono}`}
                 value={keyEnv ?? s.key_env}
-                placeholder="ANTHROPIC_API_KEY"
+                placeholder={PROVIDER_DEFAULTS[s.provider].key_env}
                 spellCheck={false}
                 onChange={(e) => setKeyEnv(e.target.value.toUpperCase())}
                 onBlur={() => {
@@ -171,11 +200,17 @@ function CloudModel() {
           </div>
           <p className="m-0 text-[13px] text-muted">
             {s.key_env === ''
-              ? 'No key name: the sign-in from ant auth login on this computer is used.'
+              ? router
+                ? 'OpenRouter needs a key name, for example OPENROUTER_API_KEY.'
+                : 'No key name: the sign-in from ant auth login on this computer is used.'
               : s.key_set
                 ? `${s.key_env} is set in .env.`
-                : `${s.key_env} is not set in .env yet. Add it and restart, or clear the name to use ant auth login.`}{' '}
-            If a request is declined by the model, it is retried once on a fallback model.
+                : router
+                  ? `${s.key_env} is not set in .env yet. Add your OpenRouter key there and restart.`
+                  : `${s.key_env} is not set in .env yet. Add it and restart, or clear the name to use ant auth login.`}{' '}
+            {router
+              ? 'Type any OpenRouter model name. Prompt caching works on Claude models only, and other models may handle tools and thinking less well.'
+              : 'If a request is declined by the model, it is retried once on a fallback model.'}
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <button
