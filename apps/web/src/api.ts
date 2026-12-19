@@ -41,6 +41,7 @@ import {
   type PatchPodBody,
   type SubmitShotBody,
   type TestWorkflowBody,
+  type MakeMusicBody,
   type WorkflowMapping,
   type WorkflowPurpose,
   LlmSettingsView,
@@ -181,6 +182,7 @@ export const api = {
     call('POST', `/api/workflows/${id}/duplicate`, WorkflowDetail, {}),
   useWorkflow: (id: string) => call('POST', `/api/workflows/${id}/use`, WorkflowDetail),
   deleteWorkflow: (id: string) => call('DELETE', `/api/workflows/${id}`, null),
+  makeMusic: (body: MakeMusicBody) => call('POST', '/api/music', z.array(Job), body),
   testWorkflow: (id: string, body: TestWorkflowBody) =>
     call('POST', `/api/workflows/${id}/test`, Job, body),
   previewShot: (workflowId: string, shotId: string) =>

@@ -5,17 +5,21 @@ import { AssetKind, type Asset, type CombineTagResult } from '@studio/shared';
 import type { z } from 'zod';
 import { api } from '../api';
 import { useCurrent } from '../state';
+import { MakeMusicDialog } from '../components/MakeMusic';
 import {
   Chip,
   ErrorText,
   KIND_LABEL,
   KIND_ONE,
+  MusicIcon,
   VoiceIcon,
   btnPrimary,
   btnQuiet,
   field,
   label,
 } from '../components/ui';
+
+const isAudio = (k: AssetKind) => k === 'voice' || k === 'music';
 
 function usedLine(a: Asset) {
   const n = a.used_by.length;
@@ -32,6 +36,7 @@ export function LibraryScreen() {
   const [news, setNews] = useState<string>();
   const [importTag, setImportTag] = useState('');
   const [tag, setTag] = useState<string | undefined>();
+  const [makingMusic, setMakingMusic] = useState(false);
   const tags = useQuery({ queryKey: ['library', 'tags'], queryFn: api.tags });
 
   const project = useQuery({
@@ -47,7 +52,7 @@ export function LibraryScreen() {
       (!kind || a.kind === kind) && (!onlyHere || here.has(a.id)) && (!tag || a.tags.includes(tag)),
   );
   const tagged = tag
-    ? (all.data ?? []).filter((a) => a.kind !== 'voice' && a.tags.includes(tag))
+    ? (all.data ?? []).filter((a) => !isAudio(a.kind) && a.tags.includes(tag))
     : [];
   const counts = (k?: AssetKind) => (all.data ?? []).filter((a) => !k || a.kind === k).length;
 
@@ -62,8 +67,10 @@ export function LibraryScreen() {
       const results = [];
       for (const f of files) {
         const k: AssetKind = f.type.startsWith('audio/')
-          ? 'voice'
-          : importKind === 'voice'
+          ? importKind === 'music'
+            ? 'music'
+            : 'voice'
+          : isAudio(importKind)
             ? 'character'
             : importKind;
         results.push(
@@ -150,6 +157,9 @@ export function LibraryScreen() {
                 }}
               />
             </label>
+            <button type="button" className={btnQuiet} onClick={() => setMakingMusic(true)}>
+              Make music
+            </button>
             <Link to="/library/build" className={btnPrimary}>
               Build something new
             </Link>
@@ -222,13 +232,29 @@ export function LibraryScreen() {
           />
         )}
 
+        {makingMusic && (
+          <MakeMusicDialog
+            projectId={project.data?.project.id}
+            projectName={project.data?.project.name}
+            onClose={() => setMakingMusic(false)}
+            onQueued={(n) => {
+              setMakingMusic(false);
+              setKind('music');
+              setNews(
+                `Queued ${n} track${n === 1 ? '' : 's'}. ${n === 1 ? 'It lands' : 'They land'} here when a pod finishes; follow along on Render, Queue.`,
+              );
+            }}
+          />
+        )}
         {bring.isPending && <p className="m-0 text-sm text-muted">Importing…</p>}
         {news && <p className="m-0 text-sm">{news}</p>}
         <ErrorText error={bring.error ?? all.error} />
 
         {assets.length === 0 && !all.isLoading ? (
           <p className="m-0 text-muted">
-            Nothing here yet. Import images or voice clips to start your library.
+            {kind === 'music'
+              ? 'No music yet. Make some, or import a track as Music.'
+              : 'Nothing here yet. Import images or voice clips to start your library.'}
           </p>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(min(220px,100%),1fr))] gap-4">
@@ -243,6 +269,8 @@ export function LibraryScreen() {
                 <span className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg bg-surface">
                   {a.kind === 'voice' ? (
                     <VoiceIcon />
+                  ) : a.kind === 'music' ? (
+                    <MusicIcon />
                   ) : (
                     <img src={a.latest.url} alt="" className="h-full w-full object-cover" />
                   )}
@@ -341,9 +369,9 @@ function AssetPanel(props: {
       aria-label="Selected reference"
       className="flex flex-[1_1_360px] flex-col gap-5 self-start rounded-xl border border-line p-6"
     >
-      {a.kind === 'voice' ? (
+      {isAudio(a.kind) ? (
         <div className="flex flex-col items-center gap-3 rounded-lg bg-surface p-6">
-          <VoiceIcon />
+          {a.kind === 'music' ? <MusicIcon /> : <VoiceIcon />}
           <audio controls src={a.latest.url} className="w-full" />
         </div>
       ) : (
@@ -373,6 +401,11 @@ function AssetPanel(props: {
           {KIND_ONE[a.kind]}, version {a.current_version}
         </span>
       </div>
+      {a.kind === 'music' && a.notes && (
+        <p className="m-0 max-h-48 overflow-y-auto px-1 text-[13px] whitespace-pre-wrap text-muted">
+          {a.notes}
+        </p>
+      )}
 
       {projectId && (
         <div className="flex flex-col gap-2">
@@ -411,7 +444,9 @@ function AssetPanel(props: {
           placeholder={
             a.kind === 'voice'
               ? 'For example: a calm, low voice that counts slowly'
-              : 'For example: a heavy steel trunk with dented corners'
+              : a.kind === 'music'
+                ? 'For example: the hopeful main theme'
+                : 'For example: a heavy steel trunk with dented corners'
           }
           onChange={(e) => setWords(e.target.value)}
           onBlur={() =>
@@ -447,7 +482,7 @@ function AssetPanel(props: {
           <input
             type="file"
             className="sr-only"
-            accept={a.kind === 'voice' ? 'audio/*' : 'image/png,image/jpeg,image/webp,image/gif'}
+            accept={isAudio(a.kind) ? 'audio/*' : 'image/png,image/jpeg,image/webp,image/gif'}
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = '';

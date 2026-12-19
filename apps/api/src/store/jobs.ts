@@ -19,6 +19,9 @@ import {
   RedoBody as RedoSchema,
   type SubmitShotBody,
   type TestWorkflowBody,
+  type MakeMusicBody,
+  MakeMusicBody as MakeMusicSchema,
+  purposeKind,
   SubmitShotBody as SubmitSchema,
   TestWorkflowBody as TestSchema,
   joinPromptSections,
@@ -39,9 +42,9 @@ import {
   typeCondition,
   waitingReasons,
 } from './jobmeta.js';
-import { fileUrl } from './library.js';
+import { fileUrl, importAsset } from './library.js';
 import { getShot } from './shots.js';
-import { loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
+import { globalDefaults, loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
 
 export type JobRow = typeof jobs.$inferSelect;
 type FileRef = { sha256: string; filename: string; mime: string };
@@ -465,7 +468,7 @@ export function setCut(db: Db, shotId: string, jobId: string | null): Shot {
 export function testWorkflow(db: Db, workflowId: string, input: TestWorkflowBody): Job {
   const b = TestSchema.parse(input);
   const w = loadWorkflow(db, workflowId);
-  const kind = w.purpose === 'shot_video' ? 'video' : 'image';
+  const kind = purposeKind(w.purpose);
   const problems = checkMapping(w.mapping, w.graph, kind);
   if (problems.length) {
     throw badRequest({ code: 'MAPPING_INCOMPLETE', message: problems.join('. '), problems });
@@ -484,7 +487,13 @@ export function testWorkflow(db: Db, workflowId: string, input: TestWorkflowBody
       height: size.height,
       frames: kind === 'video' ? frameCount(w.mapping, b.duration_s) : null,
       prompt: b.prompt,
-      inputs: { pictures: [], audios: [] },
+      inputs: {
+        pictures: [],
+        audios: [],
+        ...(kind === 'audio' && {
+          music: { name: 'Test', lyrics: '', duration_s: Math.round(b.duration_s) },
+        }),
+      },
       outputs: [],
       createdAt: now(),
     })
@@ -513,6 +522,20 @@ export function finishJob(
     .where(eq(jobs.id, id))
     .run();
   if (r.shotId) refreshShotStatus(db, r.shotId);
+  if (status === 'succeeded' && r.kind === 'music' && patch.outputs) {
+    try {
+      saveMusic(db, r, patch.outputs);
+    } catch (e) {
+      recordProblem(db, {
+        kind: 'job_failed',
+        message: `The track finished but could not be added to the Library: ${(e as Error).message}`,
+        jobId: id,
+        podId: r.podId,
+        projectId: r.projectId,
+        shotId: null,
+      });
+    }
+  }
   if (status === 'failed') {
     recordProblem(db, {
       kind: problem,
@@ -590,4 +613,83 @@ export function queueImageJob(
     })
     .run();
   return id;
+}
+
+/**
+ * Queues music tracks with the music workflow (the project's default unless one is given).
+ * Each finished track becomes a music asset in the Library.
+ */
+export function queueMusicJobs(db: Db, input: MakeMusicBody): Job[] {
+  const b = MakeMusicSchema.parse(input);
+  if (b.project_id && !db.select().from(projects).where(eq(projects.id, b.project_id)).get())
+    throw notFound('Project');
+  const workflowId =
+    b.workflow_id ??
+    (b.project_id ? projectDefaults(db, b.project_id).effective.music : globalDefaults(db).music);
+  if (!workflowId) {
+    throw badRequest({
+      code: 'NO_WORKFLOW',
+      message: 'Choose a music workflow in Settings first.',
+    });
+  }
+  const w = loadWorkflow(db, workflowId);
+  if (w.purpose !== 'music') {
+    throw badRequest({ code: 'WRONG_PURPOSE', message: 'That workflow does not make music.' });
+  }
+  const problems = checkMapping(w.mapping, w.graph, 'audio');
+  if (problems.length) {
+    throw badRequest({ code: 'MAPPING_INCOMPLETE', message: problems.join('. '), problems });
+  }
+  const ids: string[] = [];
+  for (let i = 0; i < b.count; i++) {
+    const id = newId('job');
+    db.insert(jobs)
+      .values({
+        id,
+        kind: 'music',
+        projectId: b.project_id ?? null,
+        workflowId,
+        status: 'queued',
+        seed: newSeed(),
+        width: 0,
+        height: 0,
+        frames: null,
+        prompt: b.style,
+        inputs: {
+          pictures: [],
+          audios: [],
+          music: {
+            name: b.count > 1 ? `${b.name} ${i + 1}` : b.name,
+            lyrics: b.lyrics,
+            duration_s: b.duration_s,
+            ...(b.project_id && { project_id: b.project_id }),
+          },
+        },
+        outputs: [],
+        createdAt: now(),
+      })
+      .run();
+    ids.push(id);
+  }
+  return ids.map((id) => getJob(db, id));
+}
+
+/** A finished music job: each track it saved goes into the Library (and its project). */
+function saveMusic(db: Db, r: JobRow, outputs: NonNullable<JobRow['outputs']>) {
+  const m = r.inputs.music;
+  if (!m) return;
+  const lyrics = m.lyrics.trim();
+  const notes = [`Style: ${r.prompt}`, lyrics ? `Lyrics:\n${lyrics}` : 'Instrumental'].join('\n\n');
+  outputs
+    .filter((o) => o.mime.startsWith('audio/'))
+    .forEach((o, i, all) =>
+      importAsset(db, {
+        kind: 'music',
+        name: all.length > 1 ? `${m.name} (${i + 1})` : m.name,
+        notes,
+        tags: ['music'],
+        ...(m.project_id && { projectId: m.project_id }),
+        file: { sha256: o.sha256, bytes: o.bytes, mime: o.mime, filename: o.filename },
+      }),
+    );
 }

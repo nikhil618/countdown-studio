@@ -30,7 +30,7 @@ const AUDIO = [
 ];
 
 export function allowedMime(kind: AssetKind, mime: string): boolean {
-  return kind === 'voice' ? AUDIO.includes(mime) : IMAGE.includes(mime);
+  return kind === 'voice' || kind === 'music' ? AUDIO.includes(mime) : IMAGE.includes(mime);
 }
 
 const KindParam = z.object({ kind: AssetKind, id: z.string() });
@@ -57,8 +57,8 @@ async function readUpload(
     part.file.resume();
     throw new HttpError(
       415,
-      kind === 'voice'
-        ? 'Voices must be WAV, MP3, FLAC, OGG or M4A'
+      kind === 'voice' || kind === 'music'
+        ? `${kind === 'voice' ? 'Voices' : 'Music'} must be WAV, MP3, FLAC, OGG or M4A`
         : 'Images must be PNG, JPEG, WEBP or GIF',
     );
   }

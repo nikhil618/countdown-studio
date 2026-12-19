@@ -461,6 +461,10 @@ export class Dispatcher {
         width: j.width,
         height: j.height,
         frames: j.frames ?? undefined,
+        ...(j.inputs.music && {
+          duration_s: j.inputs.music.duration_s,
+          lyrics: j.inputs.music.lyrics,
+        }),
         seed: j.seed,
         pictures,
         audios,

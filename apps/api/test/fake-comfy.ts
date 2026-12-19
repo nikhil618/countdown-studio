@@ -52,9 +52,9 @@ export type FakeComfy = {
   classes: string[];
   models: string[];
   /** What the pod sends back: clips, or pictures (each one different). */
-  ext: 'mp4' | 'png';
+  ext: 'mp4' | 'png' | 'mp3';
   /** Picks the output per prompt, when set. */
-  extFor?: (graph: Record<string, { inputs: Record<string, unknown> }>) => 'mp4' | 'png';
+  extFor?: (graph: Record<string, { inputs: Record<string, unknown> }>) => 'mp4' | 'png' | 'mp3';
   /** Bytes for a picture, when set; else a stand-in. */
   pngFor?: (filename: string) => Buffer;
   /** ComfyUI's command line, as /system_stats reports it. */
@@ -93,7 +93,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
   const polls = new Map<string, number>();
   const done = new Set<string>();
   const head = () => [...polls.keys()].find((id) => !done.has(id));
-  const exts = new Map<string, 'mp4' | 'png'>();
+  const exts = new Map<string, 'mp4' | 'png' | 'mp3'>();
   const failing = new Set<string>();
 
   app.addHook('onRequest', async (req, reply) => {
@@ -182,7 +182,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
           (savers.length ? savers : ['8']).map((nid) => [
             nid,
             {
-              images: [
+              [ext === 'mp3' ? 'audio' : 'images']: [
                 {
                   filename: nid === '8' ? `studio_${id}.${ext}` : `studio_${id}_${nid}.${ext}`,
                   subfolder: '',
@@ -215,6 +215,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
   });
   app.get('/view', async (req, reply) => {
     const f = (req.query as { filename?: string }).filename ?? '';
+    if (f.endsWith('.mp3')) return reply.type('audio/mpeg').send(Buffer.from(`mp3 ${f}`));
     if (f.endsWith('.png'))
       return reply.type('image/png').send(state.pngFor?.(f) ?? Buffer.from(`png ${f}`));
     return reply.type('video/mp4').send(CLIP);

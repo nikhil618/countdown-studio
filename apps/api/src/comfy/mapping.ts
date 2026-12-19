@@ -1,4 +1,4 @@
-import { WorkflowMapping } from '@studio/shared';
+import { WorkflowMapping, type WorkflowKind } from '@studio/shared';
 import { type ComfyGraph, type Analysis, isLink } from './graph.js';
 
 /** Where each studio input goes in a workflow. Every list may target several nodes. */
@@ -13,14 +13,13 @@ export function suggestMapping(a: Analysis): Mapping {
         .filter((k) => pred(k, n))
         .map((input) => ({ node_id: n.id, input })),
     );
-  const textNodes = a.nodes.filter(
-    (n) => typeof n.literals.text === 'string' || typeof n.literals.prompt === 'string',
-  );
+  const PROMPT_INPUTS = ['text', 'prompt', 'tags'];
+  const promptInput = (n: Analysis['nodes'][number]) =>
+    PROMPT_INPUTS.find((k) => typeof n.literals[k] === 'string');
+  const textNodes = a.nodes.filter((n) => promptInput(n));
   const positive = textNodes.find((n) => !/neg/i.test(n.title)) ?? textNodes[0];
   return Mapping.parse({
-    prompt: positive
-      ? [{ node_id: positive.id, input: 'text' in positive.literals ? 'text' : 'prompt' }]
-      : [],
+    prompt: positive ? [{ node_id: positive.id, input: promptInput(positive)! }] : [],
     size: a.nodes
       .filter((n) => typeof n.literals.width === 'number' && typeof n.literals.height === 'number')
       .slice(0, 1)
@@ -30,6 +29,12 @@ export function suggestMapping(a: Analysis): Mapping {
         /^(length|frames|num_frames|frame_count|video_length)$/.test(k) &&
         typeof n.literals[k] === 'number',
     ).slice(0, 1),
+    duration: ports(
+      (k, n) =>
+        (k === 'seconds' || (k === 'duration' && /audio/i.test(n.class_type))) &&
+        typeof n.literals[k] === 'number',
+    ),
+    lyrics: ports((k, n) => k === 'lyrics' && typeof n.literals[k] === 'string'),
     seed: ports((k, n) => /^(seed|noise_seed)$/.test(k) && typeof n.literals[k] === 'number'),
     pictures: a.image_loaders.map((l) => ({
       node_id: l.node_id,
@@ -44,7 +49,9 @@ export function suggestMapping(a: Analysis): Mapping {
 }
 
 /** Problems that stop a mapping from being used. */
-export function checkMapping(m: Mapping, graph: ComfyGraph, kind: 'video' | 'image'): string[] {
+const MADE: Record<WorkflowKind, string> = { video: 'clip', image: 'picture', audio: 'track' };
+
+export function checkMapping(m: Mapping, graph: ComfyGraph, kind: WorkflowKind): string[] {
   const errs: string[] = [];
   const has = (p: { node_id: string }, input?: string) => {
     const n = graph[p.node_id];
@@ -55,17 +62,25 @@ export function checkMapping(m: Mapping, graph: ComfyGraph, kind: 'video' | 'ima
   };
   m.prompt.forEach((p) => has(p, p.input));
   m.size.forEach((p) => has(p, p.width_input) && has(p, p.height_input));
-  [...m.frames, ...m.seed, ...m.batch, ...m.pictures, ...m.audios].forEach((p) => has(p, p.input));
+  [
+    ...m.frames,
+    ...m.duration,
+    ...m.lyrics,
+    ...m.seed,
+    ...m.batch,
+    ...m.pictures,
+    ...m.audios,
+  ].forEach((p) => has(p, p.input));
   if (m.prompt.length === 0) errs.push('Choose where the prompt goes');
   if (m.outputs.length) {
     m.outputs.forEach((o) => has(o));
     const names = m.outputs.map((o) => o.name);
     const twice = names.filter((n, i) => names.indexOf(n) !== i);
     if (twice.length) errs.push(`Output names must differ (${[...new Set(twice)].join(', ')})`);
-  } else if (!m.output_node_id)
-    errs.push(`Choose the node that saves the finished ${kind === 'video' ? 'clip' : 'picture'}`);
+  } else if (!m.output_node_id) errs.push(`Choose the node that saves the finished ${MADE[kind]}`);
   else has({ node_id: m.output_node_id });
   if (kind === 'video' && m.frames.length === 0) errs.push('Choose where the frame count goes');
+  if (kind === 'audio' && m.duration.length === 0) errs.push('Choose where the length goes');
   return errs;
 }
 
@@ -78,6 +93,10 @@ export type RunInputs = {
   width: number;
   height: number;
   frames?: number;
+  /** Audio workflows: length in seconds. */
+  duration_s?: number;
+  /** Music workflows: lyrics (empty for an instrumental). */
+  lyrics?: string;
   seed: number;
   /** File names already uploaded to the pod, in slot order. */
   pictures: string[];
@@ -100,6 +119,8 @@ export function applyMapping(graph: ComfyGraph, m: Mapping, v: RunInputs): Comfy
     set({ node_id: p.node_id, input: p.height_input }, v.height);
   });
   if (v.frames !== undefined) m.frames.forEach((p) => set(p, v.frames));
+  if (v.duration_s !== undefined) m.duration.forEach((p) => set(p, v.duration_s));
+  if (v.lyrics !== undefined) m.lyrics.forEach((p) => set(p, v.lyrics));
   m.seed.forEach((p) => set(p, v.seed));
   if (v.batch !== undefined) m.batch.forEach((p) => set(p, v.batch));
   const fill = (

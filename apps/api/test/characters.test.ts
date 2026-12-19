@@ -10,6 +10,7 @@ import {
   QueueGroup,
   WorkflowDetail,
   WorkflowFamily,
+  purposeKind,
 } from '@studio/shared';
 import { asGraph } from '../src/comfy/graph.js';
 import { Mapping, checkMapping } from '../src/comfy/mapping.js';
@@ -73,7 +74,7 @@ describe('built-in picture workflows', () => {
       const raw = JSON.parse(readFileSync(path.join(BUILTINS, f), 'utf8'));
       const graph = asGraph(raw.graph);
       const m = Mapping.parse(raw.mapping);
-      expect(checkMapping(m, graph, 'image'), f).toEqual([]);
+      expect(checkMapping(m, graph, purposeKind(raw.purpose)), f).toEqual([]);
       // Every link points at a node that exists.
       for (const n of Object.values(graph))
         for (const v of Object.values(n.inputs))

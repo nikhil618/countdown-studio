@@ -757,37 +757,41 @@ function ShotPane({
         </div>
         {picking ? (
           <div className="flex max-h-[560px] min-h-[200px] flex-col gap-0.5 overflow-y-auto">
-            {detail.assets.map((a) => {
-              const role = a.kind === 'voice' ? 'voice' : 'picture';
-              const on = shot.refs.some((r) => r.asset_id === a.asset_id);
-              const full =
-                !on &&
-                (role === 'voice' ? voices.length >= MAX_VOICES : pictures.length >= MAX_PICTURES);
-              return (
-                <label
-                  key={a.asset_id}
-                  className={`flex min-h-13 cursor-pointer items-center gap-3 rounded-md py-1 pr-2 pl-1 ${on ? 'bg-accent/10' : ''}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={on}
-                    disabled={full || refs.isPending}
-                    onChange={() => toggle(a.asset_id, role)}
-                    className="ml-1.5 h-[18px] w-[18px] accent-accent"
-                  />
-                  {role === 'voice' ? (
-                    <VoiceIcon />
-                  ) : (
-                    <img src={a.url} alt="" className="h-9 w-16 rounded object-cover" />
-                  )}
-                  <span className="text-sm">
-                    {a.name}
-                    <br />
-                    <span className="text-xs text-muted">{a.kind}</span>
-                  </span>
-                </label>
-              );
-            })}
+            {detail.assets
+              .filter((a) => a.kind !== 'music')
+              .map((a) => {
+                const role = a.kind === 'voice' ? 'voice' : 'picture';
+                const on = shot.refs.some((r) => r.asset_id === a.asset_id);
+                const full =
+                  !on &&
+                  (role === 'voice'
+                    ? voices.length >= MAX_VOICES
+                    : pictures.length >= MAX_PICTURES);
+                return (
+                  <label
+                    key={a.asset_id}
+                    className={`flex min-h-13 cursor-pointer items-center gap-3 rounded-md py-1 pr-2 pl-1 ${on ? 'bg-accent/10' : ''}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      disabled={full || refs.isPending}
+                      onChange={() => toggle(a.asset_id, role)}
+                      className="ml-1.5 h-[18px] w-[18px] accent-accent"
+                    />
+                    {role === 'voice' ? (
+                      <VoiceIcon />
+                    ) : (
+                      <img src={a.url} alt="" className="h-9 w-16 rounded object-cover" />
+                    )}
+                    <span className="text-sm">
+                      {a.name}
+                      <br />
+                      <span className="text-xs text-muted">{a.kind}</span>
+                    </span>
+                  </label>
+                );
+              })}
             <p className="m-0 text-[13px] text-muted">
               Up to {MAX_PICTURES} pictures and {MAX_VOICES} voices, in the order they load.
             </p>

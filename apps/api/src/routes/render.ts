@@ -11,6 +11,7 @@ import {
   JobGroup,
   JobStatus,
   JobType,
+  MakeMusicBody,
   MoveJobBody,
   PatchJobBody,
   PatchPodBody,
@@ -46,6 +47,7 @@ import {
   previewShot,
   submitShot,
   testWorkflow,
+  queueMusicJobs,
 } from '../store/jobs.js';
 import {
   checkPod,
@@ -165,6 +167,11 @@ export async function renderRoutes(
     const job = submitShot(db, parse(Id, req.params).id, parse(SubmitShotBody, req.body));
     kick();
     return reply.status(202).send(job);
+  });
+  app.post('/music', async (req, reply) => {
+    const list = queueMusicJobs(db, parse(MakeMusicBody, req.body));
+    kick();
+    return reply.status(202).send(list);
   });
   app.get('/shots/:id/takes', async (req) => listTakes(db, parse(Id, req.params).id));
   app.get('/jobs', async (req) => {

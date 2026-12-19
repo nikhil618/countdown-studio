@@ -265,7 +265,15 @@ export function setMaterials(db: Db, id: string, body: ShotMaterialsBody): Shot 
         });
       }
       for (const ref of body.refs) {
-        const isVoice = pinned.find((p) => p.id === ref.asset_id)!.kind === 'voice';
+        const refKind = pinned.find((p) => p.id === ref.asset_id)!.kind;
+        if (refKind === 'music') {
+          throw badRequest({
+            code: 'NOT_A_SHOT_REF',
+            message: 'Music goes under the final cut, not into a shot.',
+            asset_id: ref.asset_id,
+          });
+        }
+        const isVoice = refKind === 'voice';
         if (isVoice !== (ref.role === 'voice')) {
           throw badRequest({
             code: 'ROLE_MISMATCH',
