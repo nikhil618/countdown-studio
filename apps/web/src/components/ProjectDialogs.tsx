@@ -181,10 +181,10 @@ export function DeleteProjectDialog({
         }}
       >
         <p className="m-0 text-[15px] text-ink">
-          This deletes the project for good
+          This deletes the project for good, along with{' '}
           {shots > 0 &&
-            `, with its ${shots} shot${shots === 1 ? '' : 's'}${rendered ? ` and ${rendered} rendered take${rendered === 1 ? '' : 's'}` : ''}`}
-          , its batches, the Director chat and its problems. Characters, places and other references
+            `its ${shots} shot${shots === 1 ? '' : 's'}${rendered ? ` and ${rendered} rendered take${rendered === 1 ? '' : 's'}` : ''}, `}
+          its batches, the Director chat and its problems. Characters, places and other references
           stay in your library.
         </p>
         <label className={label}>
