@@ -39,6 +39,25 @@ const RING = 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]';
 const blankBuild = (x: AssetBuild) =>
   !x.saved_asset_id && !x.edit_asset_id && !x.rounds.length && !x.chat.some((m) => m.you);
 
+/**
+ * Which build to show when the address names none: the unfinished build of the asked-for name,
+ * else the latest unfinished one (unless asked for a new one), else a new build that may reuse
+ * an untouched, unnamed blank page. A named blank page is never reused for another name.
+ */
+export function chooseBuild(
+  open: AssetBuild[],
+  ask: { kind?: BuildKind; name?: string; fresh?: boolean },
+): { open?: AssetBuild; reuse?: AssetBuild } {
+  if (ask.name) {
+    const want = ask.name.trim().toLowerCase();
+    const same = open.find(
+      (x) => x.name.trim().toLowerCase() === want && (!ask.kind || x.kind === ask.kind),
+    );
+    if (same) return { open: same };
+  } else if (!ask.fresh && !ask.kind && open[0]) return { open: open[0] };
+  return { reuse: open.find((x) => blankBuild(x) && !x.name.trim()) };
+}
+
 export function BuildAssetScreen() {
   const { projectId } = useCurrent();
   const qc = useQueryClient();
@@ -110,17 +129,9 @@ export function BuildAssetScreen() {
       (chats.data?.conversations ?? []).filter((c) => c.archived).map((c) => c.build_id),
     );
     const open = (recent.data ?? []).filter((x) => !x.saved_asset_id && !archived.has(x.id));
-    const blank = open.find(blankBuild);
-    const kind = ask.kind ?? 'character';
-    let target: AssetBuild | undefined;
-    if (ask.name) {
-      const want = ask.name.trim().toLowerCase();
-      target = open.find(
-        (x) => x.name.trim().toLowerCase() === want && (!ask.kind || x.kind === ask.kind),
-      );
-    } else if (!ask.fresh && !ask.kind) target = open[0];
-    if (target) show(target.id);
-    else start.mutate({ kind, name: ask.name, reuse: blank });
+    const pick = chooseBuild(open, ask);
+    if (pick.open) show(pick.open.id);
+    else start.mutate({ kind: ask.kind ?? 'character', name: ask.name, reuse: pick.reuse });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [buildId, recent.isFetched, chats.isFetched, pid]);
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AssetBuild, Conversation } from '@studio/shared';
 import { groupsOf, matches } from './Chats';
-import { queueOf } from './BuildAsset';
+import { chooseBuild, queueOf } from './BuildAsset';
 
 const base: Conversation = {
   key: 'build:b1',
@@ -105,5 +105,34 @@ describe('Chats groups', () => {
       ['director', 1],
     ]);
     expect(groupsOf([director]).map((x) => x.type)).toEqual(['director']);
+  });
+});
+
+describe('Build page, opened with no build in the address', () => {
+  const build = (id: string, name: string, kind: string, said: boolean) =>
+    ({
+      id,
+      name,
+      kind,
+      saved_asset_id: null,
+      edit_asset_id: null,
+      rounds: [],
+      chat: said ? [{ you: true, text: 'hi' }] : [],
+    }) as unknown as AssetBuild;
+
+  it('never turns a named build into another asset', () => {
+    // Kai's Build button was opened but nothing sent yet.
+    const kai = build('b1', 'Kai', 'character', false);
+    const pick = chooseBuild([kai], { kind: 'character', name: 'The sewer thing' });
+    expect(pick).toEqual({ reuse: undefined });
+  });
+
+  it('reopens the build of the same name, and reuses only unnamed blank pages', () => {
+    const kai = build('b1', 'Kai', 'character', true);
+    const blank = build('b2', '', 'character', false);
+    expect(chooseBuild([kai, blank], { kind: 'character', name: 'kai' }).open?.id).toBe('b1');
+    expect(chooseBuild([kai, blank], { kind: 'prop', name: 'Bag' }).reuse?.id).toBe('b2');
+    expect(chooseBuild([kai, blank], {}).open?.id).toBe('b1');
+    expect(chooseBuild([kai, blank], { fresh: true }).reuse?.id).toBe('b2');
   });
 });
