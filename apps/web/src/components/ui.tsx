@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { AssetKind } from '@studio/shared';
 
 export const KIND_LABEL: Record<AssetKind, string> = {
@@ -101,6 +102,8 @@ export const PURPOSE_LABEL = {
   shot_video: 'Shot video',
   character: 'Character',
   character_views: 'Character views',
+  scene_views: 'Scene views',
+  prop_views: 'Prop views',
   scene: 'Scene',
   prop: 'Prop',
 } as const;
@@ -131,4 +134,38 @@ export function Badge({ n, label }: { n: number; label: string }) {
       {n > 99 ? '99+' : n}
     </span>
   );
+}
+
+export const MINIMAX_NOTE =
+  'MiniMax H3: what you can do with these videos is set by your MiniMax H3 license. Check its terms before publishing, for example on a monetised YouTube channel.';
+
+/** A small ⓘ that shows a note on hover or keyboard focus. */
+export function InfoTip({ text, label }: { text: string; label: string }) {
+  const id = useId();
+  return (
+    <span className="group relative inline-flex align-middle">
+      <button
+        type="button"
+        aria-label={label}
+        aria-describedby={id}
+        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[13px] text-muted hover:text-white focus-visible:text-white"
+      >
+        ⓘ
+      </button>
+      <span
+        id={id}
+        role="tooltip"
+        className="pointer-events-none invisible absolute top-7 left-0 z-20 w-[280px] rounded-md bg-[#2b2d3d] px-3 py-2 text-left text-[13px] leading-snug font-normal text-[#e7e9f3] opacity-0 shadow-[0_0_0_1px_#595d6c,0_8px_24px_rgba(0,0,0,0.5)] group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100"
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
+/** The licence note for shot video workflows; nothing for other purposes. */
+export function PurposeNote({ purpose }: { purpose: string }) {
+  return purpose === 'shot_video' ? (
+    <InfoTip text={MINIMAX_NOTE} label="Licence note for shot video" />
+  ) : null;
 }

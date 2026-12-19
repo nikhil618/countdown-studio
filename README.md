@@ -222,11 +222,12 @@ Characters come with two built-in workflows, set as defaults when the studio sta
 The builder also writes the character's description field by field (identity, face, body,
 hair, outfit, footwear, headwear, style). It is saved as the asset's notes, and the Director
 sees a short form of it next to the exact words. To set up a pod for these workflows, see
-[Character workflows on a pod](#character-workflows-on-a-pod).
+[Picture workflows on a pod](#picture-workflows-on-a-pod).
 
-### Character workflows on a pod
+### Picture workflows on a pod
 
-The built-in character workflows use only core ComfyUI nodes, so any recent ComfyUI works. They
+The built-in character, scene and prop workflows (a look from text, then views from the
+accepted look) use only core ComfyUI nodes, so any recent ComfyUI works. They
 were sized for an RTX 5090 (32 GB). Put these files on the pod:
 
 | File                                                          | Folder under `ComfyUI/models/` | Source                                  | License    |
@@ -240,7 +241,7 @@ were sized for an RTX 5090 (32 GB). Put these files on the pod:
 
 All of these allow commercial use, so pictures made with them can go into videos you publish
 and monetise. Video itself is rendered by your shot workflow (MiniMax H3), under its own
-license. ComfyUI is GPL-3.0; it runs on your pod and the studio only talks to it over HTTP.
+license; the ⓘ next to Shot video in **Workflows** and **Settings** says so. ComfyUI is GPL-3.0; it runs on your pod and the studio only talks to it over HTTP.
 
 If your pod has the edit model under another file name (some repacks name the fp8 file
 differently), **Check** on the pod lists it as missing. Duplicate the workflow on

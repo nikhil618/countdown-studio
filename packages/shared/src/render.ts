@@ -75,14 +75,17 @@ export type PatchPodBody = z.input<typeof PatchPodBody>;
 
 /**
  * What a workflow is for. `character_views` turns an accepted character picture into the
- * reference sheets H3 needs (a turnaround and a bust strip) in one run.
+ * reference sheets H3 needs (a turnaround and a bust strip) in one run. `scene_views` and
+ * `prop_views` make one view per run from the accepted picture, so the views keep its look.
  */
 export const WorkflowPurpose = z.enum([
   'shot_video',
   'character',
   'character_views',
   'scene',
+  'scene_views',
   'prop',
+  'prop_views',
 ]);
 export type WorkflowPurpose = z.infer<typeof WorkflowPurpose>;
 

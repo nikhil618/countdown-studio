@@ -1,0 +1,158 @@
+{
+  "name": "Scene look (Qwen-Image 2512)",
+  "purpose": "scene",
+  "mapping": {
+    "prompt": [
+      {
+        "node_id": "6",
+        "input": "string_a"
+      }
+    ],
+    "seed": [
+      {
+        "node_id": "10",
+        "input": "seed"
+      }
+    ],
+    "batch": [
+      {
+        "node_id": "9",
+        "input": "batch_size"
+      }
+    ],
+    "output_node_id": "12"
+  },
+  "graph": {
+    "1": {
+      "class_type": "UNETLoader",
+      "inputs": {
+        "unet_name": "qwen_image_2512_fp8_e4m3fn.safetensors",
+        "weight_dtype": "default"
+      },
+      "_meta": {
+        "title": "Qwen-Image 2512"
+      }
+    },
+    "2": {
+      "class_type": "LoraLoaderModelOnly",
+      "inputs": {
+        "model": ["1", 0],
+        "lora_name": "Qwen-Image-2512-Lightning-4steps-V1.0-fp32.safetensors",
+        "strength_model": 1.0
+      },
+      "_meta": {
+        "title": "Lightning 4-step LoRA"
+      }
+    },
+    "3": {
+      "class_type": "ModelSamplingAuraFlow",
+      "inputs": {
+        "model": ["2", 0],
+        "shift": 3.1
+      },
+      "_meta": {
+        "title": "Sampling shift"
+      }
+    },
+    "4": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+        "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+        "type": "qwen_image",
+        "device": "default"
+      },
+      "_meta": {
+        "title": "Qwen2.5-VL text encoder"
+      }
+    },
+    "5": {
+      "class_type": "VAELoader",
+      "inputs": {
+        "vae_name": "qwen_image_vae.safetensors"
+      },
+      "_meta": {
+        "title": "Qwen-Image VAE"
+      }
+    },
+    "6": {
+      "class_type": "StringConcatenate",
+      "inputs": {
+        "string_a": "A place.",
+        "string_b": "Location reference picture for a film. Show the whole place as a wide establishing view from eye level, with no people or animals in it. Natural, motivated light that fits the time of day and weather, sharp focus from front to back, true-to-life colours and materials, level horizon, cinematic composition. No text, captions, logos, frame or watermark.",
+        "delimiter": "\n\n"
+      },
+      "_meta": {
+        "title": "Scene prompt + location-picture rules"
+      }
+    },
+    "7": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": ["6", 0],
+        "clip": ["4", 0]
+      },
+      "_meta": {
+        "title": "Positive"
+      }
+    },
+    "8": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": "people, person, crowd, figure, animal, text, letters, caption, watermark, logo, frame, border, fisheye distortion, tilted horizon, motion blur, blurry, low resolution, oversaturated",
+        "clip": ["4", 0]
+      },
+      "_meta": {
+        "title": "Negative"
+      }
+    },
+    "9": {
+      "class_type": "EmptySD3LatentImage",
+      "inputs": {
+        "width": 1664,
+        "height": 928,
+        "batch_size": 1
+      },
+      "_meta": {
+        "title": "Wide 16:9 canvas"
+      }
+    },
+    "10": {
+      "class_type": "KSampler",
+      "inputs": {
+        "model": ["3", 0],
+        "positive": ["7", 0],
+        "negative": ["8", 0],
+        "latent_image": ["9", 0],
+        "seed": 1,
+        "steps": 4,
+        "cfg": 1.0,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "denoise": 1.0
+      },
+      "_meta": {
+        "title": "Sampler"
+      }
+    },
+    "11": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": ["10", 0],
+        "vae": ["5", 0]
+      },
+      "_meta": {
+        "title": "Decode"
+      }
+    },
+    "12": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": ["11", 0],
+        "filename_prefix": "studio/scene_look"
+      },
+      "_meta": {
+        "title": "Save scene picture"
+      }
+    }
+  }
+}

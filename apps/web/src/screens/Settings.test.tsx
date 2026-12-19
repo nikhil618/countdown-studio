@@ -79,6 +79,8 @@ const defaults = {
   shot_video: 'wf_1',
   character: null,
   character_views: null,
+  scene_views: null,
+  prop_views: null,
   scene: null,
   prop: null,
 };
@@ -141,6 +143,10 @@ describe('Settings screen', () => {
         name: 'Default Shot video workflow for every project',
       }),
     ).toHaveDisplayValue('Text to video, built-in');
+    // Shot video carries the MiniMax H3 licence note; other purposes don't.
+    const tip = screen.getByRole('button', { name: 'Licence note for shot video' });
+    expect(tip).toHaveAccessibleDescription(/MiniMax H3 license/);
+    expect(screen.getAllByRole('button', { name: /Licence note/ })).toHaveLength(1);
   });
 });
 

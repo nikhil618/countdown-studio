@@ -15,6 +15,7 @@ import {
   Chip,
   ErrorText,
   PURPOSE_LABEL,
+  PurposeNote,
   Working,
   btnPrimary,
   btnLink,
@@ -291,8 +292,9 @@ function Selected({
               <span className="rounded-xl bg-[#2b2d3d] px-2.5 py-0.5">
                 {builtin ? 'Built-in' : 'Custom'}
               </span>
-              <span className="rounded-xl bg-[#2b2d3d] px-2.5 py-0.5">
+              <span className="inline-flex items-center gap-1 rounded-xl bg-[#2b2d3d] py-0.5 pr-1 pl-2.5">
                 {PURPOSE_LABEL[fam.purpose]}
+                <PurposeNote purpose={fam.purpose} />
               </span>
               <span className="rounded-xl bg-[#2b2d3d] px-2.5 py-0.5">
                 {fam.purpose === 'shot_video' ? 'Makes video' : 'Makes pictures'}
@@ -407,7 +409,9 @@ function Selected({
             const ver = f?.versions.find((y) => y.id === id);
             return (
               <div key={p} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="flex-none">{PURPOSE_LABEL[p]}</span>
+                <span className="flex-none">
+                  {PURPOSE_LABEL[p]} <PurposeNote purpose={p} />
+                </span>
                 <span className="min-w-0 text-right text-[#cfd3e5]">
                   {f
                     ? `${f.name}, ${f.source === 'builtin' ? 'built-in' : `v${ver?.version}`}`

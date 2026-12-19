@@ -277,8 +277,20 @@ function makeLooks(
   return rounds.length;
 }
 
-const viewPrompt = (look: string, ask: string, note = '') =>
-  `${look}\n\nShow exactly the same subject as the reference picture, unchanged: ${ask}. Plain background, even light.${note ? ` ${note}` : ''}`;
+const viewPrompt = (kind: BuildKind, look: string, ask: string, note = '') =>
+  kind === 'scene'
+    ? `${look}\n\nShow exactly the same place as the reference picture, unchanged: ${ask}. Keep its layout, materials, light and colours.${note ? ` ${note}` : ''}`
+    : `${look}\n\nShow exactly the same subject as the reference picture, unchanged: ${ask}. Plain background, even light.${note ? ` ${note}` : ''}`;
+
+/**
+ * Workflow for one-at-a-time views: the kind's own views workflow (scene_views, prop_views)
+ * when one is set, else the kind's picture workflow with the look as its reference.
+ */
+function viewWorkflowFor(db: Db, r: Row): string {
+  const d = defaultsFor(db, r);
+  const views = r.kind === 'scene' ? d.scene_views : r.kind === 'prop' ? d.prop_views : null;
+  return views ?? workflowFor(db, r);
+}
 
 /** Picks a look and starts the views H3 needs to keep it the same in every shot. */
 export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
@@ -298,14 +310,14 @@ export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
     });
     views = SHEET_VIEWS.map((v) => ({ ...v, job_id: job, accepted: false }));
   } else {
-    const wf = workflowFor(deps.db, r);
+    const wf = viewWorkflowFor(deps.db, r);
     views = BUILD_VIEWS[r.kind as BuildKind].map((v) => ({
       name: v.name,
       job_id: queueImageJob(deps.db, {
         workflowId: wf,
         kind: 'asset_view',
         projectId: r.projectId,
-        prompt: viewPrompt(round.prompt, v.ask),
+        prompt: viewPrompt(r.kind as BuildKind, round.prompt, v.ask),
         pictures: [look],
       }),
       accepted: false,
@@ -372,10 +384,10 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
   );
   if (!spec) throw notFound('View');
   const job = queueImageJob(deps.db, {
-    workflowId: workflowFor(deps.db, r),
+    workflowId: viewWorkflowFor(deps.db, r),
     kind: 'asset_view',
     projectId: r.projectId,
-    prompt: viewPrompt(r.look.prompt, spec.ask, note),
+    prompt: viewPrompt(r.kind as BuildKind, r.look.prompt, spec.ask, note),
     pictures: [look],
   });
   update(deps.db, id, {

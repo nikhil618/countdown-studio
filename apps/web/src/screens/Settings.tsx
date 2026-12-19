@@ -16,7 +16,16 @@ import {
 import { api } from '../api';
 import { AddPodForm, STATE, podMeta } from '../components/pods';
 import { useCurrent } from '../state';
-import { ErrorText, PURPOSE_LABEL, btnLink, btnQuiet, input, mono, select } from '../components/ui';
+import {
+  ErrorText,
+  PURPOSE_LABEL,
+  PurposeNote,
+  btnLink,
+  btnQuiet,
+  input,
+  mono,
+  select,
+} from '../components/ui';
 
 const lbl = 'flex min-w-0 flex-col gap-1 text-[13px] text-muted';
 
@@ -368,7 +377,7 @@ function Defaults() {
                     scope="row"
                     className="border-b border-white/12 py-2.5 pr-4 text-left font-normal"
                   >
-                    {PURPOSE_LABEL[p]}
+                    {PURPOSE_LABEL[p]} <PurposeNote purpose={p} />
                   </th>
                   <td className="border-b border-white/12 py-2.5 pr-4">
                     <select

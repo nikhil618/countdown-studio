@@ -17,9 +17,12 @@ becomes a new version of that workflow, and old renders keep pointing at the ver
 }
 ```
 
-- `purpose` is one of `shot_video`, `character`, `character_views`, `scene` or `prop`.
-  `character_views` workflows take the accepted character picture (picture slot 1, and an
-  optional face reference in slot 2) and save named outputs `turnaround` and `bust`.
+- `purpose` is one of `shot_video`, `character`, `character_views`, `scene`, `scene_views`,
+  `prop` or `prop_views`. `character_views` workflows take the accepted character picture
+  (picture slot 1, and an optional face reference in slot 2) and save named outputs
+  `turnaround` and `bust`. `scene_views` and `prop_views` workflows take the accepted picture
+  in slot 1 and make one view per run; the prompt says which view. Without one, views are
+  made with the scene or prop workflow itself.
 - `graph` is what ComfyUI saves with **Workflow → Export (API)**. The regular save file
   (the one with `nodes` and `links`) is refused.
 - `mapping` says which node inputs the studio fills. Leave it out and the studio guesses
@@ -59,7 +62,14 @@ A workflow that saves several pictures lists them in `outputs`, each with a lowe
 | ------------------------------------------------ | ----------------- | ------------------------------------------------ |
 | `character-look-qwen-image-2512.json`            | `character`       | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
 | `character-turnaround-qwen-image-edit-2511.json` | `character_views` | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
+| `scene-look-qwen-image-2512.json`                | `scene`           | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
+| `scene-views-qwen-image-edit-2511.json`          | `scene_views`     | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
+| `prop-look-qwen-image-2512.json`                 | `prop`            | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
+| `prop-views-qwen-image-edit-2511.json`           | `prop_views`      | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
 
-Both use the Qwen2.5-VL 7B text encoder and the Qwen-Image VAE, and only core ComfyUI nodes.
-The full file list for a pod is in the main README under "Character workflows on a pod".
+No `shot_video` workflow ships here: shots use your own MiniMax H3 workflow, uploaded on
+**Workflows**, under your MiniMax H3 license.
+
+All use the Qwen2.5-VL 7B text encoder and the Qwen-Image VAE, and only core ComfyUI nodes.
+The full file list for a pod is in the main README under "Picture workflows on a pod".
 Anything added here must have license terms that allow commercial use.
