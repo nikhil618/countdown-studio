@@ -462,7 +462,7 @@ export type Conversation = z.infer<typeof Conversation>;
 export const ConversationList = z.object({
   conversations: z.array(Conversation),
   tags: z.array(z.object({ tag: z.string(), count: z.number().int() })),
-  /** Conversations that need you, archived ones left out. */
+  /** Chats that need you: the Director and the Library count once each. Archived builds left out. */
   needs_you: z.number().int(),
 });
 export type ConversationList = z.infer<typeof ConversationList>;

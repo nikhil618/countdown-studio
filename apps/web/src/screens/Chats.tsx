@@ -103,7 +103,9 @@ export function ChatsScreen() {
   const all = list.data?.conversations ?? [];
   const shown = all.filter((c) => matches(c, s));
   const show = s.show ?? 'active';
-  const count = (x: ChatsShow) => all.filter((c) => matches(c, { show: x })).length;
+  // Two chats: the Director, and the Library with every build in it.
+  const count = (x: ChatsShow) => groupsOf(all.filter((c) => matches(c, { show: x }))).length;
+  const groups = groupsOf(shown);
 
   return (
     <main className="mx-auto box-border flex w-full max-w-[1200px] flex-col gap-6 px-6 pt-6 pb-10">
@@ -112,13 +114,15 @@ export function ChatsScreen() {
           <h1 className="m-0 text-2xl font-medium tracking-tight">Chats</h1>
           <p className="m-0 text-[15px] text-muted">
             Every conversation in {project.data?.project.name ?? 'this project'}: the Director chat,
-            with the shots it talked about, and each asset build. Pick up any of them where you left
-            off.
+            with the shots it talked about, and the Library with each asset build. Pick up any of
+            them where you left off.
           </p>
         </div>
-        <Link to="/library/build" search={{ fresh: true }} className={btnQuiet}>
-          New build
-        </Link>
+        {!groups.some((g) => g.type === 'library') && (
+          <Link to="/library/build" search={{ fresh: true }} className={btnQuiet}>
+            New build
+          </Link>
+        )}
       </div>
 
       <div className="flex flex-col gap-3">
@@ -170,17 +174,98 @@ export function ChatsScreen() {
       </div>
 
       <ErrorText error={list.error} />
-      {list.isSuccess && shown.length === 0 && (
+      {list.isSuccess && groups.length === 0 && (
         <p className="m-0 text-[15px] text-muted">
           {s.kind || s.tag || s.q ? 'No conversations match.' : EMPTY[show]}
         </p>
       )}
       <ul className="m-0 flex list-none flex-col gap-3 p-0">
-        {shown.map((c) => (
-          <Row key={c.key} c={c} projectId={projectId} tagSuggestions={list.data?.tags ?? []} />
-        ))}
+        {groups.map((g) =>
+          g.type === 'director' ? (
+            <Row
+              key={g.items[0]!.key}
+              c={g.items[0]!}
+              projectId={projectId}
+              tagSuggestions={list.data?.tags ?? []}
+            />
+          ) : (
+            <LibraryCard
+              key="library"
+              builds={g.items}
+              projectId={projectId}
+              tagSuggestions={list.data?.tags ?? []}
+            />
+          ),
+        )}
       </ul>
     </main>
+  );
+}
+
+type Group = { type: 'director' | 'library'; items: Conversation[]; last: string };
+
+/** The Director chat on its own, and every build together as the Library, newest first. */
+export function groupsOf(list: Conversation[]): Group[] {
+  const director = list.filter((c) => c.type === 'director');
+  const builds = list.filter((c) => c.type === 'build');
+  const out: Group[] = [];
+  if (director.length) out.push({ type: 'director', items: director, last: director[0]!.last_at });
+  if (builds.length)
+    out.push({
+      type: 'library',
+      items: builds,
+      last: builds.reduce((a, c) => (c.last_at > a ? c.last_at : a), ''),
+    });
+  return out.sort((a, b) => b.last.localeCompare(a.last));
+}
+
+function LibraryCard({
+  builds,
+  projectId,
+  tagSuggestions,
+}: {
+  builds: Conversation[];
+  projectId: string;
+  tagSuggestions: ConversationList['tags'];
+}) {
+  const needs = builds.filter((c) => c.status === 'needs_you').length;
+  const working = builds.filter((c) => c.status === 'making' || c.status === 'waiting').length;
+  const status: Conversation['status'] = needs ? 'needs_you' : working ? 'making' : 'paused';
+  const st = STATUS[status];
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const summary = [
+    needs && `${plural(needs, 'build')} need${needs === 1 ? 's' : ''} you`,
+    working && `${working} making`,
+    `${plural(builds.length, 'build')} in all`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return (
+    <li className="flex flex-col gap-1 rounded-xl border border-line bg-[#1b1d2c] p-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-2">
+        <h2 className="m-0 text-[17px] font-medium">Library</h2>
+        <span className="rounded-full border border-line px-2 text-[12px] leading-5 text-muted">
+          Asset builds
+        </span>
+        <span className={`inline-flex items-center gap-1.5 text-[13px] ${st.tone}`}>
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 rounded-full"
+            style={{ background: st.dot }}
+          />
+          {st.word}
+        </span>
+        <span className="text-[15px] text-[#cfd3e5]">{summary}.</span>
+        <Link to="/library/build" search={{ fresh: true }} className={`${btnLink} ml-auto min-h-9`}>
+          New build
+        </Link>
+      </div>
+      <ul aria-label="Builds" className="m-0 flex list-none flex-col p-0">
+        {builds.map((c) => (
+          <Row key={c.key} c={c} projectId={projectId} tagSuggestions={tagSuggestions} nested />
+        ))}
+      </ul>
+    </li>
   );
 }
 
@@ -188,10 +273,13 @@ function Row({
   c,
   projectId,
   tagSuggestions,
+  nested,
 }: {
   c: Conversation;
   projectId: string;
   tagSuggestions: ConversationList['tags'];
+  /** One build inside the Library card. */
+  nested?: boolean;
 }) {
   const qc = useQueryClient();
   const now = useNow(30_000);
@@ -256,7 +344,13 @@ function Row({
     );
 
   return (
-    <li className="flex flex-col gap-3 rounded-xl border border-line bg-[#1b1d2c] p-4">
+    <li
+      className={
+        nested
+          ? 'flex flex-col gap-3 border-t border-line py-4 last:pb-1'
+          : 'flex flex-col gap-3 rounded-xl border border-line bg-[#1b1d2c] p-4'
+      }
+    >
       <div className="flex flex-wrap items-start gap-4">
         <Thumbs c={c} />
         <div className="flex min-w-[240px] flex-1 flex-col gap-1">
@@ -411,7 +505,9 @@ function Row({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+      <div
+        className={`flex flex-wrap items-center gap-2 ${nested ? '' : 'border-t border-line pt-3'}`}
+      >
         {c.tags.map((t) => (
           <span
             key={t}

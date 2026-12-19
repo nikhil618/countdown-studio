@@ -279,7 +279,10 @@ export function listConversations(db: Db, projectId: string): ConversationList {
     tags: [...counts]
       .map(([tag, count]) => ({ tag, count }))
       .sort((a, b) => a.tag.localeCompare(b.tag)),
-    needs_you: all.filter((c) => !c.archived && c.status === 'needs_you').length,
+    // Two chats at most: the Director, and the Library with its builds.
+    needs_you: new Set(
+      all.filter((c) => !c.archived && c.status === 'needs_you').map((c) => c.type),
+    ).size,
   };
 }
 

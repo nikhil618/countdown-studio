@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AssetBuild, Conversation } from '@studio/shared';
-import { matches } from './Chats';
+import { groupsOf, matches } from './Chats';
 import { queueOf } from './BuildAsset';
 
 const base: Conversation = {
@@ -81,5 +81,29 @@ describe('Build queue tab', () => {
     expect(q[0]!.sub).toBe('No pod is ready.');
     expect(q[1]!.sub).toBe('1 of 2 came back');
     expect(q.filter((r) => r.pending)).toHaveLength(1);
+  });
+});
+
+describe('Chats groups', () => {
+  it('shows the Director chat once and every build together as the Library', () => {
+    const builds = ['b1', 'b2', 'b3', 'b4'].map((id, i) => ({
+      ...base,
+      key: `build:${id}`,
+      build_id: id,
+      last_at: `2026-12-19T10:0${i}:00Z`,
+    }));
+    const director = {
+      ...base,
+      key: 'director:prj_1',
+      type: 'director' as const,
+      kind: 'director' as const,
+      last_at: '2026-12-19T09:00:00Z',
+    };
+    const g = groupsOf([...builds, director]);
+    expect(g.map((x) => [x.type, x.items.length])).toEqual([
+      ['library', 4],
+      ['director', 1],
+    ]);
+    expect(groupsOf([director]).map((x) => x.type)).toEqual(['director']);
   });
 });
