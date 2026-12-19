@@ -1,10 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
-import { BUILD_VIEWS, type AssetBuild, type BuildKind, type BuildPicture } from '@studio/shared';
+import {
+  BUILD_VIEWS,
+  type AssetBuild,
+  type Attachment,
+  type BuildKind,
+  type BuildPicture,
+} from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
 import { DebugPrompts } from '../components/DebugPrompts';
+import { ChatResizer } from '../components/ChatResizer';
+import {
+  AttachButton,
+  PendingAttachments,
+  SentAttachments,
+  dropProps,
+  useAttachments,
+} from '../components/Attachments';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 
 const KINDS: [BuildKind, string][] = [
@@ -157,7 +171,8 @@ function Builder({
   }, [b.chat.length]);
 
   const say = useMutation({
-    mutationFn: (text: string) => api.buildMessage(b.id, text),
+    mutationFn: (m: { text: string; attachments: Attachment[] }) =>
+      api.buildMessage(b.id, m.text, m.attachments),
     onSuccess: set,
   });
   const patch = useMutation({
@@ -187,11 +202,18 @@ function Builder({
     },
   });
 
+  const files = useAttachments();
+  const canSend =
+    !say.isPending && !files.uploading && (!!draft.trim() || files.attachments.length > 0);
   const send = (t: string) => {
-    if (!t.trim() || say.isPending) return;
+    const attachments = files.attachments;
+    const text = t.trim() || (attachments.length ? 'Here are the attached files.' : '');
+    if (!text || say.isPending || files.uploading) return;
     setDraft('');
-    say.mutate(t.trim());
+    files.clear();
+    say.mutate({ text, attachments });
   };
+  const chatWidth = useCurrent((s) => s.chatWidth);
   const what = b.kind;
   const cur = b.rounds[round];
   const allOk = b.views.length > 0 && b.views.every((v) => v.accepted);
@@ -212,8 +234,10 @@ function Builder({
     <>
       <section
         aria-label="Director chat"
-        className="flex max-w-full min-w-0 flex-[1_1_380px] flex-col border-r border-line bg-[#1b1d2c] xl:flex-[0_0_392px]"
+        style={{ '--chat-w': `${chatWidth}px` } as React.CSSProperties}
+        className="relative flex max-w-full min-w-0 flex-[1_1_380px] flex-col border-r border-line bg-[#1b1d2c] xl:flex-[0_0_var(--chat-w)]"
       >
+        <ChatResizer />
         <div className="flex min-h-[68px] items-center justify-between gap-3 border-b border-line px-5 py-3">
           <h2 className="m-0 text-[15px] font-medium">Director</h2>
           <Link to="/library" className="text-[13px] no-underline">
@@ -227,12 +251,12 @@ function Builder({
         >
           {b.chat.map((m, i) =>
             m.you ? (
-              <p
-                key={i}
-                className="m-0 max-w-[88%] self-end rounded-[14px_14px_4px_14px] bg-[#423a6a] px-3.5 py-2.5"
-              >
-                {m.text}
-              </p>
+              <div key={i} className="flex flex-col gap-1.5">
+                <p className="m-0 max-w-[88%] self-end rounded-[14px_14px_4px_14px] bg-[#423a6a] px-3.5 py-2.5 [overflow-wrap:anywhere]">
+                  {m.text}
+                </p>
+                <SentAttachments files={m.attachments ?? []} />
+              </div>
             ) : m.round !== undefined ? (
               <button
                 key={i}
@@ -261,7 +285,10 @@ function Builder({
           <ErrorText error={say.error} />
         </div>
         <div className="flex flex-col gap-2.5 border-t border-line px-5 pt-3.5 pb-5">
-          <div className="flex flex-col gap-1 rounded-[14px] border border-[#75798c] bg-ground px-3.5 pt-3 pb-2">
+          <div
+            {...dropProps(files)}
+            className="flex flex-col gap-1 rounded-[14px] border border-[#75798c] bg-ground px-3.5 pt-3 pb-2"
+          >
             <label htmlFor="say" className="text-[13px] text-muted">
               {b.look
                 ? 'About the views'
@@ -283,11 +310,13 @@ function Builder({
               placeholder={b.rounds.length ? 'Say what to change' : HINT[b.kind]}
               className="w-full resize-none border-0 bg-transparent p-0 text-[15px] leading-normal text-ink"
             />
-            <div className="flex justify-end">
+            <PendingAttachments state={files} />
+            <div className="flex items-center justify-between gap-2">
+              <AttachButton state={files} disabled={say.isPending} />
               <button
                 type="button"
                 className={btnPrimary}
-                disabled={!draft.trim() || say.isPending}
+                disabled={!canSend}
                 onClick={() => send(draft)}
               >
                 Send

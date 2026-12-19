@@ -187,7 +187,7 @@ export async function llmRoutes(
   app.post('/projects/:id/chat/stream', async (req, reply) => {
     const { id } = parse(ProjectId, req.params);
     const b = parse(ChatBody, req.body);
-    const run = startTurn(deps, id, b.text, b.shot_id);
+    const run = startTurn(deps, id, b.text, b.shot_id, b.attachments);
     pipe(run, reply);
     return reply;
   });
@@ -241,9 +241,10 @@ export async function llmRoutes(
   app.patch('/asset-builds/:id', async (req) =>
     patchBuild(db, parse(BuildId, req.params).id, parse(PatchBuildBody, req.body)),
   );
-  app.post('/asset-builds/:id/messages', async (req) =>
-    builderMessage(deps, parse(BuildId, req.params).id, parse(BuildMessageBody, req.body).text),
-  );
+  app.post('/asset-builds/:id/messages', async (req) => {
+    const b = parse(BuildMessageBody, req.body);
+    return builderMessage(deps, parse(BuildId, req.params).id, b.text, b.attachments);
+  });
   app.post('/asset-builds/:id/look', async (req) =>
     acceptLook(deps, parse(BuildId, req.params).id, parse(AcceptLookBody, req.body).job_id),
   );

@@ -46,6 +46,8 @@ import {
   LlmSettingsView,
   LlmTestResult,
   LlmDebugCall,
+  AttachmentView,
+  type Attachment,
   PromptInfo,
   PromptPreview,
   type PromptPurpose,
@@ -329,8 +331,10 @@ export const api = {
   }) => call('POST', '/api/asset-builds', AssetBuild, body),
   patchBuild: (id: string, body: { name?: string; exact_words?: string }) =>
     call('PATCH', `/api/asset-builds/${id}`, AssetBuild, body),
-  buildMessage: (id: string, text: string) =>
-    call('POST', `/api/asset-builds/${id}/messages`, AssetBuild, { text }),
+  buildMessage: (id: string, text: string, attachments: Attachment[] = []) =>
+    call('POST', `/api/asset-builds/${id}/messages`, AssetBuild, { text, attachments }),
+  uploadAttachment: (file: File) =>
+    call('POST', '/api/attachments', AttachmentView, upload({}, file)),
   acceptLook: (id: string, job_id: string) =>
     call('POST', `/api/asset-builds/${id}/look`, AssetBuild, { job_id }),
   dropLook: (id: string) => call('DELETE', `/api/asset-builds/${id}/look`, AssetBuild),
@@ -360,7 +364,7 @@ export const api = {
  */
 export async function streamChat(
   projectId: string,
-  body: { text: string; shot_id?: string } | null,
+  body: { text: string; shot_id?: string; attachments?: Attachment[] } | null,
   onEvent: (e: ChatEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {

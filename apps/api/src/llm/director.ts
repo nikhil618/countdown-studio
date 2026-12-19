@@ -1,10 +1,11 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { and, asc, eq, sql } from 'drizzle-orm';
-import type { ChatEvent, ChatHistory, ChatStep, ChatTurn } from '@studio/shared';
+import type { Attachment, ChatEvent, ChatHistory, ChatStep, ChatTurn } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { chatMessages, llmCalls, projects } from '../db/schema.js';
 import { conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
+import { attachmentBlock } from '../lib/attachments.js';
 import { systemPrompt } from '../store/prompts.js';
 import { getShot } from '../store/shots.js';
 import { callModel, describeLlmError, textOf, type BetaMessage } from './call.js';
@@ -125,6 +126,7 @@ export function startTurn(
   projectId: string,
   text: string,
   shotId?: string,
+  attachments: Attachment[] = [],
 ): Run {
   const { db } = deps;
   if (!db.select().from(projects).where(eq(projects.id, projectId)).get())
@@ -149,7 +151,7 @@ export function startTurn(
     for (const l of run.listeners) l(e);
   };
   emit({ type: 'turn', turn_id: run.turnId });
-  run.done = runTurn(deps, run, emit, projectId, text, shotId)
+  run.done = runTurn(deps, run, emit, projectId, text, shotId, attachments)
     .catch((e: unknown) => emit({ type: 'error', message: describeLlmError(e) }))
     .finally(() => runs.delete(projectId));
   return run;
@@ -162,6 +164,7 @@ async function runTurn(
   projectId: string,
   text: string,
   shotId?: string,
+  attachments: Attachment[] = [],
 ) {
   const { db } = deps;
   const settings = getLlmSettings(db);
@@ -174,6 +177,7 @@ async function runTurn(
     content: [
       ...(decisions ? [{ type: 'text', text: decisions }] : []),
       { type: 'text', text: shotLine + text },
+      ...attachments.map(attachmentBlock),
     ],
     shotId,
   });
@@ -345,6 +349,7 @@ export function chatHistory(db: Db, projectId: string): ChatHistory {
       t = {
         turn_id: r.turnId,
         user: '',
+        attachments: [],
         shot_id: r.shotId,
         reply: '',
         steps: [],
@@ -362,6 +367,13 @@ export function chatHistory(db: Db, projectId: string): ChatHistory {
       const texts = blocks
         .filter((b) => b.type === 'text')
         .map((b) => (b as { text: string }).text);
+      if (!t.attachments.length)
+        t.attachments = blocks
+          .filter((b) => (b.type as string) === 'attachment')
+          .map((b) => {
+            const a = b as unknown as Attachment;
+            return { sha256: a.sha256, name: a.name, mime: a.mime, url: `/api/files/${a.sha256}` };
+          });
       if (texts.length && !t.user) {
         // The last text is what they typed; strip the on-screen marker.
         t.user = texts.at(-1)!.replace(/^\[On screen: [^\]]+\]\n/, '');

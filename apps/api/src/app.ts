@@ -11,6 +11,7 @@ import { LogStream, REDACT } from './lib/logs.js';
 import { getSystemSettings, recordProblem } from './store/system.js';
 import { systemRoutes } from './routes/system.js';
 import { BlobStore } from './lib/blobs.js';
+import { setAttachmentStore } from './lib/attachments.js';
 import { HttpError } from './lib/http.js';
 import { fileRoutes } from './routes/files.js';
 import { libraryRoutes } from './routes/library.js';
@@ -51,6 +52,7 @@ export async function buildApp(
   const db = deps.db ?? openDb(dbFile);
   const blobs = new BlobStore(path.join(config.dataDir, 'blobs'));
   setBuiltinPromptsDir(config.builtinPromptsDir);
+  setAttachmentStore(blobs);
   const llm = deps.llm ?? defaultClientFactory;
   syncBuiltins(db, config.builtinWorkflowsDir, (m) => app.log.warn(m));
   const dispatcher = new Dispatcher(db, blobs, app.log, deps.dispatcher);
