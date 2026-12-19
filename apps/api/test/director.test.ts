@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { ChatHistory, ProjectDetail, Shot } from '@studio/shared';
+import { ChatHistory, LlmDebugCall, ProjectDetail, Shot } from '@studio/shared';
 import { buildMessages } from '../src/llm/director.js';
 import { fakeLlm, sse } from './fake-llm.js';
 import { makeApp } from './helpers.js';
@@ -197,6 +197,39 @@ describe('director', () => {
     expect(h.turns[0]!.steps[0]!.needs).toEqual([
       { name: 'Kai', kind: 'character', description: 'Teen runner, red hoodie', shots: ['S1-C1'] },
     ]);
+  });
+
+  it('keeps the exact prompts only while debug mode is on', async () => {
+    const fake = fakeLlm((p) =>
+      lastUserText(p).includes('tool_result')
+        ? { content: [{ type: 'text', text: 'Done.' }] }
+        : { content: [toolUse('g', 'get_storyboard', {})] },
+    );
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const turnOf = async (text: string) =>
+      sse((await inject('POST', `/api/projects/${id}/chat/stream`, { text })).body)[0]!
+        .turn_id as string;
+
+    const quiet = await turnOf('before');
+    expect((await inject('GET', `/api/director/debug?turn_id=${quiet}`)).json()).toEqual([]);
+
+    const on = await inject('PUT', '/api/director/model', { debug: true });
+    expect(on.json().debug).toBe(true);
+    const turn = await turnOf('Plan it');
+    const calls = LlmDebugCall.array().parse(
+      (await inject('GET', `/api/director/debug?turn_id=${turn}`)).json(),
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.purpose).toBe('director');
+    expect(calls[0]!.system).toContain('You are the Director for Countdown');
+    expect(calls[0]!.messages.at(-1)).toEqual({ role: 'user', text: 'Plan it' });
+    expect(calls[0]!.tools).toContain('request_assets');
+    expect(calls[1]!.messages.at(-1)!.text).toContain('[tool result]');
+    expect(calls[1]!.output).toBe('Done.');
+
+    expect((await inject('DELETE', '/api/director/debug')).statusCode).toBe(204);
+    expect((await inject('GET', '/api/director/debug')).json()).toEqual([]);
   });
 
   it('streams every event over a real connection', async () => {

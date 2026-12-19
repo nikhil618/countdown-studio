@@ -49,6 +49,7 @@ import {
   saveBuild,
 } from '../llm/builder.js';
 import { analyzeStory, assistShot, writeShotPrompt } from '../llm/jobs.js';
+import { clearDebugCalls, listDebugCalls } from '../llm/call.js';
 import { acceptProposal, declineProposal } from '../llm/proposals.js';
 import { conflict } from '../lib/http.js';
 import {
@@ -98,6 +99,24 @@ export async function llmRoutes(
         message = `Could not reach the ${PROVIDER_LABEL[s.provider]} API.`;
       return { ok: false, model: s.model, message };
     }
+  });
+
+  /** What was sent to the model while debug mode was on, newest last. */
+  app.get('/director/debug', async (req) => {
+    const q = parse(
+      z.object({
+        turn_id: z.string().optional(),
+        build_id: z.string().optional(),
+        project_id: z.string().optional(),
+        limit: z.coerce.number().int().min(1).max(500).default(50),
+      }),
+      req.query,
+    );
+    return listDebugCalls(db, q);
+  });
+  app.delete('/director/debug', async (_req, reply) => {
+    clearDebugCalls(db);
+    return reply.status(204).send();
   });
 
   app.get('/prompts', async (req) => listPrompts(db, parse(Q, req.query).project_id));

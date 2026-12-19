@@ -4,6 +4,7 @@ import { Link, useSearch } from '@tanstack/react-router';
 import { BUILD_VIEWS, type AssetBuild, type BuildKind, type BuildPicture } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
+import { DebugPrompts } from '../components/DebugPrompts';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 
 const KINDS: [BuildKind, string][] = [
@@ -22,7 +23,7 @@ export function BuildAssetScreen() {
   const { projectId } = useCurrent();
   const qc = useQueryClient();
   // The Director's "Build this" buttons open here with the kind, name and look filled in.
-  const ask = useSearch({ from: '/library/build' });
+  const ask = useSearch({ strict: false });
   const [buildId, setBuildId] = useState<string | null>(null);
   const [kind, setKind] = useState<BuildKind>(ask.kind ?? 'character');
   // Nothing is made until they press Send, so the Director's look is only a draft.
@@ -136,6 +137,7 @@ function Builder({
 }) {
   const qc = useQueryClient();
   const set = (x: AssetBuild) => qc.setQueryData(['build', b.id], x);
+  const debug = useQuery({ queryKey: ['llm'], queryFn: api.llmSettings }).data?.debug;
   const [draft, setDraft] = useState(initialDraft);
   const [round, setRound] = useState(Math.max(0, b.rounds.length - 1));
   const [pick, setPick] = useState<string | null>(null);
@@ -253,6 +255,9 @@ function Builder({
             ),
           )}
           {say.isPending && <p className="m-0 text-muted">Thinking…</p>}
+          {debug && !say.isPending && b.chat.some((m) => m.you) && (
+            <DebugPrompts key={b.chat.length} buildId={b.id} />
+          )}
           <ErrorText error={say.error} />
         </div>
         <div className="flex flex-col gap-2.5 border-t border-line px-5 pt-3.5 pb-5">

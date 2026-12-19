@@ -16,6 +16,7 @@ import {
 import { api, streamChat } from '../api';
 import { CHAT_WIDTH, useCurrent } from '../state';
 import { Markdown } from '../components/Markdown';
+import { DebugPrompts } from '../components/DebugPrompts';
 import { ErrorText, VoiceIcon, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 
 const MAX_PICTURES = 9;
@@ -223,7 +224,14 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
           </p>
         )}
         {history.data?.turns.map((t) => (
-          <Turn key={t.turn_id} turn={t} pid={pid} have={have} onSend={live ? undefined : send} />
+          <Turn
+            key={t.turn_id}
+            turn={t}
+            pid={pid}
+            have={have}
+            debug={!!llm.data?.debug}
+            onSend={live ? undefined : send}
+          />
         ))}
         {live && (
           <Turn
@@ -366,12 +374,14 @@ function Turn({
   pid,
   live,
   have,
+  debug,
   onSend,
 }: {
   turn: ChatTurn;
   pid: string;
   live?: boolean;
   have: Set<string>;
+  debug?: boolean;
   onSend?: (text: string) => void;
 }) {
   const needs = turn.steps.flatMap((s) => s.needs ?? []);
@@ -397,6 +407,7 @@ function Turn({
       ) : (
         live && <p className="m-0 text-muted">Thinking…</p>
       )}
+      {debug && !live && <DebugPrompts turnId={turn.turn_id} />}
       {needs.length > 0 && <NeedsCard needs={needs} have={have} onSend={onSend} />}
       {turn.proposals.map((p) => (
         <ProposalCard key={p.id} p={p} pid={pid} />

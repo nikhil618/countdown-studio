@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearch } from '@tanstack/react-router';
 import type { PromptInfo, PromptPurpose } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
@@ -27,7 +28,8 @@ export function PromptsScreen() {
   });
   const pid = project.data ? projectId : undefined;
   const list = useQuery({ queryKey: ['prompts', pid ?? ''], queryFn: () => api.prompts(pid) });
-  const [purpose, setPurpose] = useState<PromptPurpose>('director');
+  const { job } = useSearch({ strict: false });
+  const [purpose, setPurpose] = useState<PromptPurpose>(job ?? 'director');
   const info = list.data?.find((p) => p.purpose === purpose);
 
   return (

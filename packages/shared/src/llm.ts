@@ -56,6 +56,8 @@ export const LlmSettings = z.object({
   effort: LlmEffort.default('high'),
   /** Tool steps the Director may take in one turn. */
   max_steps: z.number().int().min(1).max(40).default(12),
+  /** Keep the exact system and user prompts of each model call, to show beside the replies. */
+  debug: z.boolean().default(false),
 });
 export type LlmSettings = z.infer<typeof LlmSettings>;
 
@@ -63,6 +65,27 @@ export const LlmSettingsView = LlmSettings.extend({ key_set: z.boolean() });
 export type LlmSettingsView = z.infer<typeof LlmSettingsView>;
 
 export const PatchLlmSettings = patchOf(LlmSettings);
+
+/** One model call as it was sent, recorded while debug mode is on. */
+export const LlmDebugCall = z.object({
+  id: z.number().int(),
+  at: z.string(),
+  purpose: z.string(),
+  /** 0 is the built-in prompt. */
+  prompt_version: z.number().int(),
+  model: z.string(),
+  turn_id: z.string().nullable(),
+  build_id: z.string().nullable(),
+  system: z.string(),
+  /** The conversation sent with it: user, assistant and tool messages, as plain text. */
+  messages: z.array(z.object({ role: z.string(), text: z.string() })),
+  tools: z.array(z.string()),
+  output: z.string(),
+  input_tokens: z.number().int(),
+  output_tokens: z.number().int(),
+  error: z.string().nullable(),
+});
+export type LlmDebugCall = z.infer<typeof LlmDebugCall>;
 
 export const LlmTestResult = z.object({ ok: z.boolean(), message: z.string(), model: z.string() });
 

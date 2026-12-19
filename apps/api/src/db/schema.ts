@@ -50,6 +50,8 @@ export const assets = sqliteTable('assets', {
   name: text('name').notNull(),
   notes: text('notes').notNull().default(''),
   exactWords: text('exact_words').notNull().default(''),
+  /** Free labels; imports that share one can be combined into one asset. */
+  tags: text('tags', { mode: 'json' }).notNull().default([]).$type<string[]>(),
   currentVersion: integer('current_version').notNull().default(1),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -361,4 +363,23 @@ export const problems = sqliteTable('problems', {
   projectId: text('project_id'),
   shotId: text('shot_id'),
   seenAt: text('seen_at'),
+});
+
+/** What was sent to the model, kept only while debug mode is on in Settings. */
+export const llmDebug = sqliteTable('llm_debug', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  at: text('at').notNull(),
+  purpose: text('purpose').notNull(),
+  promptVersion: integer('prompt_version').notNull(),
+  model: text('model').notNull(),
+  projectId: text('project_id'),
+  turnId: text('turn_id'),
+  buildId: text('build_id'),
+  system: text('system').notNull(),
+  messages: text('messages', { mode: 'json' }).notNull().$type<unknown[]>(),
+  tools: text('tools', { mode: 'json' }).notNull().default([]).$type<string[]>(),
+  output: text('output').notNull().default(''),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  error: text('error'),
 });

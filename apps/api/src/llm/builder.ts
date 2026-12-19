@@ -553,6 +553,7 @@ export async function builderMessage(deps: BuilderDeps, id: string, text: string
             purpose: PURPOSE[kind],
             promptVersion: sys.version,
             projectId: r0.projectId,
+            buildId: id,
           },
           { max_tokens: 16000, system: sys.text, tools: TOOLS, messages },
         );

@@ -1,15 +1,17 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { AssetKind, PatchAssetBody } from '@studio/shared';
+import { AssetKind, CombineTagBody, PatchAssetBody, Tag } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { badRequest, HttpError, parse } from '../lib/http.js';
 import {
   addVersion,
+  combineTag,
   deleteAsset,
   getAsset,
   importAsset,
   listAssets,
+  listTags,
   patchAsset,
   type StoredFile,
 } from '../store/library.js';
@@ -91,6 +93,12 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; blobs:
         name: z.string().trim().min(1).max(200).optional(),
         notes: z.string().max(10_000).default(''),
         project_id: z.string().optional(),
+        /** Comma-separated. */
+        tags: z
+          .string()
+          .default('')
+          .transform((s) => s.split(',').filter((t) => t.trim()))
+          .pipe(z.array(Tag).max(20)),
       }),
       fields,
     );
@@ -99,11 +107,17 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; blobs:
       kind: meta.kind,
       name,
       notes: meta.notes,
+      tags: meta.tags,
       projectId: meta.project_id,
       file,
     });
     return reply.status(result.deduplicated ? 200 : 201).send(result);
   });
+
+  app.get('/library/tags', async () => listTags(db));
+  app.post('/library/combine', async (req, reply) =>
+    reply.status(201).send(combineTag(db, parse(CombineTagBody, req.body))),
+  );
 
   app.get('/library/:kind/:id', async (req) => {
     const p = parse(KindParam, req.params);

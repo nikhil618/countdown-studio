@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { AssetKind, type Asset } from '@studio/shared';
+import { AssetKind, type Asset, type CombineTagResult } from '@studio/shared';
+import type { z } from 'zod';
 import { api } from '../api';
 import { useCurrent } from '../state';
 import {
@@ -29,6 +30,9 @@ export function LibraryScreen() {
   const [importKind, setImportKind] = useState<AssetKind>('character');
   const [selected, setSelected] = useState<{ kind: AssetKind; id: string } | undefined>();
   const [news, setNews] = useState<string>();
+  const [importTag, setImportTag] = useState('');
+  const [tag, setTag] = useState<string | undefined>();
+  const tags = useQuery({ queryKey: ['library', 'tags'], queryFn: api.tags });
 
   const project = useQuery({
     queryKey: ['project', projectId],
@@ -39,8 +43,12 @@ export function LibraryScreen() {
   const all = useQuery({ queryKey: ['library', {}], queryFn: () => api.library() });
   const here = new Set(project.data?.assets.map((a) => a.asset_id));
   const assets = (all.data ?? []).filter(
-    (a) => (!kind || a.kind === kind) && (!onlyHere || here.has(a.id)),
+    (a) =>
+      (!kind || a.kind === kind) && (!onlyHere || here.has(a.id)) && (!tag || a.tags.includes(tag)),
   );
+  const tagged = tag
+    ? (all.data ?? []).filter((a) => a.kind !== 'voice' && a.tags.includes(tag))
+    : [];
   const counts = (k?: AssetKind) => (all.data ?? []).filter((a) => !k || a.kind === k).length;
 
   const refresh = () => {
@@ -58,7 +66,12 @@ export function LibraryScreen() {
           : importKind === 'voice'
             ? 'character'
             : importKind;
-        results.push(await api.importAsset({ kind: k, project_id: projectId }, f));
+        results.push(
+          await api.importAsset(
+            { kind: k, project_id: projectId, tags: importTag.trim() || undefined },
+            f,
+          ),
+        );
       }
       return results;
     },
@@ -75,6 +88,12 @@ export function LibraryScreen() {
       );
       const last = rs.at(-1);
       if (last) setSelected({ kind: last.asset.kind, id: last.asset.id });
+      // Show the batch together, ready to combine.
+      const t = importTag.trim().toLowerCase();
+      if (t) {
+        setTag(t);
+        setKind(undefined);
+      }
       refresh();
     },
   });
@@ -106,6 +125,16 @@ export function LibraryScreen() {
                     </option>
                   ))}
               </select>
+            </label>
+            <label className="flex items-center gap-2 text-[13px] whitespace-nowrap text-muted">
+              Tag
+              <input
+                className={`${field} w-32 py-1`}
+                value={importTag}
+                placeholder="e.g. kai"
+                aria-describedby="tag-help"
+                onChange={(e) => setImportTag(e.target.value)}
+              />
             </label>
             <label className={`${btnQuiet} cursor-pointer`}>
               Import files
@@ -151,6 +180,48 @@ export function LibraryScreen() {
           )}
         </div>
 
+        <p id="tag-help" className="m-0 -mt-2 text-[13px] text-muted">
+          Give pictures of one character the same tag, like front, side and face shots, then combine
+          them into one character.
+        </p>
+
+        {(tags.data?.length ?? 0) > 0 && (
+          <div aria-label="Tags" role="group" className="flex flex-wrap items-center gap-2">
+            <span className="text-[13px] text-muted">Tags</span>
+            {tags.data!.map((t) => (
+              <Chip
+                key={t.tag}
+                on={tag === t.tag}
+                onClick={() => setTag(tag === t.tag ? undefined : t.tag)}
+              >
+                #{t.tag} <span className="text-muted">{t.count}</span>
+              </Chip>
+            ))}
+          </div>
+        )}
+
+        {tag && tagged.length > 0 && (
+          <CombineBar
+            key={tag}
+            tag={tag}
+            pictures={tagged}
+            projectId={project.data?.project.id}
+            projectName={project.data?.project.name}
+            onDone={(r) => {
+              setTag(undefined);
+              setSelected({ kind: r.asset.kind, id: r.asset.id });
+              setNews(
+                `Combined ${r.combined} pictures into ${r.asset.name}.` +
+                  (r.removed
+                    ? ` Removed ${r.removed} separate import${r.removed === 1 ? '' : 's'}.`
+                    : '') +
+                  (r.kept.length ? ` Kept ${r.kept.join(', ')}, which shots still use.` : ''),
+              );
+              refresh();
+            }}
+          />
+        )}
+
         {bring.isPending && <p className="m-0 text-sm text-muted">Importing…</p>}
         {news && <p className="m-0 text-sm">{news}</p>}
         <ErrorText error={bring.error ?? all.error} />
@@ -179,7 +250,18 @@ export function LibraryScreen() {
                 <span className="text-[15px] text-ink">
                   {a.name}
                   <br />
-                  <span className="text-[13px] text-muted">{usedLine(a)}</span>
+                  <span className="text-[13px] text-muted">
+                    {usedLine(a)}
+                    {a.latest.views.length > 0 && `, ${a.latest.views.length + 1} pictures`}
+                  </span>
+                  {a.tags.length > 0 && (
+                    <>
+                      <br />
+                      <span className="text-[12px] text-accent">
+                        {a.tags.map((t) => `#${t}`).join(' ')}
+                      </span>
+                    </>
+                  )}
                 </span>
               </button>
             ))}
@@ -222,7 +304,8 @@ function AssetPanel(props: {
   const a = asset.data;
 
   const save = useMutation({
-    mutationFn: (body: { name?: string; exact_words?: string }) => api.patchAsset(kind, id, body),
+    mutationFn: (body: { name?: string; exact_words?: string; tags?: string[] }) =>
+      api.patchAsset(kind, id, body),
     onSuccess: onChanged,
   });
   const replace = useMutation({
@@ -259,6 +342,16 @@ function AssetPanel(props: {
         </div>
       ) : (
         <img src={a.latest.url} alt={a.name} className="w-full rounded-lg" />
+      )}
+      {a.latest.views.length > 0 && (
+        <div className="grid grid-cols-4 gap-2">
+          {a.latest.views.map((v) => (
+            <figure key={v.url + v.name} className="m-0 flex flex-col gap-1">
+              <img src={v.url} alt={v.name} className="aspect-square w-full rounded object-cover" />
+              <figcaption className="truncate text-[12px] text-muted">{v.name}</figcaption>
+            </figure>
+          ))}
+        </div>
       )}
       <div className="flex flex-col gap-1">
         <input
@@ -301,6 +394,8 @@ function AssetPanel(props: {
           )}
         </div>
       )}
+
+      <TagEditor tags={a.tags} busy={save.isPending} onChange={(tags) => save.mutate({ tags })} />
 
       <label className={label}>
         Exact words used in every prompt
@@ -376,5 +471,170 @@ function AssetPanel(props: {
       )}
       <ErrorText error={save.error ?? replace.error ?? pin.error ?? remove.error} />
     </aside>
+  );
+}
+
+function TagEditor({
+  tags,
+  busy,
+  onChange,
+}: {
+  tags: string[];
+  busy: boolean;
+  onChange: (tags: string[]) => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const add = () => {
+    const t = draft.trim().toLowerCase();
+    setDraft('');
+    if (t && !tags.includes(t)) onChange([...tags, t]);
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-[13px] text-muted">Tags</span>
+      <div className="flex flex-wrap items-center gap-2">
+        {tags.map((t) => (
+          <span
+            key={t}
+            className="inline-flex min-h-8 items-center gap-1 rounded-full border border-line pr-1 pl-3 text-[13px]"
+          >
+            #{t}
+            <button
+              type="button"
+              aria-label={`Remove tag ${t}`}
+              disabled={busy}
+              onClick={() => onChange(tags.filter((x) => x !== t))}
+              className="inline-flex size-7 items-center justify-center rounded-full text-muted hover:bg-white/5 hover:text-ink"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        <input
+          aria-label="Add a tag"
+          className={`${field} w-36 py-1`}
+          value={draft}
+          placeholder="Add a tag"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ',') {
+              e.preventDefault();
+              add();
+            }
+          }}
+          onBlur={add}
+        />
+      </div>
+    </div>
+  );
+}
+
+const COMBINE_KINDS = ['character', 'costume', 'prop', 'scene'] as const;
+
+/** Turns the pictures that share a tag into one asset: a main picture plus the rest as views. */
+function CombineBar({
+  tag,
+  pictures,
+  projectId,
+  projectName,
+  onDone,
+}: {
+  tag: string;
+  pictures: Asset[];
+  projectId?: string;
+  projectName?: string;
+  onDone: (r: z.infer<typeof CombineTagResult>) => void;
+}) {
+  const [name, setName] = useState(tag.replace(/^./, (c) => c.toUpperCase()));
+  const [kind, setKind] = useState<(typeof COMBINE_KINDS)[number]>('character');
+  const [main, setMain] = useState(pictures[0]!.id);
+  const [tidy, setTidy] = useState(true);
+  const combine = useMutation({
+    mutationFn: () =>
+      api.combineTag({
+        tag,
+        kind,
+        name: name.trim() || undefined,
+        main_id: main,
+        project_id: projectId,
+        remove_sources: tidy,
+      }),
+    onSuccess: onDone,
+  });
+  const n = pictures.length;
+  return (
+    <section
+      aria-label={`Combine #${tag}`}
+      className="flex flex-col gap-3.5 rounded-xl border border-accent-strong/60 bg-[#1f2030] p-4"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="m-0 text-[15px] font-medium">
+          Make one {KIND_ONE[kind].toLowerCase()} from #{tag}
+        </h2>
+        <span className="text-[13px] text-muted">
+          {n} picture{n === 1 ? '' : 's'}. Pick the main one; the rest become its views.
+        </span>
+      </div>
+      <div role="radiogroup" aria-label="Main picture" className="flex flex-wrap gap-2.5">
+        {pictures.map((p) => (
+          <label
+            key={p.id}
+            className={`flex w-[104px] cursor-pointer flex-col gap-1 rounded-lg p-1 text-[12px] ${main === p.id ? 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]' : ''}`}
+          >
+            <input
+              type="radio"
+              name={`main-${tag}`}
+              className="sr-only"
+              checked={main === p.id}
+              onChange={() => setMain(p.id)}
+            />
+            <img src={p.latest.url} alt="" className="aspect-square w-full rounded object-cover" />
+            <span className="truncate">{p.name}</span>
+            <span className="text-faint">{main === p.id ? 'Main' : 'View'}</span>
+          </label>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className={`${label} flex-[1_1_200px]`}>
+          Name
+          <input className={field} value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className={`${label} flex-[0_1_160px]`}>
+          Save as
+          <select
+            className={field}
+            value={kind}
+            onChange={(e) => setKind(e.target.value as (typeof COMBINE_KINDS)[number])}
+          >
+            {COMBINE_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {KIND_ONE[k]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className={btnPrimary}
+          disabled={combine.isPending || !name.trim()}
+          onClick={() => combine.mutate()}
+        >
+          {combine.isPending ? 'Combining…' : `Combine into ${name.trim() || 'one'}`}
+        </button>
+      </div>
+      <label className="flex items-center gap-3 text-sm">
+        <input
+          type="checkbox"
+          className="size-[18px] flex-none accent-accent"
+          checked={tidy}
+          onChange={(e) => setTidy(e.target.checked)}
+        />
+        Remove the separate pictures afterwards (any a shot uses stay)
+      </label>
+      {projectName && (
+        <p className="m-0 text-[13px] text-muted">It is also brought into {projectName}.</p>
+      )}
+      <ErrorText error={combine.error} />
+    </section>
   );
 }

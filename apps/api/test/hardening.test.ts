@@ -249,15 +249,16 @@ describe('backups', () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'upgrade-'));
     const file = path.join(dir, 'studio.db');
     const db = openDb(file);
-    db.$client.exec('DROP TABLE problems');
-    db.$client.pragma('user_version = 8');
+    // Undo the newest migration, as if the database came from the release before it.
+    db.$client.exec('DROP TABLE llm_debug; ALTER TABLE assets DROP COLUMN tags;');
+    db.$client.pragma('user_version = 9');
     db.$client.close();
 
     openDb(file).$client.close();
     const kept = listBackups(path.join(dir, 'backups'));
     expect(kept.map((b) => b.reason)).toEqual(['upgrade']);
     const old = new Database(path.join(dir, 'backups', kept[0]!.name), { readonly: true });
-    expect(old.pragma('user_version', { simple: true })).toBe(8);
+    expect(old.pragma('user_version', { simple: true })).toBe(9);
     old.close();
 
     // Opening an up-to-date database makes no copy.
