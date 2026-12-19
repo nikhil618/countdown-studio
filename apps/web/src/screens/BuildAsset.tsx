@@ -12,6 +12,7 @@ import { api } from '../api';
 import { useCurrent } from '../state';
 import type { BuildSearch } from '../router';
 import { DebugPrompts } from '../components/DebugPrompts';
+import { Markdown } from '../components/Markdown';
 import { ChatResizer } from '../components/ChatResizer';
 import {
   AttachButton,
@@ -488,9 +489,7 @@ function Builder({
                 )}
               </div>
             ) : (
-              <p key={i} className="m-0 whitespace-pre-wrap">
-                {m.text}
-              </p>
+              <Markdown key={i} text={m.text} />
             ),
           )}
           {say.isPending && <p className="m-0 text-muted">Thinking…</p>}
