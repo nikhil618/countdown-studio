@@ -218,7 +218,7 @@ were sized for an RTX 5090 (32 GB). Put these files on the pod:
 | ------------------------------------------------------------- | ------------------------------ | --------------------------------------- | ---------- |
 | `qwen_image_2512_fp8_e4m3fn.safetensors`                      | `diffusion_models`             | Comfy-Org/Qwen-Image_ComfyUI            | Apache 2.0 |
 | `qwen_image_edit_2511_fp8mixed.safetensors`                   | `diffusion_models`             | Comfy-Org/Qwen-Image-Edit_ComfyUI       | Apache 2.0 |
-| `Qwen-Image-2512-Lightning-4steps-V1.0-bf16.safetensors`      | `loras`                        | lightx2v/Qwen-Image-2512-Lightning      | Apache 2.0 |
+| `Qwen-Image-2512-Lightning-4steps-V1.0-fp32.safetensors`      | `loras`                        | lightx2v/Qwen-Image-2512-Lightning      | Apache 2.0 |
 | `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors` | `loras`                        | lightx2v/Qwen-Image-Edit-2511-Lightning | Apache 2.0 |
 | `qwen_2.5_vl_7b_fp8_scaled.safetensors`                       | `text_encoders`                | Comfy-Org/Qwen-Image_ComfyUI            | Apache 2.0 |
 | `qwen_image_vae.safetensors`                                  | `vae`                          | Comfy-Org/Qwen-Image_ComfyUI            | Apache 2.0 |

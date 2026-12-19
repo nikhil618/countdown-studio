@@ -37,7 +37,7 @@
       "class_type": "LoraLoaderModelOnly",
       "inputs": {
         "model": ["1", 0],
-        "lora_name": "Qwen-Image-2512-Lightning-4steps-V1.0-bf16.safetensors",
+        "lora_name": "Qwen-Image-2512-Lightning-4steps-V1.0-fp32.safetensors",
         "strength_model": 1.0
       },
       "_meta": {
