@@ -27,6 +27,7 @@ const base: Conversation = {
   starred: false,
   tags: ['hero'],
   archived: false,
+  shots: [],
 };
 
 describe('Chats filters', () => {

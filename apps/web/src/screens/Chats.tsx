@@ -111,8 +111,9 @@ export function ChatsScreen() {
         <div className="flex flex-col gap-1">
           <h1 className="m-0 text-2xl font-medium tracking-tight">Chats</h1>
           <p className="m-0 text-[15px] text-muted">
-            Every conversation in {project.data?.project.name ?? 'this project'}: the Director, shot
-            by shot, and each asset build. Pick up any of them where you left off.
+            Every conversation in {project.data?.project.name ?? 'this project'}: the Director chat,
+            with the shots it talked about, and each asset build. Pick up any of them where you left
+            off.
           </p>
         </div>
         <Link to="/library/build" search={{ fresh: true }} className={btnQuiet}>
@@ -316,6 +317,42 @@ function Row({
         </div>
       </div>
 
+      {c.shots.length > 0 && (
+        <ul
+          aria-label="Shots in this chat"
+          className="m-0 flex list-none flex-col border-t border-line p-0 pt-1"
+        >
+          {c.shots.map((x) => {
+            const t = STATUS[x.status];
+            return (
+              <li
+                key={x.shot_id ?? 'general'}
+                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-[rgba(233,233,237,0.08)] py-2 last:border-b-0"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 flex-none rounded-full"
+                  style={{ background: t.dot }}
+                />
+                <span className="min-w-[140px] text-sm font-medium">{x.title}</span>
+                <span
+                  className={`flex-1 text-[13px] ${x.status === 'paused' ? 'text-muted' : t.tone}`}
+                >
+                  {x.status_text}
+                </span>
+                <Link
+                  to="/direct"
+                  search={{ ...(x.shot_id && { shot: x.shot_id }), turn: x.turn_id }}
+                  className="inline-flex min-h-9 items-center text-[13px]"
+                  aria-label={`Open the chat at ${x.title}`}
+                >
+                  Open here
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {open && c.options.length > 0 && (
         <div className="flex flex-col gap-3 border-t border-line pt-3">
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-3">

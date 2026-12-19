@@ -129,16 +129,34 @@ describe('conversations', () => {
     expect(c.thumbs).toHaveLength(4);
     expect(l.needs_you).toBe(1);
 
-    // The Director's talk, one conversation per shot.
+    // The Director's talk is one conversation, with the shots it talked about inside.
+    const shots = (
+      await inject('POST', `/api/projects/${pid}/shots`, {
+        request_id: 'r1',
+        shots: [1, 2, 3].map((i) => ({ part: 'Part 1', title: `Shot ${i}`, description: 'x' })),
+      })
+    ).json().shots as { id: string }[];
     await inject('POST', `/api/projects/${pid}/chat/stream`, { text: 'Plan the shot' });
+    for (const s of shots)
+      await inject('POST', `/api/projects/${pid}/chat/stream`, { text: 'Hi', shot_id: s.id });
     l = await list(pid);
-    const d = l.conversations.find((x) => x.type === 'director')!;
+    const ds = l.conversations.filter((x) => x.type === 'director');
+    expect(ds).toHaveLength(1);
+    const d = ds[0]!;
     expect(d).toMatchObject({
-      key: `director:${pid}:general`,
-      title: 'General talk',
+      key: `director:${pid}`,
+      title: 'Director',
       status: 'needs_you',
       status_text: 'Build Kai first.',
+      messages: 4,
     });
+    expect(d.shots.map((x) => x.title)).toEqual([
+      'S1-C3 Shot 3',
+      'S1-C2 Shot 2',
+      'S1-C1 Shot 1',
+      'General talk',
+    ]);
+    expect(d.shots[3]!.status).toBe('needs_you');
     expect(d.turn_id).toBeTruthy();
     expect(l.needs_you).toBe(2);
 
