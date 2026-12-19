@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchOf } from './patch.js';
 
 // ---------- Cloud model ----------
 
@@ -8,16 +9,47 @@ export const LLM_MODELS = [
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
 ] as const;
 
+/** OpenRouter's names for the same models. Any other OpenRouter model name can be typed in. */
+export const OPENROUTER_MODELS = [
+  { id: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5' },
+  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
+  { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5' },
+] as const;
+
+export const LlmProvider = z.enum(['anthropic', 'openrouter']);
+export type LlmProvider = z.infer<typeof LlmProvider>;
+
+export const PROVIDER_LABEL: Record<LlmProvider, string> = {
+  anthropic: 'Anthropic',
+  openrouter: 'OpenRouter',
+};
+
+/** What a provider starts with when it is picked. */
+export const PROVIDER_DEFAULTS: Record<LlmProvider, { model: string; key_env: string }> = {
+  anthropic: { model: 'claude-opus-5-5', key_env: 'ANTHROPIC_API_KEY' },
+  openrouter: { model: 'anthropic/claude-opus-5.5', key_env: 'OPENROUTER_API_KEY' },
+};
+
+export const modelsFor = (p: LlmProvider): readonly { id: string; label: string }[] =>
+  p === 'openrouter' ? OPENROUTER_MODELS : LLM_MODELS;
+
+/** A model's friendly name, or the name itself when it is not in the list. */
+export const modelLabel = (p: LlmProvider, id: string) =>
+  modelsFor(p).find((m) => m.id === id)?.label ?? id;
+
 export const LlmEffort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 export type LlmEffort = z.infer<typeof LlmEffort>;
 
 export const LlmSettings = z.object({
-  provider: z.literal('anthropic').default('anthropic'),
+  provider: LlmProvider.default('anthropic'),
   /** Model for the Director and the asset builder. */
   model: z.string().min(1).default('claude-opus-5-5'),
   /** Model for small jobs (shot assist, compaction); 'same' uses `model`. */
   small_model: z.string().min(1).default('same'),
-  /** Name of the .env variable with the API key. Empty uses the SDK's own sign-in (ant auth login). */
+  /**
+   * Name of the .env variable with the API key. Empty uses the SDK's own sign-in (ant auth login),
+   * which only Anthropic has.
+   */
   key_env: z
     .union([z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/), z.literal('')])
     .default('ANTHROPIC_API_KEY'),
@@ -30,7 +62,7 @@ export type LlmSettings = z.infer<typeof LlmSettings>;
 export const LlmSettingsView = LlmSettings.extend({ key_set: z.boolean() });
 export type LlmSettingsView = z.infer<typeof LlmSettingsView>;
 
-export const PatchLlmSettings = LlmSettings.partial();
+export const PatchLlmSettings = patchOf(LlmSettings);
 
 export const LlmTestResult = z.object({ ok: z.boolean(), message: z.string(), model: z.string() });
 

@@ -1,6 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { eq } from 'drizzle-orm';
-import { LlmSettings, type LlmSettingsView, type PromptPurpose } from '@studio/shared';
+import {
+  LlmSettings,
+  PROVIDER_DEFAULTS,
+  type LlmSettingsView,
+  type PromptPurpose,
+} from '@studio/shared';
 import { readSecret } from '../config.js';
 import type { Db } from '../db/index.js';
 import { llmCalls, settings } from '../db/schema.js';
@@ -19,7 +24,13 @@ export function llmSettingsView(db: Db): LlmSettingsView {
 }
 
 export function setLlmSettings(db: Db, patch: Partial<LlmSettings>): LlmSettingsView {
-  const next = LlmSettings.parse({ ...getLlmSettings(db), ...patch });
+  const cur = getLlmSettings(db);
+  // A new provider starts on its own model names and key, unless the patch names them too.
+  const switched =
+    patch.provider && patch.provider !== cur.provider
+      ? { ...PROVIDER_DEFAULTS[patch.provider], small_model: 'same' }
+      : {};
+  const next = LlmSettings.parse({ ...cur, ...switched, ...patch });
   db.insert(settings)
     .values({ key: KEY, value: next })
     .onConflictDoUpdate({ target: settings.key, set: { value: next } })
@@ -38,14 +49,39 @@ export class LlmNotConfigured extends Error {
 }
 
 /**
- * An Anthropic client. With a key name set, the key comes from that .env variable; with none,
- * the SDK finds credentials itself (ANTHROPIC_API_KEY, or an `ant auth login` profile).
+ * A Messages API client. For Anthropic: with a key name set, the key comes from that .env
+ * variable; with none, the SDK finds credentials itself (ANTHROPIC_API_KEY, or an
+ * `ant auth login` profile). For OpenRouter: the same client pointed at OpenRouter's
+ * Messages endpoint, with the key from .env sent as a bearer token.
  */
 export type ClientFactory = (s: LlmSettings) => Anthropic;
 
-export const defaultClientFactory: ClientFactory = (s) => {
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api';
+
+export function makeClient(
+  s: LlmSettings,
+  opts: { env?: NodeJS.ProcessEnv; openrouterBaseUrl?: string } = {},
+): Anthropic {
+  if (s.provider === 'openrouter') {
+    if (!s.key_env)
+      throw new LlmNotConfigured(
+        'OpenRouter needs a key name. Set it in Settings, Cloud model (for example OPENROUTER_API_KEY).',
+      );
+    const key = readSecret(s.key_env, opts.env);
+    if (!key)
+      throw new LlmNotConfigured(
+        `${s.key_env} is not set in .env. Add it, then restart the studio.`,
+      );
+    // apiKey null so an ANTHROPIC_API_KEY in the environment is never sent to OpenRouter.
+    return new Anthropic({
+      apiKey: null,
+      authToken: key,
+      baseURL: opts.openrouterBaseUrl ?? OPENROUTER_BASE_URL,
+      ...CLIENT_LIMITS,
+    });
+  }
   if (s.key_env) {
-    const key = readSecret(s.key_env);
+    const key = readSecret(s.key_env, opts.env);
     if (!key)
       throw new LlmNotConfigured(
         `${s.key_env} is not set in .env. Add it, then restart the studio.`,
@@ -53,7 +89,9 @@ export const defaultClientFactory: ClientFactory = (s) => {
     return new Anthropic({ apiKey: key, ...CLIENT_LIMITS });
   }
   return new Anthropic(CLIENT_LIMITS);
-};
+}
+
+export const defaultClientFactory: ClientFactory = (s) => makeClient(s);
 
 /** Each model request may take up to 10 minutes; failed connections and overloads retry twice. */
 const CLIENT_LIMITS = { timeout: 10 * 60_000, maxRetries: 2 };

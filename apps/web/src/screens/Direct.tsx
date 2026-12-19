@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
-  LLM_MODELS,
   joinPromptSections,
+  modelLabel,
+  modelsFor,
   type ChatEvent,
   type ChatStep,
   type ChatTurn,
@@ -135,7 +136,7 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
       setModelOpen(false);
     },
   });
-  const modelName = LLM_MODELS.find((m) => m.id === llm.data?.model)?.label ?? llm.data?.model;
+  const modelName = llm.data && modelLabel(llm.data.provider, llm.data.model);
   const chips = shot
     ? [
         `Write the prompt for ${shot.code}`,
@@ -164,7 +165,7 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
         </button>
         {modelOpen && (
           <div className="absolute top-14 right-4 z-10 flex w-[300px] flex-col gap-0.5 rounded-lg bg-[#2b2d3d] p-2 shadow-[0_0_0_1px_#595d6c,0_16px_40px_rgba(0,0,0,0.55)]">
-            {LLM_MODELS.map((m) => (
+            {modelsFor(llm.data?.provider ?? 'anthropic').map((m) => (
               <button
                 key={m.id}
                 type="button"

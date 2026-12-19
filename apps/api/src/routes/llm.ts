@@ -15,6 +15,7 @@ import {
   ActivatePromptBody,
   PatchLlmSettings,
   PreviewPromptBody,
+  PROVIDER_LABEL,
   PromptPurpose,
   SavePromptBody,
 } from '@studio/shared';
@@ -94,7 +95,7 @@ export async function llmRoutes(
       else if (e instanceof Anthropic.NotFoundError)
         message = `The model ${s.model} was not found.`;
       else if (e instanceof Anthropic.APIConnectionError)
-        message = 'Could not reach the Anthropic API.';
+        message = `Could not reach the ${PROVIDER_LABEL[s.provider]} API.`;
       return { ok: false, model: s.model, message };
     }
   });

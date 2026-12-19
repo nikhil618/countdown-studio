@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchOf } from './patch.js';
 
 // ---------- Studio settings (hardening) ----------
 
@@ -21,7 +22,7 @@ export const SystemSettings = z.object({
   backups_kept: z.number().int().min(1).max(200).default(10),
 });
 export type SystemSettings = z.infer<typeof SystemSettings>;
-export const PatchSystemSettings = SystemSettings.partial();
+export const PatchSystemSettings = patchOf(SystemSettings);
 export type PatchSystemSettings = z.infer<typeof PatchSystemSettings>;
 
 // ---------- Problems ----------
