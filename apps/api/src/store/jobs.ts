@@ -1,8 +1,12 @@
 import { randomInt } from 'node:crypto';
-import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, lt, ne } from 'drizzle-orm';
 import {
   ACTIVE_JOB_STATUSES,
+  JOB_GROUP_STATUSES,
   SIZE_PRESETS,
+  type JobGroup,
+  type JobType,
+  type QueueCounts,
   type FrameShape,
   type Job,
   type JobStatus,
@@ -27,6 +31,14 @@ import { blobs, jobs, pods, projects, shotRefs, shots, workflows } from '../db/s
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { shotCodes } from './codes.js';
+import {
+  buildRefs,
+  jobLabel,
+  jobType,
+  shotTitles,
+  typeCondition,
+  waitingReasons,
+} from './jobmeta.js';
 import { fileUrl } from './library.js';
 import { getShot } from './shots.js';
 import { loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
@@ -46,6 +58,13 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
   const codes = shotCodes(db, [
     ...new Set(rows.map((r) => r.projectId).filter((x): x is string => !!x)),
   ]);
+  const titles = shotTitles(db, [
+    ...new Set(rows.map((r) => r.shotId).filter((x): x is string => !!x)),
+  ]);
+  const refs = rows.some((r) => r.kind === 'asset_look' || r.kind === 'asset_view')
+    ? buildRefs(db)
+    : new Map();
+  const reasons = waitingReasons(db, rows);
   return rows.map((r) => {
     const w = wf.find((x) => x.id === r.workflowId);
     const p = podRows.find((x) => x.id === r.podId);
@@ -85,6 +104,15 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       attempts: r.attempts,
       pinned_pod_id: r.pinnedPodId ?? null,
       batch_id: r.batchId ?? null,
+      label: jobLabel(r, {
+        ref: refs.get(r.id),
+        code: (r.shotId && codes.get(r.shotId)) || null,
+        title: (r.shotId && titles.get(r.shotId)) || undefined,
+        workflow: w?.name,
+      }),
+      type: jobType(r, refs.get(r.id)),
+      build_id: refs.get(r.id)?.buildId ?? null,
+      waiting_reason: reasons.get(r.id) ?? null,
     };
   });
 }
@@ -105,6 +133,11 @@ export function listJobs(
     status?: JobStatus;
     /** Only jobs that haven't finished (queued, on a pod, or lost). */
     active?: boolean;
+    /** One Queue filter: waiting, sending, done or failed. */
+    group?: JobGroup;
+    type?: JobType;
+    /** Only jobs created before this time (for paging back). */
+    before?: string;
     limit?: number;
   },
 ): Job[] {
@@ -113,6 +146,9 @@ export function listJobs(
     q.shot_id ? eq(jobs.shotId, q.shot_id) : undefined,
     q.status ? eq(jobs.status, q.status) : undefined,
     q.active ? inArray(jobs.status, ACTIVE_JOB_STATUSES) : undefined,
+    q.group ? inArray(jobs.status, JOB_GROUP_STATUSES[q.group]) : undefined,
+    typeCondition(db, q.type),
+    q.before ? lt(jobs.createdAt, q.before) : undefined,
   ].filter((c) => c !== undefined);
   const rows = db
     .select()
@@ -122,6 +158,25 @@ export function listJobs(
     .limit(q.limit ?? 200)
     .all();
   return jobDtos(db, rows);
+}
+
+/** How many jobs each Queue filter holds, optionally for one type. */
+export function queueCounts(db: Db, type?: JobType): QueueCounts {
+  const rows = db
+    .select({ status: jobs.status, n: count() })
+    .from(jobs)
+    .where(typeCondition(db, type))
+    .groupBy(jobs.status)
+    .all();
+  const n = (statuses: JobStatus[]) =>
+    rows.filter((r) => statuses.includes(r.status as JobStatus)).reduce((a, r) => a + r.n, 0);
+  return {
+    waiting: n(JOB_GROUP_STATUSES.waiting),
+    sending: n(JOB_GROUP_STATUSES.sending),
+    done: n(JOB_GROUP_STATUSES.done),
+    failed: n(JOB_GROUP_STATUSES.failed),
+    lost: n(['lost']),
+  };
 }
 
 /** Finished clips of a shot, newest first. */
@@ -361,8 +416,31 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
 export function redoJob(db: Db, id: string, input: RedoBody): Job {
   const b = RedoSchema.parse(input);
   const r = jobRow(db, id);
+  if (r.kind === 'test') {
+    const copy = newId('job');
+    db.insert(jobs)
+      .values({
+        id: copy,
+        kind: 'test',
+        workflowId: r.workflowId,
+        status: 'queued',
+        seed: b.same_seed ? r.seed : newSeed(),
+        width: b.size?.width ?? r.width,
+        height: b.size?.height ?? r.height,
+        frames: r.frames,
+        prompt: r.prompt,
+        inputs: r.inputs,
+        outputs: [],
+        createdAt: now(),
+      })
+      .run();
+    return getJob(db, copy);
+  }
   if (r.kind !== 'shot_video' || !r.shotId) {
-    throw badRequest({ code: 'NOT_A_SHOT', message: 'Only shot renders can be made again.' });
+    throw badRequest({
+      code: 'NOT_A_SHOT',
+      message: 'Only shots and tests can be made again here. Remake pictures in Build an asset.',
+    });
   }
   return createShotJob(db, r.shotId, {
     workflow_id: r.workflowId,

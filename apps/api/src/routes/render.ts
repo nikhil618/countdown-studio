@@ -8,7 +8,9 @@ import {
   type StudioEvent,
   CreateWorkflowBody,
   DuplicateWorkflowBody,
+  JobGroup,
   JobStatus,
+  JobType,
   MoveJobBody,
   PatchJobBody,
   PatchPodBody,
@@ -38,6 +40,7 @@ import {
   redoJob,
   setCut,
   listJobs,
+  queueCounts,
   listTakes,
   patchJob,
   previewShot,
@@ -174,11 +177,18 @@ export async function renderRoutes(
           .enum(['true', 'false'])
           .transform((v) => v === 'true')
           .optional(),
+        group: JobGroup.optional(),
+        type: JobType.optional(),
+        before: z.string().optional(),
         limit: z.coerce.number().int().min(1).max(1000).optional(),
       }),
       req.query,
     );
     return listJobs(db, q);
+  });
+  app.get('/queue/counts', async (req) => {
+    const q = parse(z.object({ type: JobType.optional() }), req.query);
+    return queueCounts(db, q.type);
   });
   app.get('/jobs/:id', async (req) => getJob(db, parse(Id, req.params).id));
   app.get('/queue/groups', async () => queueGroups(db));

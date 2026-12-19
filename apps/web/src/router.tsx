@@ -12,13 +12,14 @@ import { DirectScreen } from './screens/Direct';
 import { BuildAssetScreen } from './screens/BuildAsset';
 import { TakesScreen } from './screens/Takes';
 import { RenderScreen } from './screens/Render';
-import { BuildKind, PromptPurpose } from '@studio/shared';
+import { BuildKind, JobGroup, JobType, PromptPurpose } from '@studio/shared';
 import { api } from './api';
 import { useCurrent } from './state';
 import { useLiveEvents } from './components/events';
 import { CrashScreen, OfflineBanner, Toasts } from './components/problems';
 
-export type BuildSearch = { kind?: BuildKind; name?: string; about?: string };
+export type BuildSearch = { kind?: BuildKind; name?: string; about?: string; build?: string };
+export type RenderSearch = { view?: 'queue'; group?: JobGroup; type?: JobType };
 
 function Shell() {
   useLiveEvents();
@@ -54,7 +55,21 @@ const routeTree = rootRoute.addChildren([
   route('/library', LibraryScreen),
   route('/direct', DirectScreen),
   route('/direct/$shotId/takes', TakesScreen),
-  route('/render', RenderScreen),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/render',
+    component: RenderScreen,
+    // ?view=queue opens the Queue tab, with its filters in the address.
+    validateSearch: (s: Record<string, unknown>): RenderSearch => {
+      const group = JobGroup.safeParse(s.group);
+      const type = JobType.safeParse(s.type);
+      return {
+        ...(s.view === 'queue' && { view: 'queue' as const }),
+        ...(group.success && { group: group.data }),
+        ...(type.success && { type: type.data }),
+      };
+    },
+  }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: '/library/build',
@@ -68,6 +83,7 @@ const routeTree = rootRoute.addChildren([
         ...(kind.success && { kind: kind.data }),
         ...(str(s.name) && { name: str(s.name) }),
         ...(str(s.about) && { about: str(s.about) }),
+        ...(str(s.build) && { build: str(s.build) }),
       };
     },
   }),

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { api } from '../api';
 import { ProblemsButton } from './problems';
+import { Badge } from './ui';
 
 const NAV = [
   { to: '/direct', label: 'Direct' },
@@ -20,6 +21,12 @@ export function podsLabel(pods: { total: number; working: number } | undefined):
 
 export function TopBar({ project }: { project?: string }) {
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 15_000 });
+  const counts = useQuery({
+    queryKey: ['queue-counts', ''],
+    queryFn: () => api.queueCounts(),
+    refetchInterval: 3000,
+  });
+  const waiting = counts.data?.waiting ?? 0;
   const navLink =
     'inline-flex min-h-11 items-center px-3 text-sm font-medium text-muted no-underline hover:text-ink';
 
@@ -48,6 +55,11 @@ export function TopBar({ project }: { project?: string }) {
             }}
           >
             {item.label}
+            {item.to === '/render' && waiting > 0 && (
+              <span className="ml-1.5">
+                <Badge n={waiting} label="waiting for a pod" />
+              </span>
+            )}
           </Link>
         ))}
       </nav>

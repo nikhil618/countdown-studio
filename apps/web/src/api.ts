@@ -33,7 +33,10 @@ import {
   WorkflowDetail,
   WorkflowFamily,
   type CreatePodBody,
+  type JobGroup,
   type JobStatus,
+  type JobType,
+  QueueCounts,
   type CreateWorkflowBody,
   type PatchPodBody,
   type SubmitShotBody,
@@ -210,12 +213,17 @@ export const api = {
       shot_id?: string;
       status?: JobStatus;
       active?: 'true';
+      group?: JobGroup;
+      type?: JobType;
+      before?: string;
       limit?: string;
     } = {},
   ) => {
     const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]);
     return call('GET', `/api/jobs${qs.size ? `?${qs}` : ''}`, z.array(Job));
   },
+  queueCounts: (type?: JobType) =>
+    call('GET', `/api/queue/counts${type ? `?type=${type}` : ''}`, QueueCounts),
   submitShot: (shotId: string, body: SubmitShotBody = {}) =>
     call('POST', `/api/shots/${shotId}/submit`, Job, body),
   cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),

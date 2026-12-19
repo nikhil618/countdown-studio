@@ -13,6 +13,7 @@ import { assetBuilds, assetVersions, blobs, jobs, projectAssets, projects } from
 import { HttpError, badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { queueImageJob } from '../store/jobs.js';
+import { waitingReasons } from '../store/jobmeta.js';
 import { addVersion, fileUrl, getAsset, importAsset, patchAsset } from '../store/library.js';
 import { systemPrompt } from '../store/prompts.js';
 import { globalDefaults, projectDefaults } from '../store/workflows.js';
@@ -60,7 +61,12 @@ function pickOutput(j: JobRow, output?: string) {
   return j.outputs.find((o) => o.mime.startsWith('image/')) ?? j.outputs[0];
 }
 
-function picture(rows: Map<string, JobRow>, id: string, output?: string): BuildPicture {
+function picture(
+  rows: Map<string, JobRow>,
+  id: string,
+  output?: string,
+  reasons: Map<string, string> = new Map(),
+): BuildPicture {
   const j = rows.get(id);
   if (!j)
     return {
@@ -84,7 +90,8 @@ function picture(rows: Map<string, JobRow>, id: string, output?: string): BuildP
     status,
     url: status === 'ready' ? fileUrl(out!.sha256) : null,
     error: status === 'failed' ? (j.error ?? 'No picture came back.') : null,
-    waiting_for: status === 'waiting' ? (j.error ?? 'Waiting for a pod.') : null,
+    waiting_for:
+      status === 'waiting' ? (reasons.get(j.id) ?? j.error ?? 'Waiting for a pod.') : null,
   };
 }
 
@@ -95,7 +102,8 @@ export function buildDto(db: Db, r: Row): AssetBuild {
     ...r.views.map((v) => v.job_id),
   ];
   const rows = jobRows(db, ids);
-  const pic = (id: string, output?: string) => picture(rows, id, output);
+  const reasons = waitingReasons(db, [...rows.values()]);
+  const pic = (id: string, output?: string) => picture(rows, id, output, reasons);
   return {
     id: r.id,
     project_id: r.projectId,

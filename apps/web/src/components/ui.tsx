@@ -120,3 +120,15 @@ export function Working() {
   );
 }
 export const btnLink = `${btn} border border-transparent bg-transparent text-accent! hover:bg-white/5`;
+
+/** A small count, such as jobs waiting for a pod. */
+export function Badge({ n, label }: { n: number; label: string }) {
+  return (
+    <span
+      aria-label={`${n} ${label}`}
+      className="inline-flex min-w-5 items-center justify-center rounded-full bg-accent px-1.5 text-[12px] leading-5 font-semibold text-ground"
+    >
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}

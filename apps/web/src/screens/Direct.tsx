@@ -838,6 +838,15 @@ function ShotPane({
                 ? 'Render another take'
                 : 'Render this shot'}
           </button>
+          {shot.status === 'queued' && (
+            <Link
+              to="/render"
+              search={{ view: 'queue', group: 'waiting' }}
+              className="text-center text-[13px] text-accent"
+            >
+              See why it waits in the Queue
+            </Link>
+          )}
           <Link to="/direct/$shotId/takes" params={{ shotId: shot.id }} className={btnQuiet}>
             {takes.data?.length
               ? `See ${takes.data.length} ${takes.data.length === 1 ? 'take' : 'takes'}`
