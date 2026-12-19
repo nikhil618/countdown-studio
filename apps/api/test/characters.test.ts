@@ -1,0 +1,283 @@
+import path from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import {
+  AssetBuild,
+  AssetDetail,
+  Job,
+  ProjectDetail,
+  QueueGroup,
+  WorkflowDetail,
+  WorkflowFamily,
+} from '@studio/shared';
+import { asGraph } from '../src/comfy/graph.js';
+import { Mapping, checkMapping } from '../src/comfy/mapping.js';
+import { fakeLlm } from './fake-llm.js';
+import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
+import { makeApp } from './helpers.js';
+
+const BUILTINS = path.resolve(import.meta.dirname, '../../../workflows/builtin');
+
+let app: FastifyInstance;
+let pod: FakeComfy | undefined;
+afterEach(async () => {
+  await app?.close();
+  await pod?.close();
+  pod = undefined;
+  delete process.env.TEST_POD_PASSWORD;
+});
+
+const inject = (method: string, url: string, payload?: unknown) =>
+  app.inject({ method: method as 'GET', url, payload: payload as object });
+
+async function settleAll() {
+  for (let i = 0; i < 40; i++) {
+    await app.dispatcher.tick();
+    await app.dispatcher.idle();
+  }
+}
+
+/** Every node class the built-in workflows use (all core ComfyUI nodes). */
+function builtinClasses(): string[] {
+  const classes = new Set<string>();
+  for (const f of readdirSync(BUILTINS).filter((x) => x.endsWith('.json'))) {
+    const g = JSON.parse(readFileSync(path.join(BUILTINS, f), 'utf8')).graph;
+    for (const n of Object.values(g) as { class_type: string }[]) classes.add(n.class_type);
+  }
+  return [...classes];
+}
+
+async function addPod(classes: string[]) {
+  process.env.TEST_POD_PASSWORD = 'sesame';
+  pod = await startFakeComfy({ password: 'sesame' });
+  pod.ext = 'png';
+  pod.pollsToFinish = 0;
+  pod.classes = classes;
+  pod.pngFor = (f) => Buffer.from(`png ${f}`);
+  await inject('POST', '/api/pods', {
+    name: 'Pod 5090',
+    url: pod.url,
+    username: 'studio',
+    password_env: 'TEST_POD_PASSWORD',
+    max_concurrent: 4,
+  });
+}
+
+describe('built-in character workflows', () => {
+  it('ship as valid, ready mappings with only core nodes', () => {
+    const files = readdirSync(BUILTINS).filter((x) => x.endsWith('.json'));
+    expect(files.length).toBeGreaterThanOrEqual(2);
+    for (const f of files) {
+      const raw = JSON.parse(readFileSync(path.join(BUILTINS, f), 'utf8'));
+      const graph = asGraph(raw.graph);
+      const m = Mapping.parse(raw.mapping);
+      expect(checkMapping(m, graph, 'image'), f).toEqual([]);
+      // Every link points at a node that exists.
+      for (const n of Object.values(graph))
+        for (const v of Object.values(n.inputs))
+          if (Array.isArray(v) && typeof v[0] === 'string') expect(graph[v[0]], f).toBeDefined();
+    }
+    expect(builtinClasses().some((c) => /KJ|VHS|CR /.test(c))).toBe(false);
+  });
+
+  it('build a character: grouped jobs wait for a pod, then a look, a turnaround and a bust', async () => {
+    const fake = fakeLlm((p) => {
+      const last = JSON.stringify(p.messages.at(-1)!.content);
+      if (last.includes('tool_result')) return { content: [{ type: 'text', text: 'Pick one.' }] };
+      return {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'a',
+            name: 'make_looks',
+            input: {
+              prompt: 'A 12-year-old boy in a yellow raincoat and red rubber boots, no hat',
+              note: 'First idea',
+              description: {
+                identity: '12-year-old boy, curious',
+                outfit: 'Yellow raincoat over a grey hoodie',
+                footwear: 'Red rubber boots',
+                headwear: 'None',
+              },
+            },
+          },
+        ],
+      };
+    });
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+
+    const defaults = (await inject('GET', '/api/workflow-defaults')).json();
+    const fams = (await inject('GET', '/api/workflows'))
+      .json()
+      .map((f: unknown) => WorkflowFamily.parse(f));
+    const look = fams.find((f: WorkflowFamily) => f.purpose === 'character')!;
+    const sheet = fams.find((f: WorkflowFamily) => f.purpose === 'character_views')!;
+    expect(defaults.character).toBe(look.live.id);
+    expect(defaults.character_views).toBe(sheet.live.id);
+    expect(sheet.live.mapping_problems).toEqual([]);
+
+    const pid = ProjectDetail.parse(
+      (await inject('POST', '/api/projects', { name: 'Countdown' })).json(),
+    ).project.id;
+    let b = AssetBuild.parse(
+      (
+        await inject('POST', '/api/asset-builds', {
+          kind: 'character',
+          name: 'Kai',
+          project_id: pid,
+        })
+      ).json(),
+    );
+    b = AssetBuild.parse(
+      (
+        await inject('POST', `/api/asset-builds/${b.id}/messages`, {
+          text: 'Kai in a yellow raincoat',
+        })
+      ).json(),
+    );
+    expect(b.description).toBe(
+      'Identity: 12-year-old boy, curious\nOutfit: Yellow raincoat over a grey hoodie\nFootwear: Red rubber boots\nHeadwear: None',
+    );
+
+    // No pod yet: the options wait, grouped by the models they need.
+    await settleAll();
+    b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
+    expect(b.rounds[0]!.options.map((o) => o.status)).toEqual([
+      'waiting',
+      'waiting',
+      'waiting',
+      'waiting',
+    ]);
+    const groups = (await inject('GET', '/api/queue/groups'))
+      .json()
+      .map((g: unknown) => QueueGroup.parse(g));
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({
+      queued: 4,
+      staged: 0,
+      models: [
+        'Qwen-Image-2512-Lightning-4steps-V1.0-bf16.safetensors',
+        'qwen_2.5_vl_7b_fp8_scaled.safetensors',
+        'qwen_image_2512_fp8_e4m3fn.safetensors',
+        'qwen_image_vae.safetensors',
+      ],
+      pods: [],
+    });
+
+    // A pod comes up with the nodes: the group goes out.
+    await addPod(builtinClasses());
+    await settleAll();
+    b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
+    expect(b.rounds[0]!.options.map((o) => o.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
+    const lookGraph = pod!.prompts[0]!.graph;
+    expect(lookGraph['6']!.inputs.string_a).toBe(
+      'A 12-year-old boy in a yellow raincoat and red rubber boots, no hat',
+    );
+    expect(lookGraph['9']!.inputs.batch_size).toBe(1);
+    expect(lookGraph['9']!.inputs.width).toBe(1104);
+
+    // Accepting a look makes one sheet job with two views.
+    const pick = b.rounds[0]!.options[2]!.job_id;
+    b = AssetBuild.parse(
+      (await inject('POST', `/api/asset-builds/${b.id}/look`, { job_id: pick })).json(),
+    );
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust']);
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+    await settleAll();
+    b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
+    expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready']);
+    expect(b.views[0]!.url).not.toBe(b.views[1]!.url);
+    const sheetGraph = pod!.prompts.at(-1)!.graph;
+    expect(sheetGraph['9']!.inputs.string_b).toContain('yellow raincoat');
+    expect(sheetGraph['8']).toBeUndefined(); // no face reference: the optional slot goes
+    expect(sheetGraph['10']!.inputs.image2).toBeUndefined();
+    expect(sheetGraph['7']!.inputs.image).toMatch(/\.png$/);
+    const job = Job.parse((await inject('GET', `/api/jobs/${b.views[0]!.job_id}`)).json());
+    expect(job.outputs.map((o) => o.name)).toEqual(['turnaround', 'bust']);
+
+    // Remaking one view of a sheet remakes the sheet.
+    b = AssetBuild.parse(
+      (
+        await inject('POST', `/api/asset-builds/${b.id}/views/Bust/retry`, {
+          note: 'Hood down',
+        })
+      ).json(),
+    );
+    expect(b.views.map((v) => v.status)).toEqual(['waiting', 'waiting']);
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+    await settleAll();
+    expect(pod!.prompts.at(-1)!.graph['9']!.inputs.string_b).toContain('Hood down');
+
+    await inject('POST', `/api/asset-builds/${b.id}/views/all/accept`);
+    const saved = await inject('POST', `/api/asset-builds/${b.id}/save`, { add_to_project: true });
+    expect(saved.statusCode).toBe(200);
+    const asset = AssetDetail.parse(saved.json().asset);
+    expect(asset.latest.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust']);
+    expect(asset.notes).toContain('Footwear: Red rubber boots');
+  });
+
+  it('sends a 1×1 placeholder to a blank picture slot', async () => {
+    app = await makeApp();
+    await addPod(Object.values(SAMPLE_GRAPH).map((n) => n.class_type));
+    const wf = WorkflowDetail.parse(
+      (
+        await inject('POST', '/api/workflows', {
+          name: 'Switching graph',
+          purpose: 'character',
+          graph: SAMPLE_GRAPH,
+        })
+      ).json(),
+    );
+    const put = await inject('PUT', `/api/workflows/${wf.id}/mapping`, {
+      ...wf.mapping,
+      pictures: [{ node_id: '6', input: 'image', when_empty: 'blank' }],
+    });
+    expect(put.statusCode).toBe(200);
+    const res = await inject('POST', `/api/workflows/${wf.id}/test`, { prompt: 'a test' });
+    expect(res.statusCode).toBe(202);
+    await settleAll();
+    const g = pod!.prompts[0]!.graph;
+    expect(g['6']).toBeDefined();
+    expect(pod!.uploads).toHaveLength(1);
+    expect(pod!.uploads[0]).toContain(String(g['6']!.inputs.image));
+    // Sent once per pod.
+    await inject('POST', `/api/workflows/${wf.id}/test`, { prompt: 'again' });
+    await settleAll();
+    expect(pod!.uploads).toHaveLength(1);
+  });
+  it('runs waiting jobs in groups that need the same models', async () => {
+    app = await makeApp();
+    const mk = async (name: string, model: string) => {
+      const graph = structuredClone(SAMPLE_GRAPH);
+      graph['1'].inputs.ckpt_name = model;
+      return WorkflowDetail.parse(
+        (await inject('POST', '/api/workflows', { name, purpose: 'character', graph })).json(),
+      );
+    };
+    const a = await mk('A', 'a.safetensors');
+    const b = await mk('B', 'b.safetensors');
+    for (const [w, prompt] of [
+      [a, 'a1'],
+      [b, 'b1'],
+      [a, 'a2'],
+    ] as const) {
+      await inject('POST', `/api/workflows/${w.id}/test`, { prompt });
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const groups = (await inject('GET', '/api/queue/groups'))
+      .json()
+      .map((g: unknown) => QueueGroup.parse(g));
+    expect(groups.map((g: QueueGroup) => [g.models, g.queued])).toEqual([
+      [['a.safetensors'], 2],
+      [['b.safetensors'], 1],
+    ]);
+    await addPod(Object.values(SAMPLE_GRAPH).map((n) => n.class_type));
+    pod!.models = ['a.safetensors', 'b.safetensors'];
+    await inject('PATCH', `/api/pods/${(await inject('GET', '/api/pods')).json()[0].id}`, {
+      max_concurrent: 1,
+    });
+    await settleAll();
+    expect(pod!.prompts.map((p) => p.graph['2']!.inputs.text)).toEqual(['a1', 'a2', 'b1']);
+  });
+});

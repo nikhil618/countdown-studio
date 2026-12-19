@@ -125,7 +125,7 @@ describe('asset builder', () => {
         await inject('POST', `/api/asset-builds/${b.id}/views/Face/retry`, { note: 'Smile' })
       ).json(),
     );
-    expect(b.views.find((v) => v.name === 'Face')!.status).toBe('making');
+    expect(b.views.find((v) => v.name === 'Face')!.status).toBe('waiting');
     await settleAll();
     b = AssetBuild.parse(
       (await inject('POST', `/api/asset-builds/${b.id}/views/all/accept`)).json(),

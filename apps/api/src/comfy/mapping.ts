@@ -31,7 +31,11 @@ export function suggestMapping(a: Analysis): Mapping {
         typeof n.literals[k] === 'number',
     ).slice(0, 1),
     seed: ports((k, n) => /^(seed|noise_seed)$/.test(k) && typeof n.literals[k] === 'number'),
-    pictures: a.image_loaders.map((l) => ({ node_id: l.node_id, input: 'image' })),
+    pictures: a.image_loaders.map((l) => ({
+      node_id: l.node_id,
+      input: 'image',
+      when_empty: 'remove' as const,
+    })),
     audios: a.audio_loaders.map((l) => ({ node_id: l.node_id, input: 'audio' })),
     batch: ports((k) => k === 'batch_size').slice(0, 1),
     output_node_id:
@@ -53,7 +57,12 @@ export function checkMapping(m: Mapping, graph: ComfyGraph, kind: 'video' | 'ima
   m.size.forEach((p) => has(p, p.width_input) && has(p, p.height_input));
   [...m.frames, ...m.seed, ...m.batch, ...m.pictures, ...m.audios].forEach((p) => has(p, p.input));
   if (m.prompt.length === 0) errs.push('Choose where the prompt goes');
-  if (!m.output_node_id)
+  if (m.outputs.length) {
+    m.outputs.forEach((o) => has(o));
+    const names = m.outputs.map((o) => o.name);
+    const twice = names.filter((n, i) => names.indexOf(n) !== i);
+    if (twice.length) errs.push(`Output names must differ (${[...new Set(twice)].join(', ')})`);
+  } else if (!m.output_node_id)
     errs.push(`Choose the node that saves the finished ${kind === 'video' ? 'clip' : 'picture'}`);
   else has({ node_id: m.output_node_id });
   if (kind === 'video' && m.frames.length === 0) errs.push('Choose where the frame count goes');
@@ -74,6 +83,8 @@ export type RunInputs = {
   pictures: string[];
   audios: string[];
   batch?: number;
+  /** Pod file name of the 1×1 placeholder, for picture slots set to `blank`. */
+  blank?: string;
 };
 
 /** Returns a copy of the graph with the studio's values written into the mapped inputs. */
@@ -91,9 +102,13 @@ export function applyMapping(graph: ComfyGraph, m: Mapping, v: RunInputs): Comfy
   if (v.frames !== undefined) m.frames.forEach((p) => set(p, v.frames));
   m.seed.forEach((p) => set(p, v.seed));
   if (v.batch !== undefined) m.batch.forEach((p) => set(p, v.batch));
-  const fill = (slots: { node_id: string; input: string }[], files: string[]) => {
+  const fill = (
+    slots: { node_id: string; input: string; when_empty?: 'remove' | 'blank' }[],
+    files: string[],
+  ) => {
     slots.forEach((p, i) => {
       if (files[i] !== undefined) set(p, files[i]);
+      else if (p.when_empty === 'blank' && v.blank) set(p, v.blank);
       else removeNode(g, p.node_id);
     });
   };
@@ -110,3 +125,7 @@ function removeNode(g: ComfyGraph, id: string) {
       if (isLink(val) && val[0] === id) delete n.inputs[k];
   }
 }
+
+/** Does a job with this many pictures need the 1×1 placeholder on the pod? */
+export const needsBlank = (m: Mapping, pictures: number) =>
+  m.pictures.some((p, i) => i >= pictures && p.when_empty === 'blank');

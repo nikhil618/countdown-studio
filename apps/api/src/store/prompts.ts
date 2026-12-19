@@ -21,7 +21,8 @@ export const VARIABLES: Record<string, VarDef> = {
   'project.frame_shape': { about: 'The frame shape, like 16:9' },
   'story.text': { about: 'The story or screenplay you gave it' },
   'library.assets': {
-    about: 'Characters, places, props and voices in this project, with their exact words',
+    about:
+      'Characters, places, props and voices in this project, with their exact words and a short description',
   },
   'shots.list': { about: 'Every shot in the project, by code, with its length and title' },
   'shot.id': { about: 'The shot’s code, like S2-C3' },
@@ -277,10 +278,10 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
   const v: Record<string, string> = {};
   if (ctx.projectId) {
     const d = getProject(db, ctx.projectId);
-    const words = new Map(
+    const info = new Map(
       d.assets.length
         ? db
-            .select({ id: assets.id, words: assets.exactWords })
+            .select({ id: assets.id, words: assets.exactWords, notes: assets.notes })
             .from(assets)
             .where(
               inArray(
@@ -289,7 +290,7 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
               ),
             )
             .all()
-            .map((a) => [a.id, a.words])
+            .map((a) => [a.id, a])
         : [],
     );
     v['project.name'] = d.project.name;
@@ -299,8 +300,10 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
     v['library.assets'] =
       d.assets
         .map((a) => {
-          const w = words.get(a.asset_id);
-          return `- ${a.name} (${a.kind})${w ? `: ${w}` : ''}`;
+          const i = info.get(a.asset_id);
+          const notes = i?.notes.replace(/\s+/g, ' ').trim() ?? '';
+          const about = notes.length > 240 ? `${notes.slice(0, 239)}…` : notes;
+          return `- ${a.name} (${a.kind})${i?.words ? `: ${i.words}` : ''}${about ? ` [${about}]` : ''}`;
         })
         .join('\n') || '(nothing brought in yet)';
     v['shots.list'] =

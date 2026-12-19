@@ -73,13 +73,43 @@ export type PatchPodBody = z.input<typeof PatchPodBody>;
 
 // ---------- Workflows ----------
 
-export const WorkflowPurpose = z.enum(['shot_video', 'character', 'scene', 'prop']);
+/**
+ * What a workflow is for. `character_views` turns an accepted character picture into the
+ * reference sheets H3 needs (a turnaround and a bust strip) in one run.
+ */
+export const WorkflowPurpose = z.enum([
+  'shot_video',
+  'character',
+  'character_views',
+  'scene',
+  'prop',
+]);
 export type WorkflowPurpose = z.infer<typeof WorkflowPurpose>;
 
 export const purposeKind = (p: WorkflowPurpose): 'video' | 'image' =>
   p === 'shot_video' ? 'video' : 'image';
 
 const Port = z.object({ node_id: z.string(), input: z.string() });
+
+/**
+ * A picture slot. When a job has no picture for it, `remove` takes the loader out of the graph
+ * (fine when what it feeds is optional); `blank` sends a 1×1 placeholder instead, for graphs
+ * that switch on whether a real picture came in.
+ */
+const PicturePort = Port.extend({
+  when_empty: z.enum(['remove', 'blank']).default('remove'),
+});
+
+/** A save node whose files are kept under a name (a workflow that makes several pictures). */
+const NamedOutput = z.object({
+  node_id: z.string(),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/^[a-z0-9_]+$/, 'Use lower-case letters, digits and _'),
+});
 
 /** Where each studio input goes in a workflow's graph. */
 export const WorkflowMapping = z.object({
@@ -99,12 +129,14 @@ export const WorkflowMapping = z.object({
   frame_multiple: z.number().int().positive().default(1),
   frame_offset: z.number().int().default(0),
   seed: z.array(Port).default([]),
-  /** Ordered picture slots (image loaders). Slots a shot doesn't fill are removed. */
-  pictures: z.array(Port).default([]),
+  /** Ordered picture slots (image loaders). Slots a job doesn't fill are removed or blanked. */
+  pictures: z.array(PicturePort).default([]),
   audios: z.array(Port).default([]),
   /** Image workflows: how many looks per run. */
   batch: z.array(Port).default([]),
   output_node_id: z.string().nullable().default(null),
+  /** Several named outputs, for workflows that save more than one picture. */
+  outputs: z.array(NamedOutput).default([]),
 });
 export type WorkflowMapping = z.infer<typeof WorkflowMapping>;
 
@@ -239,6 +271,8 @@ export const ACTIVE_JOB_STATUSES: JobStatus[] = [
 export const ON_POD_STATUSES: JobStatus[] = ['uploading', 'running', 'downloading'];
 
 export const JobOutput = z.object({
+  /** The mapping's output name, when the workflow names its outputs. */
+  name: z.string().nullable(),
   sha256: z.string(),
   filename: z.string(),
   mime: z.string(),
@@ -283,6 +317,32 @@ export const Job = z.object({
   batch_id: z.string().nullable(),
 });
 export type Job = z.infer<typeof Job>;
+
+/**
+ * Jobs that haven't reached a pod yet, grouped by the models their workflows load, so a pod
+ * set up with one group's models can work through that group in one go.
+ */
+export const QueueGroup = z.object({
+  /** The model files every job in the group needs (sorted); empty when none are named. */
+  models: z.array(z.string()),
+  workflows: z.array(z.object({ id: z.string(), name: z.string(), version: z.number().int() })),
+  /** Waiting for a pod. */
+  queued: z.number().int(),
+  /** In a batch that hasn't been sent. */
+  staged: z.number().int(),
+  oldest_at: z.string(),
+  /** Each pod, and whether it has what the group needs (null: not checked yet). */
+  pods: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      state: PodState,
+      fits: z.boolean().nullable(),
+      missing: z.array(z.string()),
+    }),
+  ),
+});
+export type QueueGroup = z.infer<typeof QueueGroup>;
 
 /** Render somewhere else: on the pod named, or on any pod but the current one. */
 export const MoveJobBody = z.object({ pod_id: z.string().nullable().default(null) });

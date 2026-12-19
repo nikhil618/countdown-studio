@@ -72,3 +72,14 @@ export function analyse(graph: ComfyGraph): Analysis {
     audio_loaders: pick(AUDIO_LOADERS),
   };
 }
+
+const MODEL_FILE = /\.(safetensors|sft|ckpt|pt|pth|gguf|bin|onnx)$/i;
+
+/** The model files a graph loads (any literal input naming one), sorted. */
+export function modelFiles(graph: ComfyGraph): string[] {
+  const files = new Set<string>();
+  for (const n of Object.values(graph))
+    for (const v of Object.values(n.inputs))
+      if (typeof v === 'string' && MODEL_FILE.test(v)) files.add(v);
+  return [...files].sort();
+}

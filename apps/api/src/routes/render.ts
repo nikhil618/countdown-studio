@@ -65,6 +65,7 @@ import {
   setMapping,
   useVersion,
 } from '../store/workflows.js';
+import { queueGroups } from '../store/queue.js';
 
 const Id = z.object({ id: z.string() });
 
@@ -180,6 +181,7 @@ export async function renderRoutes(
     return listJobs(db, q);
   });
   app.get('/jobs/:id', async (req) => getJob(db, parse(Id, req.params).id));
+  app.get('/queue/groups', async () => queueGroups(db));
   app.patch('/jobs/:id', async (req) =>
     patchJob(db, parse(Id, req.params).id, parse(PatchJobBody, req.body).note),
   );
