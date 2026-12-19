@@ -13,6 +13,7 @@ import {
 } from '@studio/shared';
 import { asGraph } from '../src/comfy/graph.js';
 import { Mapping, checkMapping } from '../src/comfy/mapping.js';
+import { podsForGroup, type PodLoad } from '../src/store/queue.js';
 import { fakeLlm } from './fake-llm.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { makeApp } from './helpers.js';
@@ -352,5 +353,85 @@ describe('built-in picture workflows', () => {
     });
     await settleAll();
     expect(pod!.prompts.map((p) => p.graph['2']!.inputs.text)).toEqual(['a1', 'a2', 'b1']);
+  });
+
+  it('a pod with room finishes one model set before it starts the next', async () => {
+    app = await makeApp();
+    const mk = async (name: string, model: string) => {
+      const graph = structuredClone(SAMPLE_GRAPH);
+      graph['1'].inputs.ckpt_name = model;
+      return WorkflowDetail.parse(
+        (await inject('POST', '/api/workflows', { name, purpose: 'character', graph })).json(),
+      );
+    };
+    const a = await mk('A', 'a.safetensors');
+    const b = await mk('B', 'b.safetensors');
+    for (const [w, prompt] of [
+      [a, 'a1'],
+      [b, 'b1'],
+      [a, 'a2'],
+    ] as const) {
+      await inject('POST', `/api/workflows/${w.id}/test`, { prompt });
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await addPod(Object.values(SAMPLE_GRAPH).map((n) => n.class_type));
+    pod!.models = ['a.safetensors', 'b.safetensors'];
+    pod!.pollsToFinish = 3;
+    // Room for 4, but B waits while A's models are in use.
+    await app.dispatcher.tick();
+    await app.dispatcher.idle();
+    expect(pod!.prompts.map((p) => p.graph['2']!.inputs.text)).toEqual(['a1', 'a2']);
+    await settleAll();
+    expect(pod!.prompts.map((p) => p.graph['2']!.inputs.text)).toEqual(['a1', 'a2', 'b1']);
+  });
+
+  it('pods keep the models they have loaded', () => {
+    const x = { id: 'x' };
+    const y = { id: 'y' };
+    const z = { id: 'z' };
+    const loads = new Map<string, PodLoad>([
+      ['x', { busy: new Set(), last: 'A' }],
+      ['y', { busy: new Set(), last: 'B' }],
+      ['z', { busy: new Set(['C']), last: 'C' }],
+    ]);
+    const wantAll = () => true;
+    // A goes to the pod that has A; y keeps B for B's jobs; z is busy with C.
+    expect(podsForGroup([x, y, z], loads, 'A', wantAll)).toEqual([x]);
+    expect(podsForGroup([x, y, z], loads, 'B', wantAll)).toEqual([y]);
+    expect(podsForGroup([x, y, z], loads, 'C', wantAll)).toEqual([z]);
+    // No B work left for y: it may switch.
+    expect(podsForGroup([x, y, z], loads, 'A', (_p, g) => g !== 'B')).toEqual([x, y]);
+    // A new pod with nothing loaded takes anything, after pods already on the models.
+    const fresh = { id: 'n' };
+    expect(podsForGroup([fresh, x], loads, 'A', wantAll)).toEqual([x, fresh]);
+  });
+
+  it('Check warns about ComfyUI settings that unload models, and the studio never frees VRAM', async () => {
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS });
+    await addPod(builtinClasses());
+    pod!.argv = ['main.py', '--listen', '--disable-smart-memory', '--cache-none'];
+    pod!.ramGb = 32;
+    const id = (await inject('GET', '/api/pods')).json()[0].id;
+    const checked = (await inject('POST', `/api/pods/${id}/check`, {})).json();
+    expect(checked.memory).toMatchObject({
+      ram_total_gb: 32,
+      flags: ['--listen', '--disable-smart-memory', '--cache-none'],
+    });
+    expect(checked.memory.warnings).toHaveLength(3);
+    expect(checked.memory.warnings[0]).toContain('--disable-smart-memory');
+    expect(checked.memory.warnings[2]).toContain('64 GB');
+
+    pod!.argv = ['main.py', '--listen'];
+    pod!.ramGb = 128;
+    const ok = (await inject('POST', `/api/pods/${id}/check`, {})).json();
+    expect(ok.memory.warnings).toEqual([]);
+
+    // Run some renders: nothing ever asks ComfyUI to free memory or unload models.
+    const fams = (await inject('GET', '/api/workflows')).json();
+    for (const f of fams.slice(0, 2))
+      await inject('POST', `/api/workflows/${f.live.id}/test`, { prompt: 'x' });
+    await settleAll();
+    expect(pod!.prompts.length).toBeGreaterThan(0);
+    expect(pod!.requests.filter((r) => r === '/free')).toEqual([]);
   });
 });

@@ -252,6 +252,22 @@ load, and a pod works through one group before switching models. `GET /api/queue
 the groups, how many jobs each has, and which pods can take them, so you know which models to
 put on the next pod you start.
 
+#### Keeping models loaded
+
+Loading a model from the network volume takes far longer than a render, so the studio keeps
+each pod on the models it has loaded:
+
+- A pod keeps taking jobs that use the models it has. It moves to another model set only once
+  its current jobs have finished and no waiting job needs its models, so one pod never swaps
+  between two sets. With several pods, each keeps its own set.
+- The studio never tells ComfyUI to free memory or unload models.
+- **Check** on a pod reads ComfyUI's start-up flags and lists any that unload models
+  (`--disable-smart-memory`, `--lowvram`, `--novram`, `--cache-none`, `--cpu`). Remove them
+  from the pod's ComfyUI start command. ComfyUI's default (smart memory) is right for a 5090.
+- Qwen-Image 2512 and Edit 2511 are about 20 GB each, so both don't fit in 32 GB of VRAM at
+  once. The set not in use waits in system RAM, so a pod with 64 GB of RAM or more switches
+  without reading the files from disk again. Check warns below 48 GB.
+
 ### Change the system prompts
 
 **Prompts** lists every model job with the text it starts from. Edit it with the variables

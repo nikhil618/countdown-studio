@@ -4,6 +4,7 @@ import {
   type CreatePodBody,
   type PatchPodBody,
   type Pod,
+  type PodMemory,
   type PodState,
   type WorkflowCheck,
   CreatePodBody as CreatePodSchema,
@@ -81,6 +82,7 @@ function toDto(r: PodRow, active: number, files: number): Pod {
     gpu: r.gpu ?? null,
     active_jobs: active,
     checks: (r.checks as WorkflowCheck[] | null) ?? null,
+    memory: (r.memory as PodMemory | null) ?? null,
     files_cached: files,
     down_since: r.downSince ?? null,
     created_at: r.createdAt,
@@ -257,6 +259,53 @@ export async function pingPod(db: Db, id: string): Promise<PodState> {
   }
 }
 
+const GB = 1024 ** 3;
+
+/** ComfyUI flags that push models out of VRAM between jobs, and what to tell the person. */
+const UNLOADING_FLAGS: [string, string][] = [
+  [
+    '--disable-smart-memory',
+    'ComfyUI is started with --disable-smart-memory, so it unloads every model after each job. Remove that flag from the pod’s ComfyUI start command.',
+  ],
+  [
+    '--lowvram',
+    'ComfyUI is started with --lowvram, which keeps parts of each model in system RAM. Remove it; a 32 GB card does not need it.',
+  ],
+  [
+    '--novram',
+    'ComfyUI is started with --novram, which keeps models out of VRAM. Remove it from the start command.',
+  ],
+  ['--cpu', 'ComfyUI is started with --cpu, so it does not use the GPU at all. Remove it.'],
+  [
+    '--cache-none',
+    'ComfyUI is started with --cache-none, so it reloads the models for every job. Remove it.',
+  ],
+];
+
+/** What a pod's /system_stats says about keeping models loaded. */
+export function podMemory(stats: {
+  system?: Record<string, unknown>;
+  devices?: { vram_total?: number }[];
+}): PodMemory {
+  const argv = Array.isArray(stats.system?.argv) ? (stats.system.argv as unknown[]) : [];
+  const flags = argv.filter((a): a is string => typeof a === 'string' && a.startsWith('--'));
+  const vram = stats.devices?.[0]?.vram_total;
+  const ram = stats.system?.ram_total;
+  const ramGb = typeof ram === 'number' ? Math.round(ram / GB) : null;
+  const warnings = UNLOADING_FLAGS.filter(([f]) => flags.includes(f)).map(([, w]) => w);
+  if (ramGb !== null && ramGb < 48) {
+    warnings.push(
+      `This pod has ${ramGb} GB of system RAM. Models that leave VRAM wait in RAM; with 64 GB or more, switching between model sets doesn’t reload them from disk.`,
+    );
+  }
+  return {
+    vram_total_gb: typeof vram === 'number' ? Math.round(vram / GB) : null,
+    ram_total_gb: ramGb,
+    flags,
+    warnings,
+  };
+}
+
 /**
  * Full check: is the pod up, and does it have the nodes and models each workflow needs?
  * Checks the latest version of every workflow, or only the ones given (kept alongside the
@@ -267,7 +316,11 @@ export async function checkPod(db: Db, id: string, workflowIds?: string[]): Prom
   if (state !== 'ready') return getPod(db, id);
   const client = clientFor(podRow(db, id)) as ComfyClient;
   try {
-    const info = await client.objectInfo();
+    const [info, stats] = await Promise.all([client.objectInfo(), client.systemStats()]);
+    db.update(pods)
+      .set({ memory: podMemory(stats) })
+      .where(eq(pods.id, id))
+      .run();
     const ids = workflowIds ?? listWorkflowRows(db, { latestOnly: true }).map((w) => w.id);
     const checks = ids.map((wid) => {
       const w = loadWorkflow(db, wid);

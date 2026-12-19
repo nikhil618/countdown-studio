@@ -300,4 +300,7 @@ export const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  `
+  ALTER TABLE pods ADD COLUMN memory TEXT;
+  `,
 ];

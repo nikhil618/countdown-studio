@@ -31,7 +31,7 @@ import {
 } from '../store/pods.js';
 import { loadWorkflow } from '../store/workflows.js';
 import { stoppedBatchIds } from '../store/batches.js';
-import { inGroups } from '../store/queue.js';
+import { inGroups, podLoads, podsForGroup } from '../store/queue.js';
 import { getSystemSettings, recordProblem } from '../store/system.js';
 
 type Log = {
@@ -274,9 +274,27 @@ export class Dispatcher {
     );
     if (queued.length === 0) return;
     await this.ensureChecks([...new Set(queued.map((j) => j.workflowId))]);
+    // Could a waiting job of this model group go to this pod? (As of the start of this pass;
+    // jobs handed out meanwhile are seen on the next tick.)
+    const seen = new Map<string, boolean>();
+    const wanted = (p: PodRow, group: string) => {
+      const k = `${p.id}\n${group}`;
+      let v = seen.get(k);
+      if (v === undefined) {
+        v = queued.some(
+          (q) =>
+            (key.get(q.workflowId) ?? '') === group &&
+            (!q.pinnedPodId || q.pinnedPodId === p.id) &&
+            q.avoidPodId !== p.id &&
+            podFitsWorkflow(p, q.workflowId) === true,
+        );
+        seen.set(k, v);
+      }
+      return v;
+    };
     for (const j of queued) {
       if (jobRow(this.db, j.id).status !== 'queued') continue;
-      const pod = this.pickPod(j);
+      const pod = this.pickPod(j, key.get(j.workflowId) ?? '', wanted);
       if (!pod) continue;
       this.db
         .update(jobs)
@@ -289,14 +307,28 @@ export class Dispatcher {
     }
   }
 
-  /** The least busy pod with room that may take the job and has what its workflow needs. */
-  private pickPod(j: JobRow): PodRow | undefined {
+  /**
+   * A pod with room that may take the job and has what its workflow needs. Pods keep the models
+   * they have loaded: one already on the job's models comes first, a pod busy with other models
+   * waits until they finish, and least busy breaks ties.
+   */
+  private pickPod(
+    j: JobRow,
+    group: string,
+    wanted: (p: PodRow, group: string) => boolean,
+  ): PodRow | undefined {
     const allowed = (p: PodRow) =>
       (!j.pinnedPodId || p.id === j.pinnedPodId) && p.id !== j.avoidPodId;
-    const pod = podsWithRoom(this.db).find(
+    const fit = podsWithRoom(this.db).filter(
       (p) => allowed(p) && podFitsWorkflow(p, j.workflowId) === true,
     );
+    const loads = podLoads(
+      this.db,
+      fit.map((p) => p.id),
+    );
+    const pod = podsForGroup(fit, loads, group, wanted)[0];
     if (pod) return pod;
+    if (fit.length) return undefined; // a pod could take it once it finishes its current models
     // Say why it waits when no pod could ever take it as things stand.
     const ready = this.db.select().from(pods).where(eq(pods.state, 'ready')).all().filter(allowed);
     if (ready.length && ready.every((p) => podFitsWorkflow(p, j.workflowId) === false)) {

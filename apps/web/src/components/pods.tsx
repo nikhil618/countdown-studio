@@ -21,7 +21,15 @@ export function podMeta(p: Pod): string {
     return `The pod refused the password in ${p.password_env}. Check the value in .env, then restart the studio.`;
   if (p.state === 'no_password')
     return `${p.password_env} is not set in .env yet. Add it, then restart the studio.`;
-  const parts = [p.gpu ? `${p.gpu}.` : undefined];
+  const mem = p.memory;
+  const sizes = [
+    mem?.vram_total_gb ? `${mem.vram_total_gb} GB VRAM` : null,
+    mem?.ram_total_gb ? `${mem.ram_total_gb} GB RAM` : null,
+  ].filter(Boolean);
+  const parts = [
+    p.gpu ? `${p.gpu}${sizes.length ? ` (${sizes.join(', ')})` : ''}.` : undefined,
+    mem && mem.warnings.length === 0 ? 'Keeps models loaded between jobs.' : undefined,
+  ];
   if (p.checks) {
     const bad = p.checks.filter((c) => c.missing_nodes.length || c.missing_models.length);
     parts.push(

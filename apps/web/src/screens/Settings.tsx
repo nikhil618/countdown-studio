@@ -572,6 +572,16 @@ function PodRow({
       </div>
       <ErrorText error={patch.error ?? check.error ?? remove.error} />
       <p className="m-0 text-[13px] text-muted">{podMeta(p)}</p>
+      {p.memory && p.memory.warnings.length > 0 && (
+        <ul
+          aria-label={`Settings that unload models on ${p.name}`}
+          className="m-0 flex flex-col gap-1 pl-5 text-[13px] text-[#f0c674]"
+        >
+          {p.memory.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
     </article>
   );
 }

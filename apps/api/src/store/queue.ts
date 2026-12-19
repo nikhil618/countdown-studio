@@ -1,4 +1,4 @@
-import { inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { QueueGroup, WorkflowCheck } from '@studio/shared';
 import { modelFiles, type ComfyGraph } from '../comfy/graph.js';
 import type { Db } from '../db/index.js';
@@ -49,6 +49,70 @@ export function inGroups<T extends { workflowId: string; createdAt: string }>(
     );
   });
   return { jobs, key };
+}
+
+/** What a pod has in VRAM, as far as the studio can tell. */
+export type PodLoad = {
+  /** Model groups of jobs the pod is rendering now (uploading or running). */
+  busy: Set<string>;
+  /** Model group of the job the pod took last: most likely still loaded. */
+  last?: string;
+};
+
+/** Each pod's load: the model groups it is using now and the one it used last. */
+export function podLoads(db: Db, podIds: string[]): Map<string, PodLoad> {
+  const out = new Map<string, PodLoad>();
+  if (podIds.length === 0) return out;
+  const active = db
+    .select({ podId: jobs.podId, workflowId: jobs.workflowId })
+    .from(jobs)
+    .where(and(inArray(jobs.podId, podIds), inArray(jobs.status, ['uploading', 'running'])))
+    .all();
+  const lastRows = podIds.flatMap((id) =>
+    db
+      .select({ podId: jobs.podId, workflowId: jobs.workflowId })
+      .from(jobs)
+      .where(and(eq(jobs.podId, id), isNotNull(jobs.startedAt)))
+      .orderBy(desc(jobs.startedAt))
+      .limit(1)
+      .all(),
+  );
+  const key = groupKeys(
+    db,
+    [...active, ...lastRows].map((r) => r.workflowId),
+  );
+  for (const id of podIds) out.set(id, { busy: new Set() });
+  for (const r of active) out.get(r.podId!)!.busy.add(key.get(r.workflowId) ?? '');
+  for (const r of lastRows) out.get(r.podId!)!.last = key.get(r.workflowId);
+  return out;
+}
+
+/**
+ * Pods a job of model group `group` may go to, best first, so models stay loaded:
+ * - a pod rendering another group takes nothing new until those jobs finish (no swapping);
+ * - pods already on this group come first (busy with it, or used it last);
+ * - an idle pod moves to another group only when no waiting job it could take needs the group
+ *   it has.
+ */
+export function podsForGroup<P extends { id: string }>(
+  candidates: P[],
+  loads: Map<string, PodLoad>,
+  group: string,
+  /** Whether a waiting job of that group could still go to that pod. */
+  wanted: (pod: P, group: string) => boolean,
+): P[] {
+  const on = (p: P) => {
+    const l = loads.get(p.id);
+    return l ? l.busy.has(group) || (l.busy.size === 0 && l.last === group) : false;
+  };
+  const free = (p: P) => {
+    const l = loads.get(p.id);
+    if (!l) return true;
+    if (l.busy.size > 0) return l.busy.has(group);
+    return l.last === undefined || l.last === group || !wanted(p, l.last);
+  };
+  const ok = candidates.filter(free);
+  return [...ok.filter(on), ...ok.filter((p) => !on(p))];
 }
 
 /** Jobs not yet on a pod, grouped by the models they need, with which pods can take them. */

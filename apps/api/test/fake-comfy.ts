@@ -57,6 +57,11 @@ export type FakeComfy = {
   extFor?: (graph: Record<string, { inputs: Record<string, unknown> }>) => 'mp4' | 'png';
   /** Bytes for a picture, when set; else a stand-in. */
   pngFor?: (filename: string) => Buffer;
+  /** ComfyUI's command line, as /system_stats reports it. */
+  argv: string[];
+  ramGb: number;
+  /** Every path the studio requested, in order. */
+  requests: string[];
 };
 
 export const CLIP = Buffer.from('fake mp4 bytes');
@@ -76,6 +81,9 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
       done.clear();
     },
     failNext: false,
+    argv: ['main.py', '--listen', '0.0.0.0', '--port', '8188'],
+    ramGb: 128,
+    requests: [],
     interrupted: 0,
     classes: Object.values(SAMPLE_GRAPH).map((n) => n.class_type),
     models: ['model.safetensors'],
@@ -89,6 +97,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
   const failing = new Set<string>();
 
   app.addHook('onRequest', async (req, reply) => {
+    state.requests.push(req.url.split('?')[0]!);
     if (state.down) return reply.status(502).send('pod stopped');
     if (!opts.password) return;
     const want = 'Basic ' + Buffer.from(`studio:${opts.password}`).toString('base64');
@@ -96,7 +105,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
   });
 
   app.get('/system_stats', async () => ({
-    system: { comfyui_version: '0.3.0' },
+    system: { comfyui_version: '0.3.0', argv: state.argv, ram_total: state.ramGb * 1024 ** 3 },
     devices: [{ name: 'cuda:0 NVIDIA H100 80GB HBM3 : cudaMallocAsync', vram_total: 1 }],
   }));
   app.get('/object_info', async () =>
