@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   BUILD_VIEWS,
   type AssetBuild,
+  type Attachment,
   type BuildKind,
   type BuildPicture,
   type PromptPurpose,
@@ -18,6 +19,7 @@ import { addVersion, fileUrl, getAsset, importAsset, patchAsset } from '../store
 import { systemPrompt } from '../store/prompts.js';
 import { globalDefaults, projectDefaults } from '../store/workflows.js';
 import { callModel, describeLlmError, textOf } from './call.js';
+import { attachmentBlock } from '../lib/attachments.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
 
 type Row = typeof assetBuilds.$inferSelect;
@@ -523,7 +525,12 @@ const TOOLS: Anthropic.Beta.Messages.BetaTool[] = [
 ];
 
 /** One message from the filmmaker; the builder may make pictures or set the words. */
-export async function builderMessage(deps: BuilderDeps, id: string, text: string) {
+export async function builderMessage(
+  deps: BuilderDeps,
+  id: string,
+  text: string,
+  attachments: Attachment[] = [],
+) {
   const { db } = deps;
   const r0 = row(db, id);
   if (busy.has(id))
@@ -540,10 +547,18 @@ export async function builderMessage(deps: BuilderDeps, id: string, text: string
         : '';
     const messages = [...(r0.messages as MessageParam[])];
     const last = messages.at(-1);
-    const add: Block = { type: 'text', text: text + state };
-    if (last?.role === 'user') (last.content as Block[]).push(add);
-    else messages.push({ role: 'user', content: [add] });
-    update(db, id, { messages, log: [...r0.log, { you: true, text }] });
+    // Attachment blocks become real pictures, PDFs or text right before the call.
+    const add = [
+      { type: 'text', text: text + state },
+      ...attachments.map(attachmentBlock),
+    ] as unknown as Block[];
+    if (last?.role === 'user') (last.content as Block[]).push(...add);
+    else messages.push({ role: 'user', content: add });
+    const shown = attachments.map((a) => ({ ...a, url: `/api/files/${a.sha256}` }));
+    update(db, id, {
+      messages,
+      log: [...r0.log, { you: true, text, ...(shown.length && { attachments: shown }) }],
+    });
 
     const sys = systemPrompt(db, PURPOSE[kind], {
       projectId: r0.projectId ?? undefined,

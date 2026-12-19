@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { ChatHistory, LlmDebugCall, ProjectDetail, Shot } from '@studio/shared';
 import { buildMessages } from '../src/llm/director.js';
 import { fakeLlm, sse } from './fake-llm.js';
-import { makeApp } from './helpers.js';
+import { makeApp, multipart, png } from './helpers.js';
 
 let app: FastifyInstance;
 afterEach(async () => app?.close());
@@ -230,6 +230,54 @@ describe('director', () => {
 
     expect((await inject('DELETE', '/api/director/debug')).statusCode).toBe(204);
     expect((await inject('GET', '/api/director/debug')).json()).toEqual([]);
+  });
+
+  it('sends attached pictures and text files to the model', async () => {
+    const fake = fakeLlm(() => ({ content: [{ type: 'text', text: 'Got them.' }] }));
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const up = async (name: string, type: string, data: Buffer) => {
+      const r = await app.inject({
+        method: 'POST',
+        url: '/api/attachments',
+        ...multipart({}, { name, type, data }),
+      });
+      expect(r.statusCode).toBe(201);
+      return r.json() as { sha256: string; name: string; mime: string; url: string };
+    };
+    const pic = await up('kai.png', 'image/png', png(7));
+    // Browsers often send no type for Markdown; the extension decides.
+    const notes = await up(
+      'notes.md',
+      'application/octet-stream',
+      Buffer.from('# Kai\nRed hoodie'),
+    );
+    expect(notes.mime).toBe('text/markdown');
+    const bad = await app.inject({
+      method: 'POST',
+      url: '/api/attachments',
+      ...multipart({}, { name: 'a.exe', type: 'application/x-msdownload', data: Buffer.from('x') }),
+    });
+    expect(bad.statusCode).toBe(415);
+
+    await inject('POST', `/api/projects/${id}/chat/stream`, {
+      text: 'Use these',
+      attachments: [pic, notes].map(({ sha256, name, mime }) => ({ sha256, name, mime })),
+    });
+    const sent = fake.requests[0]!.messages.at(-1)!.content as {
+      type: string;
+      text?: string;
+      source?: { media_type: string; data: string };
+    }[];
+    expect(sent.map((b) => b.type)).toEqual(['text', 'text', 'image', 'text']);
+    expect(sent[2]!.source!.media_type).toBe('image/png');
+    expect(Buffer.from(sent[2]!.source!.data, 'base64').equals(png(7))).toBe(true);
+    expect(sent[3]!.text).toContain('Red hoodie');
+
+    // The chat keeps only a reference, and shows the files with the message.
+    const h = ChatHistory.parse((await inject('GET', `/api/projects/${id}/chat/history`)).json());
+    expect(h.turns[0]!.user).toBe('Use these');
+    expect(h.turns[0]!.attachments.map((a) => a.name)).toEqual(['kai.png', 'notes.md']);
   });
 
   it('streams every event over a real connection', async () => {

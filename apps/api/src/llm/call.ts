@@ -4,6 +4,7 @@ import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { llmDebug } from '../db/schema.js';
 import { now } from '../lib/http.js';
+import { expandAttachments } from '../lib/attachments.js';
 import { recordProblem } from '../store/system.js';
 import { modelFor, recordUsage, type ClientFactory } from './settings.js';
 
@@ -61,6 +62,7 @@ export async function callModel(
   const stream = client.beta.messages.stream(
     {
       ...params,
+      messages: expandAttachments(params.messages),
       model,
       thinking: params.thinking ?? { type: 'adaptive' },
       output_config: { effort: ctx.settings.effort, ...params.output_config },
@@ -123,6 +125,7 @@ export function contentText(content: unknown): string {
       if (b.type === 'tool_result')
         return `[${b.is_error ? 'tool error' : 'tool result'}] ${contentText(b.content)}`;
       if (b.type === 'image') return '[picture]';
+      if (b.type === 'attachment') return `[attached ${(b as { name?: string }).name}]`;
       if (b.type === 'thinking' || b.type === 'redacted_thinking') return '';
       return `[${b.type}]`;
     })

@@ -179,6 +179,30 @@ export function joinPromptSections(sections: Record<string, string> | null): str
 
 // ---------- Director chat ----------
 
+/** Files the model can read with a message: pictures, PDFs and text. */
+export const ATTACH_MIME = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'application/json',
+] as const;
+export const MAX_ATTACHMENTS = 8;
+
+/** A file sent with a chat message, stored once and referenced by its hash. */
+export const Attachment = z.object({
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  name: z.string().min(1).max(200),
+  mime: z.enum(ATTACH_MIME),
+});
+export type Attachment = z.infer<typeof Attachment>;
+export const AttachmentView = Attachment.extend({ url: z.string(), bytes: z.number().int() });
+export type AttachmentView = z.infer<typeof AttachmentView>;
+
 export const ProposalKind = z.enum(['revise_shot', 'set_refs', 'set_prompt']);
 export type ProposalKind = z.infer<typeof ProposalKind>;
 export const ProposalStatus = z.enum(['pending', 'accepted', 'declined', 'stale']);
@@ -223,6 +247,8 @@ export type ChatStep = z.infer<typeof ChatStep>;
 export const ChatTurn = z.object({
   turn_id: z.string(),
   user: z.string(),
+  /** Files sent with the message. */
+  attachments: z.array(AttachmentView.omit({ bytes: true })).default([]),
   shot_id: z.string().nullable(),
   reply: z.string(),
   steps: z.array(ChatStep),
@@ -246,6 +272,7 @@ export const ChatBody = z.object({
   text: z.string().trim().min(1).max(50_000),
   /** The shot on screen, if any. */
   shot_id: z.string().optional(),
+  attachments: z.array(Attachment).max(MAX_ATTACHMENTS).default([]),
 });
 
 /** Server-sent events from POST /projects/:id/chat/stream. */
@@ -331,7 +358,12 @@ export const AssetBuild = z.object({
   description: z.string(),
   edit_asset_id: z.string().nullable(),
   chat: z.array(
-    z.object({ you: z.boolean(), text: z.string(), round: z.number().int().optional() }),
+    z.object({
+      you: z.boolean(),
+      text: z.string(),
+      round: z.number().int().optional(),
+      attachments: z.array(AttachmentView.omit({ bytes: true })).optional(),
+    }),
   ),
   rounds: z.array(
     z.object({
@@ -357,7 +389,10 @@ export const CreateBuildBody = z.object({
   /** Make a new version of this library asset. */
   edit_asset_id: z.string().optional(),
 });
-export const BuildMessageBody = z.object({ text: z.string().trim().min(1).max(20_000) });
+export const BuildMessageBody = z.object({
+  text: z.string().trim().min(1).max(20_000),
+  attachments: z.array(Attachment).max(MAX_ATTACHMENTS).default([]),
+});
 export const PatchBuildBody = z.object({
   name: z.string().trim().max(200).optional(),
   exact_words: z.string().max(10_000).optional(),

@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { AssetBuild, AssetDetail, ProjectDetail, WorkflowDetail } from '@studio/shared';
 import { fakeLlm } from './fake-llm.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
-import { makeApp } from './helpers.js';
+import { makeApp, multipart, png } from './helpers.js';
 
 let app: FastifyInstance;
 let pod: FakeComfy | undefined;
@@ -74,10 +74,26 @@ describe('asset builder', () => {
         })
       ).json(),
     );
+    // A reference picture goes with the first message.
+    const ref = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/attachments',
+        ...multipart({}, { name: 'ref.png', type: 'image/png', data: png(3) }),
+      })
+    ).json() as { sha256: string };
     const noWf = await inject('POST', `/api/asset-builds/${b.id}/messages`, {
       text: 'A yellow raincoat boy',
+      attachments: [{ sha256: ref.sha256, name: 'ref.png', mime: 'image/png' }],
     });
     expect(noWf.statusCode).toBe(200); // The model said "Hm."
+    expect(AssetBuild.parse(noWf.json()).chat.find((m) => m.you)!.attachments![0]!.name).toBe(
+      'ref.png',
+    );
+    // The picture reaches the model as an image, not as the stored reference.
+    const first = JSON.stringify(fake.requests[0]!.messages[0]!.content);
+    expect(first).toContain('"type":"image"');
+    expect(first).not.toContain('"type":"attachment"');
 
     const wf = WorkflowDetail.parse(
       (

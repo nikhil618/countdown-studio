@@ -1,0 +1,78 @@
+import { readFileSync } from 'node:fs';
+import type { Attachment } from '@studio/shared';
+import type { BlobStore } from './blobs.js';
+
+/**
+ * Chat attachments are stored as `{ type: 'attachment', sha256, name, mime }` blocks, so the
+ * saved chat stays small. Right before a model call they become real image, document or text
+ * blocks read from the blob store.
+ */
+export type AttachmentBlock = { type: 'attachment' } & Attachment;
+
+let store: BlobStore | null = null;
+export function setAttachmentStore(blobs: BlobStore) {
+  store = blobs;
+}
+
+/** Longest text file sent as is; longer ones are cut with a note. */
+const MAX_TEXT = 200_000;
+
+export const attachmentBlock = (a: Attachment): AttachmentBlock => ({
+  type: 'attachment',
+  sha256: a.sha256,
+  name: a.name,
+  mime: a.mime,
+});
+
+type Block = { type: string; [k: string]: unknown };
+
+function expandOne(a: AttachmentBlock): Block[] {
+  if (!store) return [{ type: 'text', text: `[Attached ${a.name}, but it could not be read.]` }];
+  let data: Buffer;
+  try {
+    data = readFileSync(store.pathOf(a.sha256));
+  } catch {
+    return [{ type: 'text', text: `[Attached ${a.name}, but the file is missing.]` }];
+  }
+  if (a.mime.startsWith('image/'))
+    return [
+      { type: 'text', text: `Attached picture: ${a.name}` },
+      {
+        type: 'image',
+        source: { type: 'base64', media_type: a.mime, data: data.toString('base64') },
+      },
+    ];
+  if (a.mime === 'application/pdf')
+    return [
+      {
+        type: 'document',
+        title: a.name,
+        source: { type: 'base64', media_type: 'application/pdf', data: data.toString('base64') },
+      },
+    ];
+  let text = data.toString('utf8');
+  if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}\n[Cut off: the file is longer.]`;
+  return [{ type: 'text', text: `Attached file: ${a.name}\n\n${text}` }];
+}
+
+/** The messages with every attachment block turned into what the model reads. */
+export function expandAttachments<M>(messages: M[]): M[] {
+  return expandAny(messages as { role: string; content: unknown }[]) as M[];
+}
+
+function expandAny(messages: { role: string; content: unknown }[]) {
+  if (!messages.some((m) => Array.isArray(m.content) && m.content.some(isAttachment)))
+    return messages;
+  return messages.map((m) =>
+    Array.isArray(m.content) && m.content.some(isAttachment)
+      ? {
+          ...m,
+          content: (m.content as Block[]).flatMap((b) =>
+            isAttachment(b) ? expandOne(b as AttachmentBlock) : [b],
+          ),
+        }
+      : m,
+  );
+}
+
+const isAttachment = (b: unknown) => (b as { type?: string })?.type === 'attachment';

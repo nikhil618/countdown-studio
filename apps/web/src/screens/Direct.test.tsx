@@ -178,6 +178,6 @@ describe('Direct screen', () => {
     // With no Picture refs, the quick actions point at building, not at writing the prompt.
     expect(screen.getByRole('button', { name: 'Find what S1-C1 needs' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Write the prompt for S1-C1' })).toBeNull();
-    expect(screen.getByRole('separator', { name: 'Resize the Director chat' })).toBeInTheDocument();
+    expect(screen.getByRole('separator', { name: 'Resize the chat' })).toBeInTheDocument();
   });
 });

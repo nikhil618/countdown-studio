@@ -1,3 +1,4 @@
+import type { Attachment } from '@studio/shared';
 import { sqliteTable, text, integer, real, primaryKey, index } from 'drizzle-orm/sqlite-core';
 
 export const projects = sqliteTable('projects', {
@@ -332,9 +333,14 @@ export const assetBuilds = sqliteTable('asset_builds', {
   /** Anthropic messages, exactly as sent and received. */
   messages: text('messages', { mode: 'json' }).notNull().$type<unknown[]>(),
   /** The chat as shown. */
-  log: text('log', { mode: 'json' })
-    .notNull()
-    .$type<{ you: boolean; text: string; round?: number }[]>(),
+  log: text('log', { mode: 'json' }).notNull().$type<
+    {
+      you: boolean;
+      text: string;
+      round?: number;
+      attachments?: (Attachment & { url: string })[];
+    }[]
+  >(),
   rounds: text('rounds', { mode: 'json' })
     .notNull()
     .$type<{ note: string; prompt: string; job_ids: string[]; description?: string }[]>(),

@@ -8,22 +8,37 @@ import {
   type ChatEvent,
   type ChatStep,
   type AssetNeed,
+  type Attachment,
   type ChatTurn,
   type ProjectDetail,
   type Proposal,
   type Shot,
 } from '@studio/shared';
 import { api, streamChat } from '../api';
-import { CHAT_WIDTH, useCurrent } from '../state';
+import { useCurrent } from '../state';
+import { ChatResizer } from '../components/ChatResizer';
 import { Markdown } from '../components/Markdown';
 import { DebugPrompts } from '../components/DebugPrompts';
+import {
+  AttachButton,
+  PendingAttachments,
+  SentAttachments,
+  dropProps,
+  useAttachments,
+} from '../components/Attachments';
 import { ErrorText, VoiceIcon, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 
 const MAX_PICTURES = 9;
 const MAX_VOICES = 3;
 
 /** The turn being streamed, shown under the saved ones until it ends. */
-type Live = { user: string; reply: string; steps: ChatStep[]; proposals: Proposal[] };
+type Live = {
+  user: string;
+  files: ChatTurn['attachments'];
+  reply: string;
+  steps: ChatStep[];
+  proposals: Proposal[];
+};
 
 export function DirectScreen() {
   const { projectId, shotByProject, setShot } = useCurrent();
@@ -113,9 +128,13 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
     if (e.type === 'shots_changed') void qc.invalidateQueries({ queryKey: ['project', pid] });
     if (e.type === 'error') setError(new Error(e.message));
   };
-  const run = async (body: { text: string; shot_id?: string } | null, user: string) => {
+  const run = async (
+    body: { text: string; shot_id?: string; attachments?: Attachment[] } | null,
+    user: string,
+    files: ChatTurn['attachments'] = [],
+  ) => {
     setError(null);
-    setLive({ user, reply: '', steps: [], proposals: [] });
+    setLive({ user, files, reply: '', steps: [], proposals: [] });
     try {
       await streamChat(pid, body, onEvent);
     } catch (e) {
@@ -138,11 +157,19 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
     if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
   }, [history.data, live]);
 
+  const files = useAttachments();
+  const canSend = !live && !files.uploading && (!!draft.trim() || files.attachments.length > 0);
   const send = (text: string) => {
-    const t = text.trim();
-    if (!t || live) return;
+    const sent = files.attachments;
+    const t = text.trim() || (sent.length ? 'Here are the attached files.' : '');
+    if (!t || live || files.uploading) return;
     setDraft('');
-    void run({ text: t, shot_id: shot?.id }, t);
+    files.clear();
+    void run(
+      { text: t, shot_id: shot?.id, attachments: sent },
+      t,
+      sent.map((a) => ({ ...a, url: `/api/files/${a.sha256}` })),
+    );
   };
   const setModel = useMutation({
     mutationFn: (model: string) => api.setLlmSettings({ model }),
@@ -241,6 +268,7 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
             turn={{
               turn_id: 'live',
               user: live.user,
+              attachments: live.files,
               shot_id: null,
               reply: live.reply,
               steps: live.steps,
@@ -276,7 +304,10 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
             </Link>
           )}
         </div>
-        <div className="flex flex-col gap-1 rounded-[14px] border border-[#75798c] bg-ground px-3.5 pt-3 pb-2">
+        <div
+          {...dropProps(files)}
+          className="flex flex-col gap-1 rounded-[14px] border border-[#75798c] bg-ground px-3.5 pt-3 pb-2"
+        >
           <label htmlFor="say" className="text-[13px] text-muted">
             {shot ? `About ${shot.code}, ${shot.title}` : `About ${detail.project.name}`}
           </label>
@@ -294,8 +325,10 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
             placeholder="Tell the Director what to change"
             className="w-full resize-none border-0 bg-transparent p-0 text-[15px] leading-normal text-ink outline-offset-4"
           />
+          <PendingAttachments state={files} />
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[12px] text-faint">
+            <AttachButton state={files} disabled={!!live} />
+            <span className="mr-auto text-[12px] text-faint">
               {history.data && history.data.tokens.input > 0
                 ? `${tokens(history.data.tokens.input)} tokens in, ${tokens(history.data.tokens.output)} out so far`
                 : ''}
@@ -308,7 +341,7 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
               <button
                 type="button"
                 className={btnPrimary}
-                disabled={!draft.trim()}
+                disabled={!canSend}
                 onClick={() => send(draft)}
               >
                 Send
@@ -318,54 +351,6 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
         </div>
       </div>
     </section>
-  );
-}
-
-/** Drag (or use the arrow keys on) the chat's right edge to resize it on wide screens. */
-function ChatResizer() {
-  const { chatWidth, setChatWidth } = useCurrent();
-  const drag = useRef<{ x: number; w: number } | null>(null);
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize the Director chat"
-      aria-valuemin={CHAT_WIDTH.min}
-      aria-valuemax={CHAT_WIDTH.max}
-      aria-valuenow={chatWidth}
-      tabIndex={0}
-      title="Drag to resize. Double-click to reset."
-      onPointerDown={(e) => {
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, w: chatWidth };
-      }}
-      onPointerMove={(e) => {
-        if (drag.current) setChatWidth(drag.current.w + e.clientX - drag.current.x);
-      }}
-      onPointerUp={() => (drag.current = null)}
-      onPointerCancel={() => (drag.current = null)}
-      onDoubleClick={() => setChatWidth(CHAT_WIDTH.initial)}
-      onKeyDown={(e) => {
-        const step = e.shiftKey ? 64 : 16;
-        const next =
-          e.key === 'ArrowLeft'
-            ? chatWidth - step
-            : e.key === 'ArrowRight'
-              ? chatWidth + step
-              : e.key === 'Home'
-                ? CHAT_WIDTH.min
-                : e.key === 'End'
-                  ? CHAT_WIDTH.max
-                  : null;
-        if (next === null) return;
-        e.preventDefault();
-        setChatWidth(next);
-      }}
-      className="group absolute top-0 -right-[7px] bottom-0 z-20 hidden w-3.5 cursor-col-resize touch-none outline-none xl:block"
-    >
-      <span className="mx-auto block h-full w-0.5 bg-transparent transition-colors group-hover:bg-accent-strong group-focus-visible:bg-accent group-active:bg-accent" />
-    </div>
   );
 }
 
@@ -392,6 +377,7 @@ function Turn({
           {turn.user}
         </p>
       )}
+      <SentAttachments files={turn.attachments} />
       {turn.steps.length > 0 && (
         <p className="m-0 text-[13px] text-muted">
           {turn.steps.map((s, i) => (
