@@ -158,6 +158,47 @@ describe('director', () => {
     expect(req.messages.map((m) => m.role).join(',')).toMatch(/^user(,assistant,user)*$/);
   });
 
+  it('asks the filmmaker to build what a shot needs', async () => {
+    const fake = fakeLlm((p) =>
+      lastUserText(p).includes('tool_result')
+        ? { content: [{ type: 'text', text: 'Build **Kai** first.' }] }
+        : {
+            content: [
+              toolUse('n1', 'request_assets', {
+                needs: [
+                  {
+                    name: 'Kai',
+                    kind: 'character',
+                    description: 'Teen runner, red hoodie',
+                    shots: ['S1-C1'],
+                  },
+                ],
+              }),
+            ],
+          },
+    );
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const events = sse(
+      (await inject('POST', `/api/projects/${id}/chat/stream`, { text: 'What does it need?' }))
+        .body,
+    );
+    const step = events.find((e) => e.type === 'step')!.step as {
+      ok: boolean;
+      label: string;
+      needs: { name: string }[];
+    };
+    expect(step.ok).toBe(true);
+    expect(step.label).toBe('1 asset needs building first');
+    expect(step.needs.map((n) => n.name)).toEqual(['Kai']);
+    // The tool tells the model to wait, and the buttons survive a reload.
+    expect(lastUserText(fake.requests.at(-1)!)).toContain('Asked the filmmaker to build Kai');
+    const h = ChatHistory.parse((await inject('GET', `/api/projects/${id}/chat/history`)).json());
+    expect(h.turns[0]!.steps[0]!.needs).toEqual([
+      { name: 'Kai', kind: 'character', description: 'Teen runner, red hoodie', shots: ['S1-C1'] },
+    ]);
+  });
+
   it('streams every event over a real connection', async () => {
     const fake = fakeLlm(async (p) => {
       await new Promise((r) => setTimeout(r, 30));

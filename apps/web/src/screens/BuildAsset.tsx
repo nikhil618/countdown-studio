@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
 import { BUILD_VIEWS, type AssetBuild, type BuildKind, type BuildPicture } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
@@ -21,8 +21,14 @@ const RING = 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]';
 export function BuildAssetScreen() {
   const { projectId } = useCurrent();
   const qc = useQueryClient();
+  // The Director's "Build this" buttons open here with the kind, name and look filled in.
+  const ask = useSearch({ from: '/library/build' });
   const [buildId, setBuildId] = useState<string | null>(null);
-  const [kind, setKind] = useState<BuildKind>('character');
+  const [kind, setKind] = useState<BuildKind>(ask.kind ?? 'character');
+  // Nothing is made until they press Send, so the Director's look is only a draft.
+  const [asked, setAsked] = useState<string | null>(() =>
+    ask.about ? (ask.name ? `${ask.name}: ${ask.about}` : ask.about) : null,
+  );
   const project = useQuery({
     queryKey: ['project', projectId],
     queryFn: () => api.project(projectId!),
@@ -38,7 +44,8 @@ export function BuildAssetScreen() {
     refetchInterval: (q) => (making(q.state.data) ? 2000 : false),
   });
   const start = useMutation({
-    mutationFn: (k: BuildKind) => api.createBuild({ kind: k, project_id: pid }),
+    mutationFn: (a: { kind: BuildKind; name?: string }) =>
+      api.createBuild({ kind: a.kind, project_id: pid, name: a.name }),
     onSuccess: (b) => {
       qc.setQueryData(['build', b.id], b);
       setBuildId(b.id);
@@ -49,9 +56,9 @@ export function BuildAssetScreen() {
   useEffect(() => {
     if (!buildId && !started.current && recent.isFetched) {
       started.current = true;
-      start.mutate(kind);
+      start.mutate({ kind, name: ask.name });
     }
-  }, [buildId, recent.isFetched, kind, start]);
+  }, [buildId, recent.isFetched, kind, start, ask.name]);
 
   const b = build.data;
   const unsaved = (recent.data ?? []).filter(
@@ -65,9 +72,11 @@ export function BuildAssetScreen() {
           key={b.id}
           b={b}
           projectName={project.data?.project.name}
+          initialDraft={b.rounds.length || b.chat.some((m) => m.you) ? '' : (asked ?? '')}
           onKind={(k) => {
             setKind(k);
-            start.mutate(k);
+            setAsked(null);
+            start.mutate({ kind: k });
           }}
           resume={unsaved}
           onResume={setBuildId}
@@ -113,19 +122,21 @@ function Picture({ p, label }: { p: BuildPicture; label: string }) {
 function Builder({
   b,
   projectName,
+  initialDraft,
   onKind,
   resume,
   onResume,
 }: {
   b: AssetBuild;
   projectName?: string;
+  initialDraft: string;
   onKind: (k: BuildKind) => void;
   resume: AssetBuild[];
   onResume: (id: string) => void;
 }) {
   const qc = useQueryClient();
   const set = (x: AssetBuild) => qc.setQueryData(['build', b.id], x);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialDraft);
   const [round, setRound] = useState(Math.max(0, b.rounds.length - 1));
   const [pick, setPick] = useState<string | null>(null);
   const [name, setName] = useState(b.name);

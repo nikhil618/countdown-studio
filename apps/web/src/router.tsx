@@ -12,10 +12,13 @@ import { DirectScreen } from './screens/Direct';
 import { BuildAssetScreen } from './screens/BuildAsset';
 import { TakesScreen } from './screens/Takes';
 import { RenderScreen } from './screens/Render';
+import { BuildKind } from '@studio/shared';
 import { api } from './api';
 import { useCurrent } from './state';
 import { useLiveEvents } from './components/events';
 import { CrashScreen, OfflineBanner, Toasts } from './components/problems';
+
+export type BuildSearch = { kind?: BuildKind; name?: string; about?: string };
 
 function Shell() {
   useLiveEvents();
@@ -52,7 +55,22 @@ const routeTree = rootRoute.addChildren([
   route('/direct', DirectScreen),
   route('/direct/$shotId/takes', TakesScreen),
   route('/render', RenderScreen),
-  route('/library/build', BuildAssetScreen),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/library/build',
+    component: BuildAssetScreen,
+    // Opened from the Director with what to build filled in.
+    validateSearch: (s: Record<string, unknown>): BuildSearch => {
+      const kind = BuildKind.safeParse(s.kind);
+      const str = (v: unknown) =>
+        typeof v === 'string' && v.trim() ? v.slice(0, 2000) : undefined;
+      return {
+        ...(kind.success && { kind: kind.data }),
+        ...(str(s.name) && { name: str(s.name) }),
+        ...(str(s.about) && { about: str(s.about) }),
+      };
+    },
+  }),
   route('/workflows', WorkflowsScreen),
   route('/prompts', PromptsScreen),
   route('/settings', SettingsScreen),

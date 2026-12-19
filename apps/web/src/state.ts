@@ -1,12 +1,19 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+export const CHAT_WIDTH = { min: 320, max: 760, initial: 392 };
+export const clampChat = (w: number) =>
+  Math.round(Math.min(CHAT_WIDTH.max, Math.max(CHAT_WIDTH.min, w)));
+
 /** UI state kept in this browser: which project is open, and the shot on screen in each. */
 export const useCurrent = create<{
   projectId?: string;
   setProject: (id?: string) => void;
   shotByProject: Record<string, string>;
   setShot: (projectId: string, shotId: string) => void;
+  /** Width of the Director chat on wide screens, in pixels. */
+  chatWidth: number;
+  setChatWidth: (w: number) => void;
 }>()(
   persist(
     (set) => ({
@@ -15,6 +22,8 @@ export const useCurrent = create<{
       shotByProject: {},
       setShot: (projectId, shotId) =>
         set((s) => ({ shotByProject: { ...s.shotByProject, [projectId]: shotId } })),
+      chatWidth: CHAT_WIDTH.initial,
+      setChatWidth: (w) => set({ chatWidth: clampChat(w) }),
     }),
     { name: 'studio-current' },
   ),

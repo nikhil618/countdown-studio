@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { makeRouter } from '../router';
 import { useCurrent } from '../state';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const t = '2026-12-18T00:00:00Z';
 const shot = {
@@ -82,48 +85,53 @@ const llm = {
   key_set: true,
 };
 
+function mount(hist: unknown = history) {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = url.split('?')[0]!;
+      calls.push(`${init?.method ?? 'GET'} ${path}`);
+      const routes: Record<string, unknown> = {
+        '/api/health': {
+          ok: true,
+          service: 's',
+          version: '0',
+          uptime_s: 1,
+          pods: { total: 0, working: 0 },
+        },
+        '/api/projects/prj_1': detail,
+        '/api/projects/prj_1/chat/history': hist,
+        '/api/director/model': llm,
+        '/api/shots/shot_1/takes': [],
+        '/api/projects/prj_1/chat/proposals/prop_1/accept': {
+          proposal: { ...proposal, status: 'accepted' },
+          shot: { ...shot, description: 'Two red eyes follow Kai home.', revision: 2 },
+        },
+      };
+      return path in routes
+        ? Response.json(routes[path])
+        : Response.json({ detail: 'Not found' }, { status: 404 });
+    }),
+  );
+  useCurrent.setState({ projectId: 'prj_1', shotByProject: {} });
+  const router = createRouter({
+    routeTree: makeRouter().routeTree,
+    history: createMemoryHistory({ initialEntries: ['/direct'] }),
+  });
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return calls;
+}
+
 describe('Direct screen', () => {
   it('shows the chat with a suggestion and accepts it', async () => {
-    const calls: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init?: RequestInit) => {
-        const path = url.split('?')[0]!;
-        calls.push(`${init?.method ?? 'GET'} ${path}`);
-        const routes: Record<string, unknown> = {
-          '/api/health': {
-            ok: true,
-            service: 's',
-            version: '0',
-            uptime_s: 1,
-            pods: { total: 0, working: 0 },
-          },
-          '/api/projects/prj_1': detail,
-          '/api/projects/prj_1/chat/history': history,
-          '/api/director/model': llm,
-          '/api/shots/shot_1/takes': [],
-          '/api/projects/prj_1/chat/proposals/prop_1/accept': {
-            proposal: { ...proposal, status: 'accepted' },
-            shot: { ...shot, description: 'Two red eyes follow Kai home.', revision: 2 },
-          },
-        };
-        return path in routes
-          ? Response.json(routes[path])
-          : Response.json({ detail: 'Not found' }, { status: 404 });
-      }),
-    );
-    useCurrent.setState({ projectId: 'prj_1', shotByProject: {} });
-    const router = createRouter({
-      routeTree: makeRouter().routeTree,
-      history: createMemoryHistory({ initialEntries: ['/direct'] }),
-    });
-    render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    );
+    const calls = mount();
     expect(await screen.findByText('Make the threat visible')).toBeInTheDocument();
     expect(screen.getByText('Suggested a change to S1-C1')).toBeInTheDocument();
     expect(screen.getByText('Two red eyes follow Kai home.')).toBeInTheDocument();
@@ -133,5 +141,43 @@ describe('Direct screen', () => {
     await waitFor(() =>
       expect(calls).toContain('POST /api/projects/prj_1/chat/proposals/prop_1/accept'),
     );
+  });
+
+  it('renders Markdown and turns missing assets into build buttons', async () => {
+    mount({
+      ...history,
+      turns: [
+        {
+          ...history.turns[0]!,
+          proposals: [],
+          reply: 'S1-C1 needs **Kai** first.\n\n- a hoodie',
+          steps: [
+            {
+              tool: 'request_assets',
+              label: '1 asset needs building first',
+              ok: true,
+              needs: [
+                {
+                  name: 'Kai',
+                  kind: 'character',
+                  description: 'Teen runner, red hoodie',
+                  shots: ['S1-C1'],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const bold = await screen.findByText('Kai', { selector: 'strong' });
+    expect(bold).toBeInTheDocument();
+    expect(screen.getByText('Build these first')).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'Build Kai' });
+    expect(link.getAttribute('href')).toContain('/library/build?');
+    expect(link.getAttribute('href')).toContain('kind=character');
+    // With no Picture refs, the quick actions point at building, not at writing the prompt.
+    expect(screen.getByRole('button', { name: 'Find what S1-C1 needs' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Write the prompt for S1-C1' })).toBeNull();
+    expect(screen.getByRole('separator', { name: 'Resize the Director chat' })).toBeInTheDocument();
   });
 });
