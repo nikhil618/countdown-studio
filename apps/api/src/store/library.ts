@@ -290,7 +290,7 @@ export function deleteAsset(db: Db, id: string, kind: string) {
 export function listTags(db: Db): { tag: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const r of db.select({ tags: assets.tags, kind: assets.kind }).from(assets).all()) {
-    if (r.kind === 'voice') continue;
+    if (r.kind === 'voice' || r.kind === 'music') continue;
     for (const t of r.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
   }
   return [...counts]
@@ -312,7 +312,7 @@ export function combineTag(db: Db, body: CombineTagBody) {
       .from(assets)
       .orderBy(assets.createdAt)
       .all()
-      .filter((r) => r.kind !== 'voice' && r.tags.includes(body.tag));
+      .filter((r) => r.kind !== 'voice' && r.kind !== 'music' && r.tags.includes(body.tag));
     if (rows.length < 1)
       throw badRequest({ code: 'TAG_EMPTY', message: `No pictures are tagged ${body.tag}.` });
     if (

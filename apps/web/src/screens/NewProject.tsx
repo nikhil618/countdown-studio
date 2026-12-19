@@ -8,6 +8,7 @@ import {
   Chip,
   ErrorText,
   KIND_LABEL,
+  MusicIcon,
   VoiceIcon,
   btnPrimary,
   btnQuiet,
@@ -133,6 +134,8 @@ export function NewProjectScreen() {
                   <span className="flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-surface">
                     {a.kind === 'voice' ? (
                       <VoiceIcon />
+                    ) : a.kind === 'music' ? (
+                      <MusicIcon />
                     ) : (
                       <img src={a.latest.url} alt="" className="h-full w-full object-cover" />
                     )}

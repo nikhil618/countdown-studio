@@ -297,7 +297,11 @@ function Selected({
                 <PurposeNote purpose={fam.purpose} />
               </span>
               <span className="rounded-xl bg-[#2b2d3d] px-2.5 py-0.5">
-                {fam.purpose === 'shot_video' ? 'Makes video' : 'Makes pictures'}
+                {fam.purpose === 'shot_video'
+                  ? 'Makes video'
+                  : fam.purpose === 'music'
+                    ? 'Makes music'
+                    : 'Makes pictures'}
               </span>
               {isDefault && (
                 <span className="rounded-xl bg-[#423a6a] px-2.5 py-0.5 text-ink">
@@ -480,11 +484,14 @@ function TestPanel({
   const [prompt, setPrompt] = useState(
     w.kind === 'video'
       ? 'A slow push-in on a rain-soaked neon alley at night.'
-      : 'A character turnaround on a plain grey background.',
+      : w.kind === 'audio'
+        ? 'Cinematic orchestral build, soft strings and piano, 90 BPM, hopeful.'
+        : 'A character turnaround on a plain grey background.',
   );
   const [jobId, setJobId] = useState<string>();
   const run = useMutation({
-    mutationFn: () => api.testWorkflow(w.id, { prompt }),
+    mutationFn: () =>
+      api.testWorkflow(w.id, w.kind === 'audio' ? { prompt, duration_s: 15 } : { prompt }),
     onSuccess: (j) => setJobId(j.id),
   });
   const job = useQuery({
@@ -503,7 +510,7 @@ function TestPanel({
     void qc.invalidateQueries({ queryKey: ['workflow', w.id] });
   }, [finished, qc, w.id]);
   const out = j?.outputs[0];
-  const thing = w.kind === 'video' ? 'clip' : 'picture';
+  const thing = w.kind === 'video' ? 'clip' : w.kind === 'audio' ? 'track' : 'picture';
   const note = going
     ? `Rendering${j?.pod_name ? ` on ${j.pod_name}` : ''}. The ${thing} shows here when it’s done.${j?.status === 'queued' ? ' Waiting for a pod with room.' : ''}`
     : j?.status === 'failed'
@@ -523,7 +530,14 @@ function TestPanel({
       <h2 className="m-0 text-xl font-medium">Test render</h2>
       <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#262837]">
         {out &&
-          (out.mime.startsWith('video/') ? (
+          (out.mime.startsWith('audio/') ? (
+            <audio
+              src={out.url}
+              controls
+              aria-label="Test track"
+              className="absolute inset-x-4 top-1/2 w-[calc(100%-2rem)] -translate-y-1/2"
+            />
+          ) : out.mime.startsWith('video/') ? (
             <video
               src={out.url}
               controls
@@ -647,7 +661,8 @@ function MappingTable({ w, locked, vName }: { w: WorkflowDetail; locked: boolean
   const outOpts = w.analysis.outputs.map((o) => ({ value: o.node_id, label: o.title }));
 
   const one =
-    (field: 'prompt' | 'frames' | 'seed' | 'batch') => (mm: WorkflowMapping, v: string) => ({
+    (field: 'prompt' | 'frames' | 'duration' | 'lyrics' | 'seed' | 'batch') =>
+    (mm: WorkflowMapping, v: string) => ({
       ...mm,
       [field]: v ? [port(v)] : [],
     });
@@ -658,25 +673,53 @@ function MappingTable({ w, locked, vName }: { w: WorkflowDetail; locked: boolean
     return { ...mm, [field]: list };
   };
   const video = w.kind === 'video';
+  const audio = w.kind === 'audio';
   const rows: Row[] = [
     {
-      name: 'Prompt',
+      name: audio ? 'Style' : 'Prompt',
       options: textOpts,
       value: key(m.prompt[0]),
-      eg: ex ? ex.prompt.slice(0, 60) + (ex.prompt.length > 60 ? '…' : '') : 'The shot’s prompt',
+      eg: ex
+        ? ex.prompt.slice(0, 60) + (ex.prompt.length > 60 ? '…' : '')
+        : audio
+          ? 'Genre, mood, instruments, tempo'
+          : 'The shot’s prompt',
       set: one('prompt'),
     },
-    {
-      name: 'Width and height',
-      options: sizeOpts,
-      value: m.size[0]?.node_id ?? '',
-      optional: true,
-      eg: ex ? `${ex.width} by ${ex.height}` : 'From the project’s frame shape',
-      set: (mm, v) => ({
-        ...mm,
-        size: v ? [{ node_id: v, width_input: 'width', height_input: 'height' }] : [],
-      }),
-    },
+    ...(audio
+      ? [
+          {
+            name: 'Lyrics',
+            options: textOpts,
+            value: key(m.lyrics[0]),
+            optional: true,
+            eg: 'Empty for an instrumental',
+            set: one('lyrics'),
+          },
+          {
+            name: 'Length in seconds',
+            options: numOpts,
+            value: key(m.duration[0]),
+            eg: '30',
+            set: one('duration'),
+          },
+        ]
+      : []),
+    ...(audio
+      ? []
+      : [
+          {
+            name: 'Width and height',
+            options: sizeOpts,
+            value: m.size[0]?.node_id ?? '',
+            optional: true,
+            eg: ex ? `${ex.width} by ${ex.height}` : 'From the project’s frame shape',
+            set: (mm: WorkflowMapping, v: string) => ({
+              ...mm,
+              size: v ? [{ node_id: v, width_input: 'width', height_input: 'height' }] : [],
+            }),
+          },
+        ]),
     ...(video
       ? [
           {
@@ -696,7 +739,7 @@ function MappingTable({ w, locked, vName }: { w: WorkflowDetail; locked: boolean
       options: numOpts,
       value: key(m.seed[0]),
       optional: true,
-      eg: video ? 'A new one each take' : 'A new one each look',
+      eg: video ? 'A new one each take' : audio ? 'A new one each track' : 'A new one each look',
       set: one('seed'),
     },
     ...Array.from({ length: Math.max(picOpts.length, m.pictures.length) }, (_, i) => ({
@@ -715,7 +758,7 @@ function MappingTable({ w, locked, vName }: { w: WorkflowDetail; locked: boolean
       eg: ex ? (ex.audios[i]?.filename ?? 'Empty, switched off') : 'A shot voice, in order',
       set: slot('audios', i),
     })),
-    ...(!video
+    ...(!video && !audio
       ? [
           {
             name: 'Looks at once',
@@ -728,7 +771,7 @@ function MappingTable({ w, locked, vName }: { w: WorkflowDetail; locked: boolean
         ]
       : []),
     {
-      name: video ? 'Finished clip' : 'Finished picture',
+      name: video ? 'Finished clip' : audio ? 'Finished track' : 'Finished picture',
       options: outOpts,
       value: m.output_node_id ?? '',
       eg: 'Saved to your disk',
@@ -750,7 +793,7 @@ function MappingTable({ w, locked, vName }: { w: WorkflowDetail; locked: boolean
         <p className="m-0 text-[13px] text-muted">
           {locked
             ? 'Connected for you. Duplicate this workflow to point these at other nodes.'
-            : `The studio fills these nodes for every ${video ? 'shot' : 'asset'}. Everything else in your workflow stays as you built it.`}
+            : `The studio fills these nodes for every ${video ? 'shot' : audio ? 'track' : 'asset'}. Everything else in your workflow stays as you built it.`}
         </p>
       </div>
       <div className="overflow-x-auto">

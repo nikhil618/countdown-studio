@@ -19,6 +19,7 @@ const TYPES: [JobType | undefined, string][] = [
   ['character', 'Characters'],
   ['scene', 'Scenes'],
   ['prop', 'Props'],
+  ['music', 'Music'],
   ['test', 'Tests'],
 ];
 
@@ -27,6 +28,7 @@ const TYPE_WORD: Record<JobType, string> = {
   character: 'Character',
   scene: 'Scene',
   prop: 'Prop',
+  music: 'Music',
   test: 'Test',
   picture: 'Picture',
 };

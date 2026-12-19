@@ -90,6 +90,7 @@ export type PatchPodBody = z.input<typeof PatchPodBody>;
  * What a workflow is for. `character_views` turns an accepted character picture into the
  * reference sheets H3 needs (a turnaround and a bust strip) in one run. `scene_views` and
  * `prop_views` make one view per run from the accepted picture, so the views keep its look.
+ * `music` makes a music track from a style description and optional lyrics.
  */
 export const WorkflowPurpose = z.enum([
   'shot_video',
@@ -99,11 +100,15 @@ export const WorkflowPurpose = z.enum([
   'scene_views',
   'prop',
   'prop_views',
+  'music',
 ]);
 export type WorkflowPurpose = z.infer<typeof WorkflowPurpose>;
 
-export const purposeKind = (p: WorkflowPurpose): 'video' | 'image' =>
-  p === 'shot_video' ? 'video' : 'image';
+export const WorkflowKind = z.enum(['video', 'image', 'audio']);
+export type WorkflowKind = z.infer<typeof WorkflowKind>;
+
+export const purposeKind = (p: WorkflowPurpose): WorkflowKind =>
+  p === 'shot_video' ? 'video' : p === 'music' ? 'audio' : 'image';
 
 const Port = z.object({ node_id: z.string(), input: z.string() });
 
@@ -140,6 +145,10 @@ export const WorkflowMapping = z.object({
     )
     .default([]),
   frames: z.array(Port).default([]),
+  /** Audio workflows: where the length in seconds goes. */
+  duration: z.array(Port).default([]),
+  /** Music workflows: where the lyrics go (empty lyrics make an instrumental). */
+  lyrics: z.array(Port).default([]),
   /** frames = round(duration × fps ÷ multiple) × multiple + offset */
   fps: z.number().positive().default(24),
   frame_multiple: z.number().int().positive().default(1),
@@ -181,7 +190,7 @@ export const Workflow = z.object({
   version: z.number().int(),
   name: z.string(),
   purpose: WorkflowPurpose,
-  kind: z.enum(['video', 'image']),
+  kind: WorkflowKind,
   source: WorkflowSource,
   filename: z.string(),
   from_family: z.string().nullable(),
@@ -260,7 +269,7 @@ export const SetWorkflowDefaultBody = z.object({
 
 // ---------- Jobs ----------
 
-export const JobKind = z.enum(['shot_video', 'test', 'asset_look', 'asset_view']);
+export const JobKind = z.enum(['shot_video', 'test', 'asset_look', 'asset_view', 'music']);
 export const JobStatus = z.enum([
   /** In a batch that hasn't been sent yet. */
   'staged',
@@ -298,7 +307,7 @@ export const JobOutput = z.object({
 export type JobOutput = z.infer<typeof JobOutput>;
 
 /** What a job is for, as the Queue filters it. `picture` is an asset picture whose build is gone. */
-export const JobType = z.enum(['shot', 'character', 'scene', 'prop', 'test', 'picture']);
+export const JobType = z.enum(['shot', 'character', 'scene', 'prop', 'music', 'test', 'picture']);
 export type JobType = z.infer<typeof JobType>;
 
 export const Job = z.object({
@@ -427,6 +436,23 @@ export const TestWorkflowBody = z.object({
     .optional(),
 });
 export type TestWorkflowBody = z.input<typeof TestWorkflowBody>;
+
+/** Make music with the music workflow; each finished track lands in the Library. */
+export const MakeMusicBody = z.object({
+  name: z.string().trim().min(1).max(200),
+  /** Genre, mood, instruments, tempo: what the track sounds like. */
+  style: z.string().trim().min(1).max(4000),
+  /** Song lyrics with [Verse] / [Chorus] tags; empty makes an instrumental. */
+  lyrics: z.string().max(10_000).default(''),
+  duration_s: z.number().int().min(5).max(240).default(30),
+  /** Takes to make, each with its own seed. */
+  count: z.number().int().min(1).max(4).default(1),
+  /** Also bring each track into this project. */
+  project_id: z.string().optional(),
+  /** Use this workflow instead of the project's or global music default. */
+  workflow_id: z.string().optional(),
+});
+export type MakeMusicBody = z.input<typeof MakeMusicBody>;
 
 export const PatchJobBody = z.object({ note: z.string().max(2000) });
 

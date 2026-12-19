@@ -2,7 +2,15 @@ import { z } from 'zod';
 
 // ---------- Library ----------
 
-export const AssetKind = z.enum(['character', 'costume', 'scene', 'prop', 'layout', 'voice']);
+export const AssetKind = z.enum([
+  'character',
+  'costume',
+  'scene',
+  'prop',
+  'layout',
+  'voice',
+  'music',
+]);
 export type AssetKind = z.infer<typeof AssetKind>;
 
 export const AssetVersion = z.object({

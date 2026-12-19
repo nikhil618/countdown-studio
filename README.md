@@ -252,6 +252,34 @@ load, and a pod works through one group before switching models. `GET /api/queue
 the groups, how many jobs each has, and which pods can take them, so you know which models to
 put on the next pod you start.
 
+### Music workflow on a pod
+
+**Library → Make music** asks the built-in music workflow for one to four takes of a track:
+a name, a style (genre, mood, instruments, tempo), optional lyrics with `[Verse]` and
+`[Chorus]` tags (leave them empty for an instrumental) and a length from 15 seconds to 3
+minutes. Each take runs as its own job, shows on **Render → Queue** under Music, and lands in
+the Library as a Music item you can play, with its style and lyrics in the notes. If a project
+is open, the tracks are brought into it too. Music stays out of shots: it goes under the final
+cut.
+
+The workflow uses ACE-Step 1.5 XL Turbo (8 steps, MIT licence) and only core ComfyUI nodes, so
+ComfyUI must be from January 2026 or later. Put these files on the pod (about 18.5 GB):
+
+| File                                     | Folder under `ComfyUI/models/` | Source                               | License |
+| ---------------------------------------- | ------------------------------ | ------------------------------------ | ------- |
+| `acestep_v1.5_xl_turbo_bf16.safetensors` | `diffusion_models`             | Comfy-Org/ace_step_1.5_ComfyUI_files | MIT     |
+| `qwen_0.6b_ace15.safetensors`            | `text_encoders`                | Comfy-Org/ace_step_1.5_ComfyUI_files | MIT     |
+| `qwen_4b_ace15.safetensors`              | `text_encoders`                | Comfy-Org/ace_step_1.5_ComfyUI_files | MIT     |
+| `ace_1.5_vae.safetensors`                | `vae`                          | Comfy-Org/ace_step_1.5_ComfyUI_files | MIT     |
+
+All four are under `split_files/` in that Hugging Face repo. The built-in sets BPM 90, 4/4 and
+C major in its text encoder node; the style text still steers the feel. Duplicate it on
+**Workflows** to change those, or to save FLAC instead of 320k MP3.
+
+Sound effects, room tone and dialogue need no separate model: MiniMax H3 renders them with each
+shot, from the shot prompt. H3 audio needs about 12 or more steps; a 4-step Turbo LoRA is weak
+on audio.
+
 #### Keeping models loaded
 
 Loading a model from the network volume takes far longer than a render, so the studio keeps

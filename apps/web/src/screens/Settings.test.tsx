@@ -82,6 +82,7 @@ const defaults = {
   character_views: null,
   scene_views: null,
   prop_views: null,
+  music: null,
   scene: null,
   prop: null,
 };

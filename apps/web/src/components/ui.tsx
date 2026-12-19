@@ -8,6 +8,7 @@ export const KIND_LABEL: Record<AssetKind, string> = {
   prop: 'Props',
   layout: 'Layouts',
   voice: 'Voices',
+  music: 'Music',
 };
 export const KIND_ONE: Record<AssetKind, string> = {
   character: 'Character',
@@ -16,6 +17,7 @@ export const KIND_ONE: Record<AssetKind, string> = {
   prop: 'Prop',
   layout: 'Layout',
   voice: 'Voice',
+  music: 'Music',
 };
 
 export const btn =
@@ -65,6 +67,17 @@ export function VoiceIcon() {
   );
 }
 
+export function MusicIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-9 w-9 text-accent">
+      <path
+        d="M9 18.5a2.5 2.5 0 1 1-2.5-2.5c.53 0 1.02.16 1.43.45V5.6l11-2.2v12.1a2.5 2.5 0 1 1-2.5-2.5c.53 0 1.02.16 1.43.45V7.1L9 8.6v9.9Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 /** Shots as frames sized by duration: filled when rendered, outlined while planned. */
 export function Filmstrip({
   shots,
@@ -106,6 +119,7 @@ export const PURPOSE_LABEL = {
   prop_views: 'Prop views',
   scene: 'Scene',
   prop: 'Prop',
+  music: 'Music',
 } as const;
 
 export const select =

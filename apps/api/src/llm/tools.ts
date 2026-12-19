@@ -53,7 +53,7 @@ function findShot(db: Db, projectId: string, code: string): Shot {
 }
 
 function resolveRefs(db: Db, projectId: string, pictures: string[], voices: string[]) {
-  const assets = projectAssetList(db, projectId);
+  const assets = projectAssetList(db, projectId).filter((x) => x.kind !== 'music');
   const find = (name: string, voice: boolean) => {
     const a = assets.find(
       (x) => x.name.toLowerCase() === name.trim().toLowerCase() && (x.kind === 'voice') === voice,

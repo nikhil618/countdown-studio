@@ -6,7 +6,7 @@ import { useCurrent } from '../state';
 import { Chip, ErrorText, btnLink, btnPrimary, btnQuiet, field, label } from './ui';
 
 /** A centered panel over the screen. Escape or the backdrop closes it. */
-function Modal({
+export function Modal({
   title,
   onClose,
   children,

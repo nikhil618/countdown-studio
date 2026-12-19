@@ -48,6 +48,7 @@ export function buildRefs(db: Db): Map<string, BuildRef> {
 export function jobType(r: JobRow, ref: BuildRef | undefined): JobType {
   if (r.kind === 'shot_video') return 'shot';
   if (r.kind === 'test') return 'test';
+  if (r.kind === 'music') return 'music';
   return ref?.kind ?? 'picture';
 }
 
@@ -62,6 +63,7 @@ export function jobLabel(
   o: { ref?: BuildRef; code?: string | null; title?: string; workflow?: string },
 ): string {
   if (r.kind === 'test') return `Test of ${o.workflow || 'a workflow'}`;
+  if (r.kind === 'music') return `Music: ${r.inputs.music?.name || 'a track'}`;
   if (r.kind === 'shot_video') return [o.code ?? 'A shot', o.title].filter(Boolean).join(', ');
   const ref = o.ref;
   if (!ref) return 'A picture for Build an asset';
@@ -173,6 +175,7 @@ export function typeCondition(db: Db, type: JobType | undefined): SQL | undefine
   if (!type) return undefined;
   if (type === 'shot') return eq(jobs.kind, 'shot_video');
   if (type === 'test') return eq(jobs.kind, 'test');
+  if (type === 'music') return eq(jobs.kind, 'music');
   const refs = buildRefs(db);
   if (type === 'picture') {
     const known = [...refs.keys()];
