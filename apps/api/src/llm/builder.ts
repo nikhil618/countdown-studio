@@ -430,14 +430,14 @@ function standardViews(db: Db, r: Row): ViewRow[] {
 /** Gives views new held jobs; views that came from one sheet job share one held job. */
 function holdAll(db: Db, r: Row, views: ViewRow[]): ViewRow[] {
   const made = new Map<string, string>();
-  return views.map((v) => {
-    const key = v.job_id || (v.output ? 'sheet' : `view:${v.name}`);
+  const out = views.map((v) => {
+    // One sheet run makes every sheet view, even after a retake split them across jobs.
+    const key = v.output ? 'sheet' : v.job_id || `view:${v.name}`;
     let job = made.get(key);
     if (!job) {
       const old = v.job_id
         ? db.select({ wf: jobs.workflowId }).from(jobs).where(eq(jobs.id, v.job_id)).get()
         : undefined;
-      if (v.job_id) retire(db, v.job_id);
       const wf =
         old?.wf ??
         (v.output ? (sheetWorkflowFor(db, r) ?? workflowFor(db, r)) : viewWorkflowFor(db, r).id);
@@ -446,6 +446,8 @@ function holdAll(db: Db, r: Row, views: ViewRow[]): ViewRow[] {
     }
     return { ...v, job_id: job, accepted: false };
   });
+  for (const j of new Set(views.map((v) => v.job_id).filter(Boolean))) retire(db, j);
+  return out;
 }
 
 /**
@@ -476,7 +478,7 @@ function startViews(db: Db, r: Row, look: ReturnType<typeof outputRef>, prompt: 
   const sheets = new Map<string, string>();
   const out = views.map((v) => {
     if (v.output) {
-      const key = v.job_id || 'sheet';
+      const key = 'sheet';
       let job = sheets.get(key);
       if (!job) {
         if (!sheet) {
@@ -485,7 +487,7 @@ function startViews(db: Db, r: Row, look: ReturnType<typeof outputRef>, prompt: 
             message: 'Choose a default character views workflow in Settings first.',
           });
         }
-        const note = views.find((x) => (x.job_id || 'sheet') === key && x.note)?.note;
+        const note = views.find((x) => x.output && x.note)?.note;
         job = queueImageJob(db, {
           workflowId: sheet,
           kind: 'asset_view',
@@ -611,9 +613,12 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
       prompt: note ? `${r.look.prompt}\n\n${note}` : r.look.prompt,
       pictures: [look, ...editRef(deps.db, r)],
     });
+    // The sheet makes its siblings again too, but one you already accepted keeps its picture.
     update(deps.db, id, {
       views: r.views.map((v) =>
-        v.job_id === view.job_id ? { ...v, job_id: job, accepted: false, note } : v,
+        v === view || (v.job_id === view.job_id && !v.accepted)
+          ? { ...v, job_id: job, accepted: false, note }
+          : v,
       ),
     });
     deps.kick();
@@ -686,6 +691,58 @@ export function addView(
   });
   deps.kick();
   return getBuild(deps.db, id);
+}
+
+const notSaved = (r: Row) => {
+  if (r.savedAssetId)
+    throw conflict({
+      code: 'BUILD_SAVED',
+      message: 'This build is saved. Redo the asset to change it.',
+    });
+};
+
+/** Takes one extra view out of the build. Standard views stay; reset them instead. */
+export function removeView(db: Db, id: string, name: string) {
+  const r = row(db, id);
+  notSaved(r);
+  const v = r.views.find((x) => x.name.toLowerCase() === name.toLowerCase());
+  if (!v) throw notFound('View');
+  if (!v.ask)
+    throw conflict({
+      code: 'STANDARD_VIEW',
+      message: `${v.name} is a standard view. Reset the views to clear its note instead.`,
+    });
+  if (v.job_id) retire(db, v.job_id);
+  update(db, id, { views: r.views.filter((x) => x !== v) });
+  return getBuild(db, id);
+}
+
+/**
+ * Back to the standard views: extra views go, notes are cleared and unfinished view jobs are
+ * cancelled. With a look approved the standard views are made again from it; without one they
+ * wait on hold (when "Line up the views now" is on) for the next look.
+ */
+export function resetViews(deps: BuilderDeps, id: string) {
+  const { db } = deps;
+  const r = row(db, id);
+  notSaved(r);
+  for (const j of new Set(r.views.map((v) => v.job_id).filter(Boolean))) retire(db, j);
+  const fresh = { ...r, views: [] };
+  let views: ViewRow[] = [];
+  if (r.look) {
+    const look = outputRef(db, r.look.job_id, 'look');
+    const prompt = r.look.prompt;
+    views = db.transaction((tx) => startViews(tx as unknown as Db, fresh, look, prompt));
+  } else if (r.holdViews) {
+    try {
+      views = holdAll(db, fresh, standardViews(db, fresh));
+    } catch {
+      views = [];
+    }
+  }
+  update(db, id, { views });
+  deps.kick();
+  return getBuild(db, id);
 }
 
 export function acceptViews(db: Db, id: string, names: string[] | 'all') {

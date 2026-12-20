@@ -368,6 +368,12 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
       setEditing(null);
     },
   });
+  const remove = useMutation({
+    mutationFn: (name: string) => api.removeView(b.id, name),
+    onSuccess: set,
+  });
+  const reset = useMutation({ mutationFn: () => api.resetViews(b.id), onSuccess: set });
+  const changed = b.views.some((v) => v.extra || v.note);
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState('');
   /** Views one sheet run makes together share a note: "Turnaround and Bust". */
@@ -415,16 +421,28 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
                   </span>
                 </span>
                 {editing !== v.name && (
-                  <button
-                    type="button"
-                    className={btnLink}
-                    onClick={() => {
-                      setEditing(v.name);
-                      setText(v.note);
-                    }}
-                  >
-                    {v.note ? 'Change the note' : 'Add a note'}
-                  </button>
+                  <span className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      className={btnLink}
+                      onClick={() => {
+                        setEditing(v.name);
+                        setText(v.note);
+                      }}
+                    >
+                      {v.note ? 'Change the note' : 'Add a note'}
+                    </button>
+                    {v.extra && (
+                      <button
+                        type="button"
+                        className={btnLink}
+                        disabled={remove.isPending}
+                        onClick={() => remove.mutate(v.name)}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </span>
                 )}
               </div>
               {editing === v.name && (
@@ -461,8 +479,23 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
             : 'Views are made after you approve a look.'}
         </p>
       )}
+      {changed && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={btnQuiet}
+            disabled={reset.isPending}
+            onClick={() => reset.mutate()}
+          >
+            Reset to the standard views
+          </button>
+          <span className="text-[13px] text-muted">
+            Removes the extra views and clears the notes.
+          </span>
+        </div>
+      )}
       <AddView b={b} set={set} />
-      <ErrorText error={hold.error ?? note.error} />
+      <ErrorText error={hold.error ?? note.error ?? remove.error ?? reset.error} />
     </section>
   );
 }
@@ -539,7 +572,17 @@ function Builder({
     mutationFn: (job: string) => api.acceptLook(b.id, job),
     onSuccess: set,
   });
-  const drop = useMutation({ mutationFn: () => api.dropLook(b.id), onSuccess: set });
+  const drop = useMutation({
+    mutationFn: async (fresh: boolean) => {
+      const r = await api.dropLook(b.id);
+      return fresh ? api.resetViews(b.id) : r;
+    },
+    onSuccess: set,
+  });
+  const removeView = useMutation({
+    mutationFn: (name: string) => api.removeView(b.id, name),
+    onSuccess: set,
+  });
   const view = useMutation({
     mutationFn: (a: { name: string; retry?: boolean }) =>
       a.retry ? api.retryView(b.id, a.name) : api.acceptView(b.id, a.name),
@@ -893,6 +936,16 @@ function Builder({
                           >
                             Try again
                           </button>
+                          {v.extra && !saved && (
+                            <button
+                              type="button"
+                              className={btnLink}
+                              disabled={removeView.isPending}
+                              onClick={() => removeView.mutate(v.name)}
+                            >
+                              Remove
+                            </button>
+                          )}
                           {v.status === 'ready' && (
                             <button
                               type="button"
@@ -921,16 +974,26 @@ function Builder({
               <button
                 type="button"
                 className={btnLink}
-                disabled={saved}
-                onClick={() => drop.mutate()}
+                disabled={saved || drop.isPending}
+                onClick={() => drop.mutate(false)}
               >
                 Pick a different look
               </button>
+              {b.views.some((v) => v.extra || v.note) && (
+                <button
+                  type="button"
+                  className={btnLink}
+                  disabled={saved || drop.isPending}
+                  onClick={() => drop.mutate(true)}
+                >
+                  Pick a different look, standard views only
+                </button>
+              )}
             </div>
             {!saved && <AddView b={b} set={set} />}
           </>
         )}
-        <ErrorText error={look.error ?? view.error ?? drop.error} />
+        <ErrorText error={look.error ?? view.error ?? drop.error ?? removeView.error} />
         {b.rounds.length > 0 && (
           <div className="mt-auto flex flex-col gap-2.5 border-t border-line pt-4">
             <h2 className="m-0 text-[15px] font-medium">Everything tried so far</h2>

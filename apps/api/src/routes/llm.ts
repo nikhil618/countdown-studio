@@ -55,6 +55,8 @@ import {
   listBuilds,
   patchBuild,
   remakeView,
+  removeView,
+  resetViews,
   saveBuild,
 } from '../llm/builder.js';
 import { analyzeStory, assistShot, writeShotPrompt } from '../llm/jobs.js';
@@ -286,6 +288,13 @@ export async function llmRoutes(
       .status(201)
       .send(addView(deps, parse(BuildId, req.params).id, parse(AddViewBody, req.body))),
   );
+  app.post('/asset-builds/:id/views/reset', async (req) =>
+    resetViews(deps, parse(BuildId, req.params).id),
+  );
+  app.delete('/asset-builds/:id/views/:name', async (req) => {
+    const p = parse(ViewId, req.params);
+    return removeView(db, p.id, p.name);
+  });
   app.post('/asset-builds/:id/views/:name/retry', async (req) => {
     const p = parse(ViewId, req.params);
     return remakeView(deps, p.id, p.name, parse(RetryViewBody, req.body).note);

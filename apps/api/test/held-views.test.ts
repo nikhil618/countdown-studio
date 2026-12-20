@@ -324,3 +324,107 @@ describe('redo a saved asset', () => {
     expect(project.assets.find((a) => a.asset_id === asset.id)!.version).toBe(1);
   });
 });
+
+describe('back to the standard views', () => {
+  it('removes an extra view, and a reset drops extras and notes for the next look', async () => {
+    const fake = looksLlm('A teenage boy in a grey hoodie');
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+    await addPod();
+    const { id } = await startCharacter();
+    await settleAll();
+    const post = async (url: string, body?: unknown) =>
+      AssetBuild.parse((await inject('POST', url, body)).json());
+    const first = (await getBuild(id)).rounds[0]!.options[0]!.job_id;
+    await post(`/api/asset-builds/${id}/look`, { job_id: first });
+    for (const name of ['Hands', 'Hood down'])
+      await post(`/api/asset-builds/${id}/views`, { name, ask: `a close-up: ${name}` });
+    let b = await post(`/api/asset-builds/${id}/views/Bust/retry`, { note: 'Less smile' });
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Hands', 'Hood down']);
+
+    // One extra goes; its job is cancelled. A standard view can't be removed.
+    const hands = b.views[2]!.job_id;
+    b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/views/hands`)).json());
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Hood down']);
+    expect(Job.parse((await inject('GET', `/api/jobs/${hands}`)).json()).status).toBe('canceled');
+    expect((await inject('DELETE', `/api/asset-builds/${id}/views/Bust`)).statusCode).toBe(409);
+
+    // Pick a different look, standard views only: extras and notes go, standard views wait.
+    b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/look`)).json());
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Hood down']);
+    const before = new Set(b.views.map((v) => v.job_id));
+    b = await post(`/api/asset-builds/${id}/views/reset`);
+    expect(b.views.map((v) => [v.name, v.status, v.note, v.extra])).toEqual([
+      ['Turnaround', 'held', '', false],
+      ['Bust', 'held', '', false],
+    ]);
+    expect(b.views.some((v) => before.has(v.job_id))).toBe(false);
+    expect((await counts()).held).toBe(1);
+
+    // The next look makes just the standard views, without the old note.
+    await settleAll(); // A "Try again" leaves its older run going; let it finish first.
+    const n = pod!.prompts.length;
+    await post(`/api/asset-builds/${id}/look`, { job_id: b.rounds[0]!.options[1]!.job_id });
+    await settleAll();
+    const sent = pod!.prompts.slice(n).map((p) => JSON.stringify(p.graph));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toContain('Less smile');
+
+    // With a look approved, a reset makes the standard views again from it.
+    await post(`/api/asset-builds/${id}/views`, { name: 'Hands', ask: 'both hands' });
+    b = await post(`/api/asset-builds/${id}/views/reset`);
+    expect(b.views.map((v) => [v.name, v.status])).toEqual([
+      ['Turnaround', 'waiting'],
+      ['Bust', 'waiting'],
+    ]);
+  });
+});
+
+describe('retaking one sheet view', () => {
+  it('keeps an accepted Turnaround when the Bust is made again', async () => {
+    const fake = looksLlm('A teenage boy in a grey hoodie');
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+    await addPod();
+    const { id } = await startCharacter();
+    await settleAll();
+    const post = async (url: string, body?: unknown) =>
+      AssetBuild.parse((await inject('POST', url, body)).json());
+    const first = (await getBuild(id)).rounds[0]!.options[0]!.job_id;
+    await post(`/api/asset-builds/${id}/look`, { job_id: first });
+    await settleAll();
+    let b = await post(`/api/asset-builds/${id}/views/Turnaround/accept`);
+    const turnaround = b.views[0]!;
+    expect(turnaround.accepted).toBe(true);
+
+    b = await post(`/api/asset-builds/${id}/views/Bust/retry`, { note: 'Closer on the eyes' });
+    expect(b.views.map((v) => [v.name, v.accepted, v.status])).toEqual([
+      ['Turnaround', true, 'ready'],
+      ['Bust', false, 'waiting'],
+    ]);
+    expect(b.views[0]!.job_id).toBe(turnaround.job_id);
+    expect(b.views[0]!.url).toBe(turnaround.url);
+    await settleAll();
+    b = await post(`/api/asset-builds/${id}/views/all/accept`);
+    expect(b.views.every((v) => v.accepted)).toBe(true);
+    expect((await inject('POST', `/api/asset-builds/${id}/save`, {})).statusCode).toBe(200);
+  });
+
+  it('a different look still makes the whole sheet in one run after a split', async () => {
+    const fake = looksLlm('A teenage boy in a grey hoodie');
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+    await addPod();
+    const { id } = await startCharacter();
+    await settleAll();
+    const post = async (url: string, body?: unknown) =>
+      AssetBuild.parse((await inject('POST', url, body)).json());
+    const opts = (await getBuild(id)).rounds[0]!.options;
+    await post(`/api/asset-builds/${id}/look`, { job_id: opts[0]!.job_id });
+    await settleAll();
+    await post(`/api/asset-builds/${id}/views/Turnaround/accept`);
+    await post(`/api/asset-builds/${id}/views/Bust/retry`, { note: 'Closer' });
+    let b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/look`)).json());
+    expect(b.views.map((v) => v.status)).toEqual(['held', 'held']);
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+    b = await post(`/api/asset-builds/${id}/look`, { job_id: opts[1]!.job_id });
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+  });
+});

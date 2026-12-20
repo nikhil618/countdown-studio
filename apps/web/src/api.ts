@@ -369,6 +369,9 @@ export const api = {
   acceptLook: (id: string, job_id: string) =>
     call('POST', `/api/asset-builds/${id}/look`, AssetBuild, { job_id }),
   dropLook: (id: string) => call('DELETE', `/api/asset-builds/${id}/look`, AssetBuild),
+  removeView: (id: string, name: string) =>
+    call('DELETE', `/api/asset-builds/${id}/views/${encodeURIComponent(name)}`, AssetBuild),
+  resetViews: (id: string) => call('POST', `/api/asset-builds/${id}/views/reset`, AssetBuild),
   retryView: (id: string, name: string, note = '') =>
     call('POST', `/api/asset-builds/${id}/views/${encodeURIComponent(name)}/retry`, AssetBuild, {
       note,
