@@ -201,6 +201,8 @@ export const jobs = sqliteTable('jobs', {
     audios: { sha256: string; filename: string; mime: string }[];
     /** Music jobs: what to call the track, its lyrics and length in seconds. */
     music?: { name: string; lyrics: string; duration_s: number; project_id?: string };
+    /** Only these named outputs of the workflow (one view of a character sheet). */
+    only?: string[];
   }>(),
   comfyPromptId: text('comfy_prompt_id'),
   error: text('error'),

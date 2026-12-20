@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { ON_POD_STATUSES } from '@studio/shared';
 import { ComfyClient, ComfyError, historyError, outputFiles } from '../comfy/client.js';
 import { createHash } from 'node:crypto';
-import { applyMapping, needsBlank } from '../comfy/mapping.js';
+import { applyMapping, needsBlank, outputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
 import { jobs, pods } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
@@ -480,6 +480,7 @@ export class Dispatcher {
         audios,
         blank,
         batch: w.purpose === 'shot_video' ? undefined : 1,
+        ...(j.inputs.only && { only: j.inputs.only }),
       });
       const promptId = await client.queuePrompt(graph, CLIENT_ID);
       if (!this.still(j.id, 'uploading', podId)) {
@@ -552,7 +553,7 @@ export class Dispatcher {
     if (!h.status?.completed && h.status?.status_str !== 'success') return;
 
     const w = loadWorkflow(this.db, j.workflowId);
-    const files = outputFiles(h, w.mapping.output_node_id, w.mapping.outputs);
+    const files = outputFiles(h, w.mapping.output_node_id, outputsFor(w.mapping, j.inputs.only));
     if (files.length === 0) {
       return finishJob(this.db, j.id, 'failed', {
         error: 'The workflow finished but saved no files. Check its output node.',

@@ -181,26 +181,37 @@ describe('built-in picture workflows', () => {
     expect(lookGraph['9']!.inputs.batch_size).toBe(1);
     expect(lookGraph['9']!.inputs.width).toBe(1104);
 
-    // Accepting a look makes one sheet job with two views.
+    // Accepting a look makes one job per view; each runs only its own pass of the sheet.
     const pick = b.rounds[0]!.options[2]!.job_id;
     b = AssetBuild.parse(
       (await inject('POST', `/api/asset-builds/${b.id}/look`, { job_id: pick })).json(),
     );
     expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face']);
-    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(3);
+    const sent = pod!.prompts.length;
     await settleAll();
     b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
     expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready']);
-    expect(b.views[0]!.url).not.toBe(b.views[1]!.url);
-    const sheetGraph = pod!.prompts.at(-1)!.graph;
+    expect(new Set(b.views.map((v) => v.url)).size).toBe(3);
+    const graphs = pod!.prompts.slice(sent).map((p) => p.graph);
+    expect(graphs).toHaveLength(3);
+    const saves = (g: (typeof graphs)[number]) =>
+      Object.entries(g)
+        .filter(([, n]) => n.class_type === 'SaveImage')
+        .map(([id]) => id);
+    expect(graphs.map(saves).sort()).toEqual([['16'], ['18'], ['33']]);
+    const sheetGraph = graphs[0]!;
     expect(sheetGraph['9']!.inputs.string_b).toContain('yellow raincoat');
     expect(sheetGraph['8']).toBeUndefined(); // no face reference: the optional slot goes
     expect(sheetGraph['10']!.inputs.image2).toBeUndefined();
     expect(sheetGraph['7']!.inputs.image).toMatch(/\.png$/);
-    const job = Job.parse((await inject('GET', `/api/jobs/${b.views[0]!.job_id}`)).json());
-    expect(job.outputs.map((o) => o.name)).toEqual(['turnaround', 'bust', 'face']);
+    for (const [i, name] of ['turnaround', 'bust', 'face'].entries()) {
+      const job = Job.parse((await inject('GET', `/api/jobs/${b.views[i]!.job_id}`)).json());
+      expect(job.outputs.map((o) => o.name)).toEqual([name]);
+    }
 
-    // Remaking one view of a sheet remakes the sheet.
+    // Remaking one view makes only that view again.
+    const before = b.views.map((v) => v.job_id);
     b = AssetBuild.parse(
       (
         await inject('POST', `/api/asset-builds/${b.id}/views/Bust/retry`, {
@@ -208,10 +219,13 @@ describe('built-in picture workflows', () => {
         })
       ).json(),
     );
-    expect(b.views.map((v) => v.status)).toEqual(['waiting', 'waiting', 'waiting']);
-    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+    expect(b.views.map((v) => v.status)).toEqual(['ready', 'waiting', 'ready']);
+    expect(b.views[0]!.job_id).toBe(before[0]);
+    expect(b.views[2]!.job_id).toBe(before[2]);
     await settleAll();
-    expect(pod!.prompts.at(-1)!.graph['9']!.inputs.string_b).toContain('Hood down');
+    const again = pod!.prompts.at(-1)!.graph;
+    expect(again['19']!.inputs.string_b).toContain('Hood down');
+    expect(saves(again)).toEqual(['18']);
 
     await inject('POST', `/api/asset-builds/${b.id}/views/all/accept`);
     const saved = await inject('POST', `/api/asset-builds/${b.id}/save`, { add_to_project: true });

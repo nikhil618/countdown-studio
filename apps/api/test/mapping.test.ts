@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { outputFiles } from '../src/comfy/client.js';
 import { modelFiles } from '../src/comfy/graph.js';
-import { Mapping, applyMapping, checkMapping, needsBlank } from '../src/comfy/mapping.js';
+import {
+  Mapping,
+  applyMapping,
+  checkMapping,
+  needsBlank,
+  outputsFor,
+} from '../src/comfy/mapping.js';
 import { SAMPLE_GRAPH } from './fake-comfy.js';
 
 const graph = structuredClone(SAMPLE_GRAPH) as Parameters<typeof applyMapping>[0];
@@ -57,6 +63,25 @@ describe('workflow mapping', () => {
       'Output names must differ (a)',
     ]);
     expect(() => Mapping.parse({ outputs: [{ node_id: '8', name: 'Not OK' }] })).toThrow();
+  });
+
+  it('makes only the asked-for outputs: the other save nodes are left out', () => {
+    const graph = {
+      '1': { class_type: 'CLIPTextEncode', inputs: { text: '' } },
+      '16': { class_type: 'SaveImage', inputs: { images: ['15', 0] } },
+      '18': { class_type: 'SaveImage', inputs: { images: ['17', 0] } },
+    };
+    const m = Mapping.parse({
+      prompt: [{ node_id: '1', input: 'text' }],
+      outputs: [
+        { node_id: '16', name: 'turnaround' },
+        { node_id: '18', name: 'bust' },
+      ],
+    });
+    const run = { prompt: 'x', width: 1, height: 1, seed: 1, pictures: [], audios: [] };
+    expect(Object.keys(applyMapping(graph, m, { ...run, only: ['bust'] }))).toEqual(['1', '18']);
+    expect(Object.keys(applyMapping(graph, m, run))).toEqual(['1', '16', '18']);
+    expect(outputsFor(m, ['bust'])).toEqual([{ node_id: '18', name: 'bust' }]);
   });
 
   it('tags saved files with their output names', () => {

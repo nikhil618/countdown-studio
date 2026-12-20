@@ -375,7 +375,7 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
   const reset = useMutation({ mutationFn: () => api.resetViews(b.id), onSuccess: set });
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState('');
-  /** Views one sheet run makes together share a note: "Turnaround and Bust". */
+  /** Older builds made several sheet views in one job; those still share a note. */
   const sheet = (v: AssetBuild['views'][number]) => {
     const same = b.views.filter((x) => x.job_id === v.job_id && !x.extra);
     return same.length > 1 ? same.map((x) => x.name).join(' and ') : '';
