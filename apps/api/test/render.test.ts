@@ -375,3 +375,41 @@ describe('shot renders', () => {
     expect(pod!.prompts[0]!.graph['6']).toBeUndefined();
   });
 });
+
+describe('built-ins that are no longer shipped', () => {
+  it('a removed built-in stops being a default; a current one for its purpose takes over', async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), 'studio-'));
+    const file = (name: string) => JSON.stringify({ name, purpose: 'scene', graph: SAMPLE_GRAPH });
+    const { rm } = await import('node:fs/promises');
+    // An early build shipped an edit-model scene look; it became the scene default.
+    await writeFile(path.join(builtinDir, 'scene-look-old.json'), file('Scene look (old)'));
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: builtinDir, DATA_DIR: dataDir });
+    const before = (await inject('GET', '/api/workflow-defaults')).json();
+    const old = before.scene as string;
+    expect(old).toBeTruthy();
+    // A project picked it too.
+    const p = (await inject('POST', '/api/projects', { name: 'P' })).json().project;
+    expect(
+      (
+        await inject('PUT', `/api/projects/${p.id}/workflow-defaults`, {
+          purpose: 'scene',
+          workflow_id: old,
+        })
+      ).statusCode,
+    ).toBe(200);
+    await app.close();
+
+    // The update ships a new scene look and drops the old file.
+    await rm(path.join(builtinDir, 'scene-look-old.json'));
+    await writeFile(path.join(builtinDir, 'scene-look-new.json'), file('Scene look (new)'));
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: builtinDir, DATA_DIR: dataDir });
+    const fams: WorkflowFamily[] = (await inject('GET', '/api/workflows?source=builtin'))
+      .json()
+      .map((f: unknown) => WorkflowFamily.parse(f));
+    const next = fams.find((f) => f.name === 'Scene look (new)')!.live.id;
+    expect((await inject('GET', '/api/workflow-defaults')).json().scene).toBe(next);
+    expect(
+      (await inject('GET', `/api/projects/${p.id}/workflow-defaults`)).json().project.scene,
+    ).toBe(next);
+  });
+});
