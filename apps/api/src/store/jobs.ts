@@ -105,6 +105,7 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       render_started_at: r.renderStartedAt ?? null,
       finished_at: r.finishedAt ?? null,
       attempts: r.attempts,
+      models_switched: r.modelsSwitched,
       pinned_pod_id: r.pinnedPodId ?? null,
       batch_id: r.batchId ?? null,
       label: jobLabel(r, {

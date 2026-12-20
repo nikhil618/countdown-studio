@@ -97,7 +97,7 @@
     "8": {
       "class_type": "StringConcatenate",
       "inputs": {
-        "string_a": "Image 1 shows the place to keep. Make a new picture of this same place, as described below. Keep its architecture, layout, furniture, materials, colours, weather, time of day and light exactly as in image 1; only the camera moves. No people unless image 1 has them. No text, labels, borders or watermark.",
+        "string_a": "Image 1 shows a place. Make a picture of this same place from the new camera position described below. Really move the camera as asked: the new picture must not repeat the viewpoint or framing of image 1. Keep the place's architecture, materials, colours, weather, time of day and light as in image 1, and fill in what image 1 does not show in the same style. No people unless image 1 has them. No text, labels, borders or watermark.",
         "string_b": "The view to make.",
         "delimiter": "\n\n"
       },

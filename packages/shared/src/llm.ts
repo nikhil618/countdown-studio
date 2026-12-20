@@ -316,7 +316,14 @@ export const BuildKind = z.enum(['character', 'scene', 'prop']);
 export type BuildKind = z.infer<typeof BuildKind>;
 
 /** Views made once a look is accepted, so H3 keeps the asset the same in every shot. */
-export const BUILD_VIEWS: Record<BuildKind, { name: string; ask: string }[]> = {
+/**
+ * Views made once a look is accepted, so H3 keeps the asset the same in every shot.
+ * `ask` says, camera first, how this view differs from the accepted picture: an edit model
+ * copies its reference picture unless told plainly where the camera goes. `angle` is the same
+ * camera in the words the Qwen-Image-Edit 2511 Multiple-Angles LoRA was trained on, used
+ * only when the views workflow loads that LoRA.
+ */
+export const BUILD_VIEWS: Record<BuildKind, { name: string; ask: string; angle?: string }[]> = {
   character: [
     { name: 'Front', ask: 'full body, seen from the front' },
     { name: 'Side', ask: 'full body, seen from the side' },
@@ -324,16 +331,47 @@ export const BUILD_VIEWS: Record<BuildKind, { name: string; ask: string }[]> = {
     { name: 'Face', ask: 'a close-up of the face, looking at the camera' },
   ],
   prop: [
-    { name: 'Front', ask: 'seen from the front' },
-    { name: 'Back', ask: 'seen from the back' },
-    { name: 'In a hand, for size', ask: 'held in a hand, to show its size' },
-    { name: 'Close detail', ask: 'a close-up of its surface detail' },
+    {
+      name: 'Front',
+      ask: 'turn the camera to face the front of the object straight on',
+      angle: 'front view eye-level shot medium shot',
+    },
+    {
+      name: 'Back',
+      ask: 'rotate the camera 180 degrees around the object to show its back, the side hidden in the reference picture',
+      angle: 'back view eye-level shot medium shot',
+    },
+    {
+      name: 'In a hand, for size',
+      ask: 'show the object held in a plain human hand, to show its real size',
+    },
+    {
+      name: 'Close detail',
+      ask: 'move the camera in close on its most telling surface detail, filling the frame',
+      angle: 'front-right quarter view elevated shot close-up',
+    },
   ],
   scene: [
-    { name: 'Wide', ask: 'a wide view of the whole place' },
-    { name: 'From the other side', ask: 'the same place seen from the opposite side' },
-    { name: 'Where people stand', ask: 'at eye level, where people would stand' },
-    { name: 'Close detail', ask: 'a close-up of a telling detail of the place' },
+    {
+      name: 'Reverse angle',
+      ask: 'rotate the camera 180 degrees and look back the other way, showing the opposite side of the place that the reference picture does not show',
+      angle: 'back view eye-level shot wide shot',
+    },
+    {
+      name: 'From the left',
+      ask: 'rotate the camera 90 degrees to the left and look across the place from its left side',
+      angle: 'left side view eye-level shot wide shot',
+    },
+    {
+      name: 'From above',
+      ask: 'raise the camera high and look down at the whole place from above, showing its layout and where things are',
+      angle: 'front view high-angle shot wide shot',
+    },
+    {
+      name: 'Close detail',
+      ask: 'move the camera in close on one telling detail of the place, filling the frame, at eye level',
+      angle: 'front-right quarter view eye-level shot close-up',
+    },
   ],
 };
 

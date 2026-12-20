@@ -296,9 +296,19 @@ export class Dispatcher {
       if (jobRow(this.db, j.id).status !== 'queued') continue;
       const pod = this.pickPod(j, key.get(j.workflowId) ?? '', wanted);
       if (!pod) continue;
+      // Remember when the pod has to load other models for this job: those runs are the slow ones.
+      const group = key.get(j.workflowId) ?? '';
+      const load = podLoads(this.db, [pod.id]).get(pod.id);
+      const switched = !(load?.busy.has(group) || (load?.busy.size === 0 && load.last === group));
       this.db
         .update(jobs)
-        .set({ status: 'uploading', podId: pod.id, startedAt: now(), error: null })
+        .set({
+          status: 'uploading',
+          podId: pod.id,
+          startedAt: now(),
+          error: null,
+          modelsSwitched: switched,
+        })
         .where(and(eq(jobs.id, j.id), eq(jobs.status, 'queued')))
         .run();
       if (j.shotId) refreshShotStatus(this.db, j.shotId);

@@ -10,7 +10,16 @@ import {
   type PromptPurpose,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { assetBuilds, assetVersions, blobs, jobs, projectAssets, projects } from '../db/schema.js';
+import {
+  assetBuilds,
+  assetVersions,
+  blobs,
+  jobs,
+  projectAssets,
+  projects,
+  workflows,
+} from '../db/schema.js';
+import { modelFiles, type ComfyGraph } from '../comfy/graph.js';
 import { HttpError, badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { queueImageJob } from '../store/jobs.js';
@@ -298,19 +307,60 @@ function makeLooks(
   return rounds.length;
 }
 
-const viewPrompt = (kind: BuildKind, look: string, ask: string, note = '') =>
-  kind === 'scene'
-    ? `${look}\n\nShow exactly the same place as the reference picture, unchanged: ${ask}. Keep its layout, materials, light and colours.${note ? ` ${note}` : ''}`
-    : `${look}\n\nShow exactly the same subject as the reference picture, unchanged: ${ask}. Plain background, even light.${note ? ` ${note}` : ''}`;
+type ViewSpec = (typeof BUILD_VIEWS)[BuildKind][number];
+
+/** How a views workflow takes its prompt. */
+type ViewStyle = {
+  /** It edits the accepted picture (a scene_views / prop_views workflow), so it sees the look. */
+  edit: boolean;
+  /** It loads the Qwen-Image-Edit 2511 Multiple-Angles LoRA, which wants its own camera words. */
+  angles: boolean;
+};
+
+const ANGLES_LORA = /multiple[-_ ]?angles/i;
+
+/**
+ * The prompt for one view. An edit workflow already sees the accepted picture, so it gets the
+ * camera move first and no repeat of the look: restating the look (written for one wide,
+ * front-on picture) and "unchanged" made the edit model hand back the same picture four
+ * times. A plain picture workflow can't see the look, so it gets the look, then the camera.
+ */
+export function viewPrompt(
+  kind: BuildKind,
+  look: string,
+  spec: Pick<ViewSpec, 'ask' | 'angle'>,
+  style: ViewStyle,
+  note = '',
+) {
+  const keep =
+    kind === 'scene'
+      ? 'Same place, same architecture, materials, colours, weather, time of day and light as the reference picture; fill in anything it did not show in the same style.'
+      : kind === 'prop'
+        ? 'Same object, same shape, materials, colours and markings as the reference picture. Plain background, even light.'
+        : 'Same character as the reference picture. Plain background, even light.';
+  const extra = note ? ` ${note}` : '';
+  if (style.edit) {
+    const lora = style.angles && spec.angle ? `<sks> ${spec.angle}\n\n` : '';
+    return `${lora}New camera position: ${spec.ask}. The framing must clearly differ from the reference picture. ${keep}${extra}`;
+  }
+  return `${look}\n\nCamera: ${spec.ask}. ${keep}${extra}`;
+}
 
 /**
  * Workflow for one-at-a-time views: the kind's own views workflow (scene_views, prop_views)
  * when one is set, else the kind's picture workflow with the look as its reference.
  */
-function viewWorkflowFor(db: Db, r: Row): string {
+function viewWorkflowFor(db: Db, r: Row): { id: string; style: ViewStyle } {
   const d = defaultsFor(db, r);
   const views = r.kind === 'scene' ? d.scene_views : r.kind === 'prop' ? d.prop_views : null;
-  return views ?? workflowFor(db, r);
+  if (!views) return { id: workflowFor(db, r), style: { edit: false, angles: false } };
+  const w = db
+    .select({ graph: workflows.graph })
+    .from(workflows)
+    .where(eq(workflows.id, views))
+    .get();
+  const files = w ? modelFiles(w.graph as ComfyGraph) : [];
+  return { id: views, style: { edit: true, angles: files.some((f) => ANGLES_LORA.test(f)) } };
 }
 
 /** Picks a look and starts the views H3 needs to keep it the same in every shot. */
@@ -335,10 +385,10 @@ export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
     views = BUILD_VIEWS[r.kind as BuildKind].map((v) => ({
       name: v.name,
       job_id: queueImageJob(deps.db, {
-        workflowId: wf,
+        workflowId: wf.id,
         kind: 'asset_view',
         projectId: r.projectId,
-        prompt: viewPrompt(r.kind as BuildKind, round.prompt, v.ask),
+        prompt: viewPrompt(r.kind as BuildKind, round.prompt, v, wf.style),
         pictures: [look],
       }),
       accepted: false,
@@ -400,19 +450,22 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
     deps.kick();
     return getBuild(deps.db, id);
   }
-  const spec = BUILD_VIEWS[r.kind as BuildKind].find(
-    (v) => v.name.toLowerCase() === name.toLowerCase(),
-  );
-  if (!spec) throw notFound('View');
+  const specs = BUILD_VIEWS[r.kind as BuildKind];
+  // Builds made before a view was renamed keep their old names: match those by position.
+  const spec =
+    specs.find((v) => v.name.toLowerCase() === name.toLowerCase()) ??
+    (view ? specs[r.views.indexOf(view)] : undefined);
+  if (!spec || !view) throw notFound('View');
+  const wf = viewWorkflowFor(deps.db, r);
   const job = queueImageJob(deps.db, {
-    workflowId: viewWorkflowFor(deps.db, r),
+    workflowId: wf.id,
     kind: 'asset_view',
     projectId: r.projectId,
-    prompt: viewPrompt(r.kind as BuildKind, r.look.prompt, spec.ask, note),
+    prompt: viewPrompt(r.kind as BuildKind, r.look.prompt, spec, wf.style, note),
     pictures: [look],
   });
   update(deps.db, id, {
-    views: r.views.map((v) => (v.name === spec.name ? { ...v, job_id: job, accepted: false } : v)),
+    views: r.views.map((v) => (v === view ? { ...v, job_id: job, accepted: false } : v)),
   });
   deps.kick();
   return getBuild(deps.db, id);

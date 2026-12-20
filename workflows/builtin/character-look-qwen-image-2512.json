@@ -78,7 +78,7 @@
       "class_type": "StringConcatenate",
       "inputs": {
         "string_a": "A character.",
-        "string_b": "Character reference picture for a film. Exactly one character, shown whole from the top of the head to the feet with a little space around them, standing upright and facing the camera in a relaxed neutral pose, arms loose at the sides. Eye-level camera, plain light grey seamless backdrop, soft even studio light without hard shadows, sharp focus, true-to-life colours. No text, logos, frame, props or other people.",
+        "string_b": "Character reference picture for a film. Exactly one character, shown whole with a little space around it, in its natural standing stance and facing the camera in a relaxed neutral pose: upright with arms loose at the sides for a person, all its legs on the ground for a creature that walks on several. Eye-level camera, plain light grey seamless backdrop, soft even studio light without hard shadows, sharp focus, true-to-life colours. No text, logos, frame, props or other figures.",
         "delimiter": "\n\n"
       },
       "_meta": {

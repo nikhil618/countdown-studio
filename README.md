@@ -219,6 +219,18 @@ Characters come with two built-in workflows, set as defaults when the studio sta
   strip cut from it, in one run. Without a Character views default, the builder makes the
   four separate views instead.
 
+Scenes and props get their four views from the accepted look with Qwen-Image-Edit 2511. Each
+view's prompt starts with where the camera goes (turn 180 degrees for the reverse angle, 90
+degrees to the left, up high looking down, in close on a detail) and doesn't repeat the look's
+own description, because an edit model that is told "the same picture, unchanged" hands back
+the same picture. Remake a view with a note if the camera still didn't move.
+
+For a creature, the character prompt tells the Director to lead with the style and the
+features no real animal has together, and never to rely on an animal name, because the picture
+model falls back on the nearest real animal it knows ("wolf-like beast" comes out as a dog).
+Attach a sketch to the chat if you have one. These are changes to the built-in prompts: if you
+saved your own version of a builder prompt under **Prompts**, compare it with the new built-in.
+
 The builder also writes the character's description field by field (identity, face, body,
 hair, outfit, footwear, headwear, style). It is saved as the asset's notes, and the Director
 sees a short form of it next to the exact words. To set up a pod for these workflows, see
@@ -238,6 +250,14 @@ were sized for an RTX 5090 (32 GB). Put these files on the pod:
 | `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors` | `loras`                        | lightx2v/Qwen-Image-Edit-2511-Lightning | Apache 2.0 |
 | `qwen_2.5_vl_7b_fp8_scaled.safetensors`                       | `text_encoders`                | Comfy-Org/Qwen-Image_ComfyUI            | Apache 2.0 |
 | `qwen_image_vae.safetensors`                                  | `vae`                          | Comfy-Org/Qwen-Image_ComfyUI            | Apache 2.0 |
+
+Optional, for the **… + Multiple-Angles LoRA** scene and prop views workflows: put
+`qwen-image-edit-2511-multiple-angles-lora.safetensors` (from
+`fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA` on Hugging Face, Apache 2.0) in `loras`, then
+choose that workflow as the default **Scene views** or **Prop views** in Settings. The LoRA
+was trained on 96 camera positions, so it moves the camera more reliably than the plain edit
+model. When the views workflow loads it, the builder adds the LoRA's own camera words
+(`<sks> back view eye-level shot wide shot`) in front of each view's prompt.
 
 All of these allow commercial use, so pictures made with them can go into videos you publish
 and monetise. Video itself is rendered by your shot workflow (MiniMax H3), under its own
@@ -295,6 +315,22 @@ each pod on the models it has loaded:
 - Qwen-Image 2512 and Edit 2511 are about 20 GB each, so both don't fit in 32 GB of VRAM at
   once. The set not in use waits in system RAM, so a pod with 64 GB of RAM or more switches
   without reading the files from disk again. Check warns below 48 GB.
+
+Building an asset swaps models by nature: the four options use Qwen-Image 2512, the views use
+Edit 2511, and the next asset's options go back to 2512. **Render → Queue** marks each job that
+had to load other models first ("loaded its models first"). Those are the slow ones; the jobs
+after them on the same models should take well under a minute on a 5090. If the marked jobs
+take several minutes:
+
+- The models are being read again from the network volume (`/workspace-global` on RunPod is
+  network storage and much slower than the pod's own disk). Copy the six Qwen files to the
+  pod's own disk and list that folder first in `extra_model_paths.yaml`, so ComfyUI finds them
+  there.
+- With 64 GB of RAM or more, start ComfyUI with `--high-ram` so it keeps the set not in use in
+  RAM instead of dropping it.
+- If every job stays slow after one switch, not just the first, that is a known ComfyUI dynamic
+  VRAM issue (Comfy-Org/ComfyUI#14276): restart ComfyUI, or start it with
+  `--disable-dynamic-vram`.
 
 ### Change the system prompts
 

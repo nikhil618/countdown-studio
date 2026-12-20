@@ -2,6 +2,7 @@ import { createRootRoute, createRoute, createRouter, Outlet } from '@tanstack/re
 import { useQuery } from '@tanstack/react-query';
 import { TopBar } from './components/TopBar';
 import { Placeholder } from './components/Placeholder';
+import { ImageZoom } from './components/ImageZoom';
 import { ProjectsScreen } from './screens/Projects';
 import { NewProjectScreen } from './screens/NewProject';
 import { LibraryScreen } from './screens/Library';
@@ -59,6 +60,7 @@ function Shell() {
       <OfflineBanner />
       <Outlet />
       <Toasts />
+      <ImageZoom />
     </div>
   );
 }

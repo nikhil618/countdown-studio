@@ -97,7 +97,7 @@
     "8": {
       "class_type": "StringConcatenate",
       "inputs": {
-        "string_a": "Image 1 shows the object to keep. Make a new picture of this same object, as described below. Keep its shape, proportions, materials, colours, markings and wear exactly as in image 1. Plain light grey backdrop, soft even light, sharp focus. No text, labels, borders or watermark.",
+        "string_a": "Image 1 shows an object. Make a picture of this same object from the new camera position described below. Really move the camera as asked: the new picture must not repeat the viewpoint or framing of image 1. Keep its shape, proportions, materials, colours, markings and wear as in image 1, and fill in sides image 1 does not show in the same style. Plain light grey backdrop, soft even light, sharp focus. No text, labels, borders or watermark.",
         "string_b": "The view to make.",
         "delimiter": "\n\n"
       },
