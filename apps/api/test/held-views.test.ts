@@ -358,12 +358,11 @@ describe('back to the standard views', () => {
       'Hood down',
     ]);
 
-    // One extra goes; its job is cancelled. A standard view can't be removed.
+    // One extra goes; its job is cancelled.
     const hands = b.views[3]!.job_id;
     b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/views/hands`)).json());
     expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face', 'Hood down']);
     expect(Job.parse((await inject('GET', `/api/jobs/${hands}`)).json()).status).toBe('canceled');
-    expect((await inject('DELETE', `/api/asset-builds/${id}/views/Bust`)).statusCode).toBe(409);
 
     // Pick a different look, standard views only: extras and notes go, standard views wait.
     b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/look`)).json());
@@ -482,5 +481,36 @@ describe('a build made before a standard view was added', () => {
     b = await post(`/api/asset-builds/${id}/views/reset`);
     expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face']);
     expect(b.views_changed).toBe(false);
+  });
+});
+
+describe('saving with fewer views', () => {
+  it('any view can be removed, and the asset saves with the rest or with none', async () => {
+    const fake = looksLlm('A teenage boy in a grey hoodie');
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+    await addPod();
+    const { id } = await startCharacter();
+    await settleAll();
+    const post = async (url: string, body?: unknown) =>
+      AssetBuild.parse((await inject('POST', url, body)).json());
+    const first = (await getBuild(id)).rounds[0]!.options[0]!.job_id;
+    await post(`/api/asset-builds/${id}/look`, { job_id: first });
+    await settleAll();
+    let b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/views/Face`)).json());
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust']);
+    expect(b.views_changed).toBe(true);
+    await post(`/api/asset-builds/${id}/views/Turnaround/accept`);
+    // The Bust isn't accepted yet: saving asks for it, or for it to go.
+    const early = await inject('POST', `/api/asset-builds/${id}/save`, {});
+    expect(early.statusCode).toBe(409);
+    expect(early.json().detail.message).toContain('or remove it');
+    for (const name of ['Bust', 'Turnaround'])
+      b = AssetBuild.parse(
+        (await inject('DELETE', `/api/asset-builds/${id}/views/${name}`)).json(),
+      );
+    expect(b.views).toEqual([]);
+    const saved = await inject('POST', `/api/asset-builds/${id}/save`, {});
+    expect(saved.statusCode).toBe(200);
+    expect(AssetDetail.parse(saved.json().asset).latest.views).toEqual([]);
   });
 });

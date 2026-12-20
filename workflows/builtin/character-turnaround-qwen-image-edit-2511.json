@@ -10,10 +10,6 @@
       {
         "node_id": "19",
         "input": "string_b"
-      },
-      {
-        "node_id": "26",
-        "input": "string_b"
       }
     ],
     "seed": [
@@ -325,12 +321,12 @@
     "26": {
       "class_type": "StringConcatenate",
       "inputs": {
-        "string_a": "Image 1 is a close-up of the character's face, seen straight on. Make a sharper, more detailed photograph of exactly this close-up: the same person or creature, the same head and face shape, the same proportions, the same expression, hair or fur, skin or surface, eyes and colours, and the same straight-on eye-level camera. Frame it a little tighter so the head fills the picture from the top of the head to just below the chin, keeping real-world proportions exactly as in image 1. Add fine detail only where image 1 already has it: crisp eyes with catchlights, skin texture and pores, individual hairs and lashes for a person; scales, plates, ridges and teeth for a creature. Add no feature that image 1 does not show. If there is an image 2, it is a face reference: keep the face true to it. Same medium and finish as image 1, soft even studio light, plain light grey backdrop. One face only. No text, labels, borders or watermark.",
-        "string_b": "A character.",
-        "delimiter": "\n\nCharacter details:\n"
+        "string_a": "Image 1 is a close-up of the character's face, seen straight on. Make a sharper, more detailed photograph of exactly this close-up: the same person or creature, the same head and face shape, the same proportions, the same expression, hair or fur, skin or surface, eyes and colours, and the same straight-on eye-level camera. Only the head and the top of the neck are in the picture: frame it a little tighter so the face fills the frame from the top of the head to just below the chin, with no shoulders, chest or body, keeping real-world proportions exactly as in image 1. Add fine detail only where image 1 already has it: crisp eyes with catchlights, skin texture and pores, individual hairs and lashes for a person; scales, plates, ridges and teeth for a creature. Add no feature that image 1 does not show. If there is an image 2, it is a face reference: keep the face true to it. Same medium and finish as image 1, soft even studio light, plain light grey backdrop. One face only. No text, labels, borders or watermark.",
+        "string_b": "",
+        "delimiter": ""
       },
       "_meta": {
-        "title": "Face close-up rules (from the Bust front view) + character details"
+        "title": "Face close-up rules (image 1 is the guide; the look prompt is left out, it asks for a full body)"
       }
     },
     "27": {

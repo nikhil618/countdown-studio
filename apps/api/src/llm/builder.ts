@@ -710,18 +710,14 @@ const notSaved = (r: Row) => {
     });
 };
 
-/** Takes one extra view out of the build. Standard views stay; reset them instead. */
+/** Takes one view out of the build; the asset is saved without it. */
 export function removeView(db: Db, id: string, name: string) {
   const r = row(db, id);
   notSaved(r);
   const v = r.views.find((x) => x.name.toLowerCase() === name.toLowerCase());
   if (!v) throw notFound('View');
-  if (!v.ask)
-    throw conflict({
-      code: 'STANDARD_VIEW',
-      message: `${v.name} is a standard view. Reset the views to clear its note instead.`,
-    });
-  if (v.job_id) retire(db, v.job_id);
+  // Any view can go, standard ones too; "Reset to the standard views" brings them back.
+  if (v.job_id && !r.views.some((x) => x !== v && x.job_id === v.job_id)) retire(db, v.job_id);
   update(db, id, { views: r.views.filter((x) => x !== v) });
   return getBuild(db, id);
 }
@@ -774,7 +770,7 @@ export function saveBuild(db: Db, id: string, addToProject: boolean) {
   const dto = buildDto(db, r);
   const missing = [
     !dto.look && 'accept a look',
-    (!dto.views.length || dto.views.some((v) => !v.accepted)) && 'accept every view',
+    dto.views.some((v) => !v.accepted) && 'accept every view (or remove it)',
     !r.name.trim() && 'give it a name',
   ].filter(Boolean);
   if (missing.length) {
