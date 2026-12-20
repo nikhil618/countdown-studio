@@ -39,6 +39,8 @@ export type BuilderDeps = { db: Db; llm: ClientFactory; kick: () => void };
 const OPTIONS = 4;
 const MAX_STEPS = 4;
 const busy = new Set<string>();
+/** Is the builder still answering in this build? */
+export const buildBusy = (id: string) => busy.has(id);
 
 const PURPOSE: Record<BuildKind, PromptPurpose> = {
   character: 'asset_character',

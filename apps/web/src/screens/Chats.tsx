@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import type { Conversation, ConversationList } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
-import { Chip, ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
+import { Chip, ErrorText, btn, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 import { ago, useNow } from '../components/time';
 import type { ChatsKind, ChatsSearch, ChatsShow } from '../router';
 
@@ -286,6 +286,7 @@ function Row({
   const [open, setOpen] = useState(false);
   const [tag, setTag] = useState('');
   const [pick, setPick] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const key = ['conversations', projectId];
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: key });
@@ -321,6 +322,22 @@ function Row({
     mutationFn: () => api.acceptView(c.build_id!, 'all'),
     onSuccess: refresh,
   });
+  const remove = useMutation({
+    mutationFn: () => api.deleteConversation(c.key),
+    onSuccess: () => {
+      qc.setQueryData<ConversationList>(key, (old) =>
+        old ? { ...old, conversations: old.conversations.filter((x) => x.key !== c.key) } : old,
+      );
+      if (c.build_id) qc.removeQueries({ queryKey: ['build', c.build_id] });
+      if (c.type === 'director') void qc.invalidateQueries({ queryKey: ['chat', projectId] });
+      void qc.invalidateQueries({ queryKey: key });
+    },
+  });
+  const pictures = c.pending + c.done;
+  const deleteNote =
+    c.type === 'build'
+      ? `Its chat and ${pictures ? `${pictures} ${pictures === 1 ? 'picture' : 'pictures'}` : 'pictures'} go for good.${c.saved_asset_id ? ' The asset it saved stays in the library.' : ''}`
+      : 'Every message and suggested change goes for good. Your shots and their renders stay.';
   const st = STATUS[c.status];
   const addTag = () => {
     const t = tag.trim().toLowerCase();
@@ -558,8 +575,45 @@ function Row({
         >
           {c.archived ? 'Bring back' : 'Archive'}
         </button>
+        <button
+          type="button"
+          className={`${btn} min-h-9 border border-transparent bg-transparent text-[#f2a7a7]! hover:bg-[rgba(235,87,87,0.12)]`}
+          aria-expanded={confirmDelete}
+          onClick={() => setConfirmDelete((x) => !x)}
+        >
+          Delete
+        </button>
       </div>
+      {confirmDelete && (
+        <div
+          role="group"
+          aria-label={`Delete ${c.title}`}
+          className="flex flex-wrap items-center gap-3 rounded-lg border border-[rgba(235,87,87,0.4)] bg-[rgba(235,87,87,0.08)] p-3"
+        >
+          <p className="m-0 min-w-[220px] flex-1 text-[15px]">
+            Delete {c.type === 'director' ? 'the Director chat' : c.title}? {deleteNote} This can’t
+            be undone.
+          </p>
+          <button
+            type="button"
+            className={btnQuiet}
+            onClick={() => setConfirmDelete(false)}
+            disabled={remove.isPending}
+          >
+            Keep it
+          </button>
+          <button
+            type="button"
+            className={`${btn} bg-[#eb5757] text-white! hover:brightness-110`}
+            onClick={() => remove.mutate()}
+            disabled={remove.isPending}
+          >
+            {remove.isPending ? 'Deleting…' : 'Delete for good'}
+          </button>
+        </div>
+      )}
       <ErrorText error={mark.error} />
+      <ErrorText error={remove.error} />
     </li>
   );
 }

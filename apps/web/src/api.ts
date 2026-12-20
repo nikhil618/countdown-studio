@@ -341,6 +341,13 @@ export const api = {
       }),
       body,
     ),
+  /** Deletes a chat for good: a build with its pictures, or the Director chat. */
+  deleteConversation: (key: string) =>
+    call(
+      'DELETE',
+      `/api/conversations/${encodeURIComponent(key)}`,
+      z.object({ key: z.string(), deleted: z.boolean(), pictures: z.number() }),
+    ),
   build: (id: string) => call('GET', `/api/asset-builds/${id}`, AssetBuild),
   createBuild: (body: {
     kind: BuildKind;
