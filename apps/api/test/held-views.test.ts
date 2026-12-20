@@ -1,4 +1,7 @@
+import os from 'node:os';
 import path from 'node:path';
+import { mkdtemp } from 'node:fs/promises';
+import Database from 'better-sqlite3';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -443,5 +446,38 @@ describe('retaking one sheet view', () => {
     expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
     b = await post(`/api/asset-builds/${id}/look`, { job_id: opts[1]!.job_id });
     expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+  });
+});
+
+describe('a build made before a standard view was added', () => {
+  it('shows its views as changed, and a reset adds the missing view', async () => {
+    const fake = looksLlm('A teenage boy in a grey hoodie');
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), 'studio-'));
+    app = await makeApp(
+      { BUILTIN_WORKFLOWS_DIR: BUILTINS, DATA_DIR: dataDir },
+      { llm: () => fake.client },
+    );
+    await addPod();
+    const { id } = await startCharacter();
+    await settleAll();
+    const post = async (url: string, body?: unknown) =>
+      AssetBuild.parse((await inject('POST', url, body)).json());
+    const first = (await getBuild(id)).rounds[0]!.options[0]!.job_id;
+    let b = await post(`/api/asset-builds/${id}/look`, { job_id: first });
+    expect(b.views_changed).toBe(false);
+    // Stand in for an older build: drop Face from its stored views.
+    const sqlite = new Database(path.join(dataDir, 'studio.db'));
+    const row = sqlite.prepare('SELECT views FROM asset_builds WHERE id = ?').get(id) as {
+      views: string;
+    };
+    const views = (JSON.parse(row.views) as { name: string }[]).filter((v) => v.name !== 'Face');
+    sqlite.prepare('UPDATE asset_builds SET views = ? WHERE id = ?').run(JSON.stringify(views), id);
+    sqlite.close();
+    b = await getBuild(id);
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust']);
+    expect(b.views_changed).toBe(true);
+    b = await post(`/api/asset-builds/${id}/views/reset`);
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face']);
+    expect(b.views_changed).toBe(false);
   });
 });

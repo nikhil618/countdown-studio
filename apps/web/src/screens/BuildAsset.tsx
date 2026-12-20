@@ -373,7 +373,6 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
     onSuccess: set,
   });
   const reset = useMutation({ mutationFn: () => api.resetViews(b.id), onSuccess: set });
-  const changed = b.views.some((v) => v.extra || v.note);
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState('');
   /** Views one sheet run makes together share a note: "Turnaround and Bust". */
@@ -479,7 +478,7 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
             : 'Views are made after you approve a look.'}
         </p>
       )}
-      {changed && (
+      {b.views_changed && (
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -490,7 +489,7 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
             Reset to the standard views
           </button>
           <span className="text-[13px] text-muted">
-            Removes the extra views and clears the notes.
+            Back to the usual views: extras go, notes clear, any missing view is added.
           </span>
         </div>
       )}
@@ -579,6 +578,7 @@ function Builder({
     },
     onSuccess: set,
   });
+  const reset = useMutation({ mutationFn: () => api.resetViews(b.id), onSuccess: set });
   const removeView = useMutation({
     mutationFn: (name: string) => api.removeView(b.id, name),
     onSuccess: set,
@@ -979,21 +979,33 @@ function Builder({
               >
                 Pick a different look
               </button>
-              {b.views.some((v) => v.extra || v.note) && (
-                <button
-                  type="button"
-                  className={btnLink}
-                  disabled={saved || drop.isPending}
-                  onClick={() => drop.mutate(true)}
-                >
-                  Pick a different look, standard views only
-                </button>
+              {b.views_changed && (
+                <>
+                  <button
+                    type="button"
+                    className={btnLink}
+                    disabled={reset.isPending}
+                    onClick={() => reset.mutate()}
+                  >
+                    Reset to the standard views
+                  </button>
+                  <button
+                    type="button"
+                    className={btnLink}
+                    disabled={drop.isPending}
+                    onClick={() => drop.mutate(true)}
+                  >
+                    Pick a different look, standard views only
+                  </button>
+                </>
               )}
             </div>
             {!saved && <AddView b={b} set={set} />}
           </>
         )}
-        <ErrorText error={look.error ?? view.error ?? drop.error ?? removeView.error} />
+        <ErrorText
+          error={look.error ?? view.error ?? drop.error ?? removeView.error ?? reset.error}
+        />
         {b.rounds.length > 0 && (
           <div className="mt-auto flex flex-col gap-2.5 border-t border-line pt-4">
             <h2 className="m-0 text-[15px] font-medium">Everything tried so far</h2>

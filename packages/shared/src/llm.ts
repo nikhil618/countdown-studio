@@ -427,6 +427,11 @@ export const AssetBuild = z.object({
   ),
   /** Line up the views on hold as soon as looks are being made ("Make views when I approve"). */
   hold_views: z.boolean(),
+  /**
+   * The views differ from today's standard set: an extra view, a note, or a standard view the
+   * build doesn't have yet (one added to the studio after the build started). Reset fixes it.
+   */
+  views_changed: z.boolean(),
   /** A new version starts from the asset's current picture (false: from scratch). */
   edit_from_current: z.boolean(),
   saved_asset_id: z.string().nullable(),
