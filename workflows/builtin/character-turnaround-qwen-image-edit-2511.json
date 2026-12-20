@@ -6,11 +6,19 @@
       {
         "node_id": "9",
         "input": "string_b"
+      },
+      {
+        "node_id": "19",
+        "input": "string_b"
       }
     ],
     "seed": [
       {
         "node_id": "14",
+        "input": "seed"
+      },
+      {
+        "node_id": "24",
         "input": "seed"
       }
     ],
@@ -210,27 +218,96 @@
         "title": "Save turnaround"
       }
     },
-    "17": {
-      "class_type": "ImageCrop",
-      "inputs": {
-        "image": ["15", 0],
-        "width": 2688,
-        "height": 512,
-        "x": 0,
-        "y": 0
-      },
-      "_meta": {
-        "title": "Bust strip (top of the sheet)"
-      }
-    },
     "18": {
       "class_type": "SaveImage",
       "inputs": {
-        "images": ["17", 0],
+        "images": ["25", 0],
         "filename_prefix": "studio/character_bust"
       },
       "_meta": {
-        "title": "Save bust strip"
+        "title": "Save face close-ups (Bust)"
+      }
+    },
+    "19": {
+      "class_type": "StringConcatenate",
+      "inputs": {
+        "string_a": "Image 1 shows the character to keep. Make a detailed close-up face reference sheet of this same character: three head close-ups side by side, the same size, evenly spaced on one plain light grey backdrop. Left: the face straight on, looking into the camera. Middle: the face turned three-quarters to the right. Right: the head in exact side profile facing right. Each panel is a tight close-up framed from the top of the head to just below the chin, the face filling the panel; no shoulders, no chest, no clothing below the neck. Every face keeps the exact face shape, eyes, eye colour, nose, mouth, ears, skin, marks, hair or fur, and for a creature the exact head shape, jaws, teeth, eyes and surface, as in image 1. If there is an image 2, use it to keep the face true. Sharp focus on the eyes, fine skin and surface detail, pores, texture and individual hairs, in the same medium and finish as image 1; if it is a photograph, these are real macro-detail photographs. Neutral expression, eye-level camera, soft even studio light with no harsh shadows. No text, labels, borders or extra faces.",
+        "string_b": "A character.",
+        "delimiter": "\n\nCharacter details:\n"
+      },
+      "_meta": {
+        "title": "Face close-up rules + character details"
+      }
+    },
+    "20": {
+      "class_type": "TextEncodeQwenImageEditPlus",
+      "inputs": {
+        "clip": ["5", 0],
+        "prompt": ["19", 0],
+        "vae": ["6", 0],
+        "image1": ["7", 0],
+        "image2": ["8", 0]
+      },
+      "_meta": {
+        "title": "Encode face pass with references"
+      }
+    },
+    "21": {
+      "class_type": "FluxKontextMultiReferenceLatentMethod",
+      "inputs": {
+        "conditioning": ["20", 0],
+        "reference_latents_method": "index_timestep_zero"
+      },
+      "_meta": {
+        "title": "Face pass reference method"
+      }
+    },
+    "22": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+        "conditioning": ["21", 0]
+      },
+      "_meta": {
+        "title": "Face pass negative (empty)"
+      }
+    },
+    "23": {
+      "class_type": "EmptySD3LatentImage",
+      "inputs": {
+        "width": 2688,
+        "height": 1152,
+        "batch_size": 1
+      },
+      "_meta": {
+        "title": "Face sheet canvas 2688x1152 (three 896x1152 panels)"
+      }
+    },
+    "24": {
+      "class_type": "KSampler",
+      "inputs": {
+        "model": ["4", 0],
+        "positive": ["21", 0],
+        "negative": ["22", 0],
+        "latent_image": ["23", 0],
+        "seed": 1,
+        "steps": 4,
+        "cfg": 1.0,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "denoise": 1.0
+      },
+      "_meta": {
+        "title": "Face pass sampler"
+      }
+    },
+    "25": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": ["24", 0],
+        "vae": ["6", 0]
+      },
+      "_meta": {
+        "title": "Decode face pass"
       }
     }
   }
