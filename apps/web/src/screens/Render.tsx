@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import type { RenderSearch } from '../router';
@@ -6,7 +5,7 @@ import { QueueView } from './Queue';
 import type { Batch, Costs, Job, Pod, Shot } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
-import { AddPodForm, STATE } from '../components/pods';
+import { STATE } from '../components/pods';
 import { Badge, ErrorText, Working, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 import { ago, lasts, since, useNow } from '../components/time';
 
@@ -17,8 +16,28 @@ type Names = Map<string, Shot>;
 function jobName(j: Job, shots: Names) {
   const s = j.shot_id ? shots.get(j.shot_id) : undefined;
   if (j.kind === 'test') return `Test of ${j.workflow_name}`;
-  if (j.kind === 'asset_look' || j.kind === 'asset_view') return 'A picture for Build an asset';
+  // The same words the Queue and the build chat use: "Character view: Kai, Bust".
+  if (j.kind === 'asset_look' || j.kind === 'asset_view') return j.label;
   return [j.shot_code ?? 'A shot', s?.title].filter(Boolean).join(', ');
+}
+
+/** The job's name, linked to where it came from: its build chat, or its shot in Direct. */
+function JobLink({ j, shots }: { j: Job; shots: Names }) {
+  const name = jobName(j, shots);
+  const cls = 'text-ink! underline decoration-line underline-offset-4 hover:decoration-current';
+  if (j.build_id)
+    return (
+      <Link to="/library/build" search={{ build: j.build_id }} className={cls}>
+        {name}
+      </Link>
+    );
+  if (j.shot_id)
+    return (
+      <Link to="/direct" search={{ shot: j.shot_id }} className={cls}>
+        {name}
+      </Link>
+    );
+  return <>{name}</>;
 }
 
 /** Render: pods and batches, or the Queue of every job. */
@@ -113,19 +132,6 @@ function PodsView() {
     void qc.invalidateQueries({ queryKey: ['batch', projectId] });
     void qc.invalidateQueries({ queryKey: ['project', projectId] });
   };
-  const stage = useMutation({
-    mutationFn: () => api.stage(projectId!),
-    onSuccess: (r) => {
-      setNews(
-        r.skipped.length
-          ? `${r.skipped.length} shot${r.skipped.length === 1 ? '' : 's'} left out: ${r.skipped
-              .map((p) => `${p.code} (${p.problems[0]?.message ?? 'not ready'})`)
-              .join('; ')}`
-          : undefined,
-      );
-      refreshBatch();
-    },
-  });
   const send = useMutation({
     mutationFn: () => api.sendBatch(projectId!),
     onSuccess: refreshBatch,
@@ -139,8 +145,6 @@ function PodsView() {
     mutationFn: (jobId: string) => api.unstage(projectId!, jobId),
     onSuccess: refreshBatch,
   });
-  const [news, setNews] = useState<string>();
-  const [podNews, setPodNews] = useState<string>();
 
   const podList = pods.data ?? [];
   const jobs = active.data ?? [];
@@ -176,7 +180,7 @@ function PodsView() {
   const summary =
     batchSummary ??
     (podList.length === 0
-      ? 'Add a pod to start rendering.'
+      ? 'Add a pod in Settings to start rendering.'
       : jobs.length === 0
         ? 'Nothing is rendering right now.'
         : parts.join(', ') + '.');
@@ -209,16 +213,6 @@ function PodsView() {
               {current.state === 'stopped' ? 'Keep going' : 'Stop the batch'}
             </button>
           )}
-          {projectId && !draft?.counts.staged && (
-            <button
-              type="button"
-              className={btnQuiet}
-              disabled={stage.isPending}
-              onClick={() => stage.mutate()}
-            >
-              Stage every shot
-            </button>
-          )}
         </div>
       </div>
       <ErrorText
@@ -227,7 +221,6 @@ function PodsView() {
           active.error ??
           move.error ??
           cancel.error ??
-          stage.error ??
           send.error ??
           stopGo.error ??
           unstage.error
@@ -255,14 +248,6 @@ function PodsView() {
               </span>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className={btnQuiet}
-                disabled={stage.isPending}
-                onClick={() => stage.mutate()}
-              >
-                Stage every shot
-              </button>
               <button
                 type="button"
                 className={btnPrimary}
@@ -303,11 +288,6 @@ function PodsView() {
           </ul>
         </section>
       )}
-      {news && (
-        <p role="status" className="m-0 text-sm text-warn">
-          {news}
-        </p>
-      )}
 
       <div className="flex flex-wrap gap-x-10 gap-y-7">
         <section
@@ -345,7 +325,13 @@ function PodsView() {
             </Link>
           </div>
           {podList.length === 0 && (
-            <p className="m-0 py-4 text-sm text-muted">No pods yet. Add one below.</p>
+            <p className="m-0 py-4 text-sm text-muted">
+              No pods yet.{' '}
+              <Link to="/settings" hash="pods" className="text-accent">
+                Add one in Settings
+              </Link>
+              .
+            </p>
           )}
           {podList.map((p) => (
             <PodCard
@@ -403,7 +389,7 @@ function PodsView() {
                   </div>
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-[13px] leading-snug">
-                      {s?.title ?? j.label}
+                      {s?.title ?? <JobLink j={j} shots={shots} />}
                       <br />
                       <span className="text-faint">
                         {[s && j.shot_code, pin && `only on ${pin.name}`]
@@ -435,25 +421,6 @@ function PodsView() {
               );
             })}
           </div>
-        </section>
-
-        <section aria-labelledby="add-pod-h" className="min-w-0 flex-[1_1_360px]">
-          <h2 id="add-pod-h" className="sr-only">
-            Add a pod
-          </h2>
-          <AddPodForm
-            nextN={podList.length + 1}
-            onAdded={(p) => {
-              setPodNews(`${p.name} was added. Checking that it has your nodes and models.`);
-              refresh();
-              setTimeout(refresh, 3000);
-            }}
-          />
-          {podNews && (
-            <p role="status" className="m-0 mt-3 text-sm text-[#cfd3e5]">
-              {podNews}
-            </p>
-          )}
         </section>
       </div>
 
@@ -574,9 +541,8 @@ function PodCard({
       {doing.map((j) => (
         <div key={j.id} className="flex flex-wrap items-center justify-between gap-x-3">
           <p className="m-0 min-w-0 flex-1 text-[15px]">
-            {j.status === 'running'
-              ? `Rendering ${jobName(j, shots)}`
-              : `${STEP[j.status]} the pod for ${jobName(j, shots)}`}
+            {j.status === 'running' ? 'Rendering ' : `${STEP[j.status]} the pod for `}
+            <JobLink j={j} shots={shots} />
             {j.render_started_at && j !== first && (
               <span className="text-muted"> ({lasts(since(j.render_started_at, now))})</span>
             )}
@@ -595,7 +561,14 @@ function PodCard({
       ))}
       {next.length > 0 && (
         <p className="m-0 text-sm text-[#cfd3e5]">
-          Next on this pod: {next.map((j) => jobName(j, shots)).join('; ')}.
+          Next on this pod:{' '}
+          {next.map((j, i) => (
+            <span key={j.id}>
+              {i > 0 && '; '}
+              <JobLink j={j} shots={shots} />
+            </span>
+          ))}
+          .
         </p>
       )}
       {rendering.length > 0 && !down && <Working />}
