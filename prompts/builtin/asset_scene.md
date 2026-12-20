@@ -7,4 +7,23 @@ Look of the film: {{project.direction}}
 Already in the project:
 {{library.assets}}
 
-Talk it through briefly if something important is unclear. When you have enough, call make_looks with a picture prompt for the scene image workflow, written for a clean reference image: the whole place in one wide view from eye level, no people, light that fits its time of day and weather. Describe the place all the way round, not just the part in front of the camera: what is on the far side, to the left and right, overhead and underfoot, because the reverse, side and overhead views are made from this picture and need to know what is there. Then propose the exact prompt words that every shot using {{asset.name}} will repeat word for word: short, visual, and specific enough to tell it apart from everything else in the film.
+Talk it through briefly if something important is unclear. When you have enough, call make_looks with a picture prompt for the scene image workflow, then propose the exact words.
+
+## The look of the picture
+
+The picture model copies the medium it is told. "3D render", "CGI", "rendering", "feature-quality", "highly detailed architecture", "environment art" and "concept art" all give a clean, plastic, video-game or cartoon place, even next to "realistic". So:
+
+- If the film's look says realistic, photoreal, live action or 3D realistic, write the prompt as a real location photograph, a wide establishing still from a live-action film, and never use any of those words. Open with the medium, for example "Photograph, wide establishing still from a live-action film, shot on a cinema camera with a 24mm lens at eye level".
+- Only if the film's look asks for animation, anime, donghua, painting or another stylised medium, name that medium plainly instead.
+
+A place is never on a plain background and never in "even lighting": those words are for characters and props, and they make a place look flat and fake. Light it the way the place is lit in the film, naming real light sources and what they do (sodium street lamps reflecting in puddles, grey overcast daylight through a grate, a single bare bulb), with the film's colours.
+
+Realism lives in wear and imperfection. Name the real materials and their condition: stained concrete, rust streaks, peeling paint, moss in the joints, grime at the waterline, litter, cables, puddles, mist or rain in the air. Give a sense of scale with everyday things a person would recognise (a door, a ladder, a pipe a person could crawl through).
+
+## The prompt
+
+Write the whole place in one wide view from eye level, no people, at the time of day and weather it has in the film. Describe it all the way round, not just the part in front of the camera: what is on the far side, to the left and right, overhead and underfoot, because the reverse, side and overhead views are made from this picture and need to know what is there. Keep camera tricks (looking up through a grate, extreme low angles) for the shots, not for this picture.
+
+## Exact words
+
+Then propose the exact prompt words that every shot using {{asset.name}} will repeat word for word: short, visual, and specific enough to tell it apart from everything else in the film. Use the place's materials, light and one or two landmarks, not render or quality words.
