@@ -13,6 +13,7 @@ import {
   KIND_ONE,
   MusicIcon,
   VoiceIcon,
+  btnLink,
   btnPrimary,
   btnQuiet,
   field,
@@ -504,6 +505,30 @@ function AssetPanel(props: {
           </span>
         )}
       </div>
+      {(kind === 'character' || kind === 'prop' || kind === 'scene') && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/library/build"
+              search={{ edit: id, kind, name: a.name }}
+              className={btnQuiet}
+            >
+              Redo from this picture
+            </Link>
+            <Link
+              to="/library/build"
+              search={{ edit: id, kind, name: a.name, scratch: true }}
+              className={btnLink}
+            >
+              Redo from scratch
+            </Link>
+          </div>
+          <p className="m-0 text-[13px] text-muted">
+            A redo saves as version {a.current_version + 1}. Projects and finished takes keep the
+            version they use until you switch.
+          </p>
+        </div>
+      )}
       {(made.data?.length ?? 0) > 0 && (
         <p className="m-0 flex flex-wrap items-center gap-x-3 text-[13px] text-muted">
           How it was made:

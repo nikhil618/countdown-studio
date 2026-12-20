@@ -22,7 +22,7 @@ import {
 import { modelFiles, type ComfyGraph } from '../comfy/graph.js';
 import { HttpError, badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
-import { queueImageJob } from '../store/jobs.js';
+import { finishJob, queueImageJob } from '../store/jobs.js';
 import { waitingReasons } from '../store/jobmeta.js';
 import { addVersion, fileUrl, getAsset, importAsset, patchAsset } from '../store/library.js';
 import { systemPrompt } from '../store/prompts.js';
@@ -91,20 +91,26 @@ function picture(
     };
   const out = pickOutput(j, output);
   const status: BuildPicture['status'] =
-    j.status === 'succeeded' && out
-      ? 'ready'
-      : j.status === 'failed' || j.status === 'canceled' || j.status === 'succeeded'
-        ? 'failed'
-        : j.status === 'staged' || j.status === 'queued'
-          ? 'waiting'
-          : 'making';
+    j.status === 'held'
+      ? 'held'
+      : j.status === 'succeeded' && out
+        ? 'ready'
+        : j.status === 'failed' || j.status === 'canceled' || j.status === 'succeeded'
+          ? 'failed'
+          : j.status === 'staged' || j.status === 'queued'
+            ? 'waiting'
+            : 'making';
   return {
     job_id: j.id,
     status,
     url: status === 'ready' ? fileUrl(out!.sha256) : null,
     error: status === 'failed' ? (j.error ?? 'No picture came back.') : null,
     waiting_for:
-      status === 'waiting' ? (reasons.get(j.id) ?? j.error ?? 'Waiting for a pod.') : null,
+      status === 'held'
+        ? 'Made once you approve a look.'
+        : status === 'waiting'
+          ? (reasons.get(j.id) ?? j.error ?? 'Waiting for a pod.')
+          : null,
   };
 }
 
@@ -137,7 +143,11 @@ export function buildDto(db: Db, r: Row): AssetBuild {
       ...pic(v.job_id, v.output),
       name: v.name,
       accepted: v.accepted,
+      note: v.note ?? '',
+      extra: !!v.ask,
     })),
+    hold_views: r.holdViews,
+    edit_from_current: r.editFromCurrent,
     saved_asset_id: r.savedAssetId,
     running: busy.has(r.id),
     created_at: r.createdAt,
@@ -173,7 +183,13 @@ const greeting = (kind: BuildKind, name: string) =>
 
 export function createBuild(
   db: Db,
-  b: { kind: BuildKind; name: string; project_id?: string; edit_asset_id?: string },
+  b: {
+    kind: BuildKind;
+    name: string;
+    project_id?: string;
+    edit_asset_id?: string;
+    edit_from_current?: boolean;
+  },
 ) {
   if (b.project_id && !db.select().from(projects).where(eq(projects.id, b.project_id)).get())
     throw notFound('Project');
@@ -185,7 +201,10 @@ export function createBuild(
     if (a.kind !== b.kind) throw badRequest('That asset is a different kind.');
     name ||= a.name;
     words = a.exact_words;
-    first = `This is ${a.name} as it is now. What should change? I’ll make ${OPTIONS} new options and keep the rest the same.`;
+    first =
+      b.edit_from_current === false
+        ? `Let’s redo ${a.name} from scratch. Describe the new look and I’ll make ${OPTIONS} options; saving makes it a new version of ${a.name}.`
+        : `This is ${a.name} as it is now. What should change? I’ll make ${OPTIONS} new options and keep the rest the same.`;
   }
   const id = newId('build');
   const t = now();
@@ -197,6 +216,7 @@ export function createBuild(
       name,
       exactWords: words,
       editAssetId: b.edit_asset_id ?? null,
+      editFromCurrent: b.edit_from_current !== false,
       messages: [],
       log: [{ you: false, text: first }],
       rounds: [],
@@ -212,9 +232,18 @@ export function createBuild(
 export function patchBuild(
   db: Db,
   id: string,
-  b: { kind?: BuildKind; name?: string; exact_words?: string },
+  b: { kind?: BuildKind; name?: string; exact_words?: string; hold_views?: boolean },
 ) {
   const r = row(db, id);
+  if (b.hold_views !== undefined && b.hold_views !== r.holdViews) {
+    update(db, id, { holdViews: b.hold_views });
+    if (b.hold_views && r.rounds.length) holdViews(db, id);
+    if (!b.hold_views && !r.look) {
+      // Switched off before approval: drop what was lined up; views are made at approval.
+      for (const v of new Set(r.views.map((x) => x.job_id))) retire(db, v);
+      update(db, id, { views: [] });
+    }
+  }
   if (b.kind && b.kind !== r.kind) {
     // A build only changes kind while nothing has been said or made in it.
     if (r.rounds.length || r.editAssetId || r.log.some((m) => m.you))
@@ -276,7 +305,7 @@ function outputRef(db: Db, jobId: string, name: string, output?: string) {
 
 /** The asset being edited, as the starting picture for new options. */
 function editRef(db: Db, r: Row) {
-  if (!r.editAssetId) return [];
+  if (!r.editAssetId || !r.editFromCurrent) return [];
   const a = getAsset(db, r.editAssetId);
   return [{ sha256: a.latest.sha256, filename: a.latest.filename, mime: a.latest.mime }];
 }
@@ -305,6 +334,7 @@ function makeLooks(
     { note, prompt, job_ids: ids, ...(description && { description }) },
   ];
   update(deps.db, id, { rounds });
+  holdViews(deps.db, id);
   deps.kick();
   return rounds.length;
 }
@@ -365,37 +395,140 @@ function viewWorkflowFor(db: Db, r: Row): { id: string; style: ViewStyle } {
   return { id: views, style: { edit: true, angles: files.some((f) => ANGLES_LORA.test(f)) } };
 }
 
+type ViewRow = Row['views'][number];
+
+/** A view job that is no longer wanted: a held one goes, an unfinished one is cancelled. */
+function retire(db: Db, jobId: string) {
+  const j = db.select().from(jobs).where(eq(jobs.id, jobId)).get();
+  if (!j) return;
+  if (j.status === 'held') db.delete(jobs).where(eq(jobs.id, jobId)).run();
+  else finishJob(db, jobId, 'canceled');
+}
+
+/** A view job lined up until a look is approved. It never goes to a pod while held. */
+const heldJob = (db: Db, r: Row, workflowId: string) =>
+  queueImageJob(db, {
+    workflowId,
+    kind: 'asset_view',
+    projectId: r.projectId,
+    prompt: '',
+    pictures: [],
+    status: 'held',
+  });
+
+/** The standard views of a build: a sheet's, else one per BUILD_VIEWS entry. No jobs yet. */
+function standardViews(db: Db, r: Row): ViewRow[] {
+  return sheetWorkflowFor(db, r)
+    ? SHEET_VIEWS.map((v) => ({ ...v, job_id: '', accepted: false }))
+    : BUILD_VIEWS[r.kind as BuildKind].map((v) => ({
+        name: v.name,
+        job_id: '',
+        accepted: false,
+      }));
+}
+
+/** Gives views new held jobs; views that came from one sheet job share one held job. */
+function holdAll(db: Db, r: Row, views: ViewRow[]): ViewRow[] {
+  const made = new Map<string, string>();
+  return views.map((v) => {
+    const key = v.job_id || (v.output ? 'sheet' : `view:${v.name}`);
+    let job = made.get(key);
+    if (!job) {
+      const old = v.job_id
+        ? db.select({ wf: jobs.workflowId }).from(jobs).where(eq(jobs.id, v.job_id)).get()
+        : undefined;
+      if (v.job_id) retire(db, v.job_id);
+      const wf =
+        old?.wf ??
+        (v.output ? (sheetWorkflowFor(db, r) ?? workflowFor(db, r)) : viewWorkflowFor(db, r).id);
+      job = heldJob(db, r, wf);
+      made.set(key, job);
+    }
+    return { ...v, job_id: job, accepted: false };
+  });
+}
+
+/**
+ * Lines up the build's views on hold while its looks are made, so approving a look sends them
+ * straight to the pods. Does nothing once views exist, or with the switch off.
+ */
+function holdViews(db: Db, id: string) {
+  const r = row(db, id);
+  if (r.look || r.views.length || !r.holdViews) return;
+  try {
+    update(db, id, { views: holdAll(db, r, standardViews(db, r)) });
+  } catch {
+    // A views workflow that can't run yet: the views are made, or refused, at approval as before.
+  }
+}
+
+/**
+ * Makes every view from the approved look. Held jobs are replaced by real ones carrying the
+ * look, any change asked for, and the workflow chosen now; older unfinished jobs are cancelled.
+ */
+function startViews(db: Db, r: Row, look: ReturnType<typeof outputRef>, prompt: string): ViewRow[] {
+  const kind = r.kind as BuildKind;
+  const views = r.views.some((v) => !v.ask) ? r.views : [...standardViews(db, r), ...r.views];
+  const sheet = sheetWorkflowFor(db, r);
+  const specs = BUILD_VIEWS[kind];
+  const standard = views.filter((v) => !v.ask && !v.output);
+  let wf: ReturnType<typeof viewWorkflowFor> | undefined;
+  const sheets = new Map<string, string>();
+  const out = views.map((v) => {
+    if (v.output) {
+      const key = v.job_id || 'sheet';
+      let job = sheets.get(key);
+      if (!job) {
+        if (!sheet) {
+          throw badRequest({
+            code: 'NO_WORKFLOW',
+            message: 'Choose a default character views workflow in Settings first.',
+          });
+        }
+        const note = views.find((x) => (x.job_id || 'sheet') === key && x.note)?.note;
+        job = queueImageJob(db, {
+          workflowId: sheet,
+          kind: 'asset_view',
+          projectId: r.projectId,
+          prompt: note ? `${prompt}\n\n${note}` : prompt,
+          pictures: [look, ...editRef(db, r)],
+        });
+        sheets.set(key, job);
+      }
+      return { ...v, job_id: job, accepted: false };
+    }
+    // Builds made before a view was renamed keep their old names: match those by position.
+    const spec = v.ask
+      ? { ask: v.ask }
+      : (specs.find((x) => x.name.toLowerCase() === v.name.toLowerCase()) ??
+        specs[standard.indexOf(v)]);
+    if (!spec) throw notFound('View');
+    wf ??= viewWorkflowFor(db, r);
+    const job = queueImageJob(db, {
+      workflowId: wf.id,
+      kind: 'asset_view',
+      projectId: r.projectId,
+      prompt: viewPrompt(kind, prompt, spec, wf.style, v.note ?? ''),
+      pictures: [look],
+    });
+    return { ...v, job_id: job, accepted: false };
+  });
+  for (const id of new Set(r.views.map((v) => v.job_id).filter(Boolean))) retire(db, id);
+  return out;
+}
+
 /** Picks a look and starts the views H3 needs to keep it the same in every shot. */
 export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
   const r = row(deps.db, id);
   const round = r.rounds.find((x) => x.job_ids.includes(jobId));
   if (!round) throw notFound('Option');
   const look = outputRef(deps.db, jobId, 'look');
-  const sheet = sheetWorkflowFor(deps.db, r);
-  let views: Row['views'];
-  if (sheet) {
-    const job = queueImageJob(deps.db, {
-      workflowId: sheet,
-      kind: 'asset_view',
-      projectId: r.projectId,
-      prompt: round.prompt,
-      pictures: [look, ...editRef(deps.db, r)],
-    });
-    views = SHEET_VIEWS.map((v) => ({ ...v, job_id: job, accepted: false }));
-  } else {
-    const wf = viewWorkflowFor(deps.db, r);
-    views = BUILD_VIEWS[r.kind as BuildKind].map((v) => ({
-      name: v.name,
-      job_id: queueImageJob(deps.db, {
-        workflowId: wf.id,
-        kind: 'asset_view',
-        projectId: r.projectId,
-        prompt: viewPrompt(r.kind as BuildKind, round.prompt, v, wf.style),
-        pictures: [look],
-      }),
-      accepted: false,
-    }));
-  }
+  const held = r.views.some(
+    (v) =>
+      deps.db.select({ s: jobs.status }).from(jobs).where(eq(jobs.id, v.job_id)).get()?.s ===
+      'held',
+  );
+  const views = deps.db.transaction((tx) => startViews(tx as unknown as Db, r, look, round.prompt));
   update(deps.db, id, {
     look: {
       job_id: jobId,
@@ -408,7 +541,9 @@ export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
       { you: true, text: `Accept option ${round.job_ids.indexOf(jobId) + 1}` },
       {
         you: false,
-        text: 'Good. I’m making the views H3 needs to keep it the same in every shot. Accept each one, or tell me what’s off.',
+        text: held
+          ? 'Good. The views that were on hold are on their way to the pods now. Accept each one, or tell me what’s off.'
+          : 'Good. I’m making the views H3 needs to keep it the same in every shot. Accept each one, or tell me what’s off.',
       },
     ],
   });
@@ -416,17 +551,49 @@ export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
   return getBuild(deps.db, id);
 }
 
-/** Goes back to choosing a look. */
+/** Goes back to choosing a look. Views go back on hold (with their notes) for the next one. */
 export function dropLook(db: Db, id: string) {
-  row(db, id);
-  update(db, id, { look: null, views: [] });
+  const r = row(db, id);
+  let views: ViewRow[] = [];
+  if (r.holdViews || r.views.some((v) => v.ask)) {
+    try {
+      views = holdAll(db, r, r.views.length ? r.views : standardViews(db, r));
+    } catch {
+      views = [];
+    }
+  }
+  if (!views.length) for (const v of new Set(r.views.map((x) => x.job_id))) retire(db, v);
+  update(db, id, { look: null, views });
   return getBuild(db, id);
 }
 
 export function remakeView(deps: BuilderDeps, id: string, name: string, note: string) {
   const r = row(deps.db, id);
-  if (!r.look) throw conflict({ code: 'NO_LOOK', message: 'Accept a look first.' });
   const view = r.views.find((v) => v.name.toLowerCase() === name.toLowerCase());
+  if (!r.look) {
+    // Before a look is approved: keep the change for when the view is made.
+    if (!view) {
+      throw conflict({
+        code: 'NO_LOOK',
+        message: r.views.length
+          ? `There is no ${name} view. The views are ${r.views.map((v) => v.name).join(', ')}.`
+          : 'Accept a look first.',
+      });
+    }
+    const together = r.views.filter((v) => v.job_id === view.job_id);
+    let views = r.views.map((v) => (together.includes(v) ? { ...v, note } : v));
+    const j = deps.db.select({ s: jobs.status }).from(jobs).where(eq(jobs.id, view.job_id)).get();
+    if (j?.s !== 'held') {
+      const again = holdAll(
+        deps.db,
+        r,
+        views.filter((v) => v.job_id === view.job_id),
+      );
+      views = views.map((v) => again.find((x) => x.name === v.name) ?? v);
+    }
+    update(deps.db, id, { views });
+    return getBuild(deps.db, id);
+  }
   const look = outputRef(deps.db, r.look.job_id, 'look');
   if (view?.output) {
     // A sheet: one run makes every view that came from the same job.
@@ -446,18 +613,21 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
     });
     update(deps.db, id, {
       views: r.views.map((v) =>
-        v.job_id === view.job_id ? { ...v, job_id: job, accepted: false } : v,
+        v.job_id === view.job_id ? { ...v, job_id: job, accepted: false, note } : v,
       ),
     });
     deps.kick();
     return getBuild(deps.db, id);
   }
+  if (!view) throw notFound('View');
   const specs = BUILD_VIEWS[r.kind as BuildKind];
+  const standard = r.views.filter((v) => !v.ask && !v.output);
   // Builds made before a view was renamed keep their old names: match those by position.
-  const spec =
-    specs.find((v) => v.name.toLowerCase() === name.toLowerCase()) ??
-    (view ? specs[r.views.indexOf(view)] : undefined);
-  if (!spec || !view) throw notFound('View');
+  const spec = view.ask
+    ? { ask: view.ask }
+    : (specs.find((v) => v.name.toLowerCase() === name.toLowerCase()) ??
+      specs[standard.indexOf(view)]);
+  if (!spec) throw notFound('View');
   const wf = viewWorkflowFor(deps.db, r);
   const job = queueImageJob(deps.db, {
     workflowId: wf.id,
@@ -467,7 +637,52 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
     pictures: [look],
   });
   update(deps.db, id, {
-    views: r.views.map((v) => (v === view ? { ...v, job_id: job, accepted: false } : v)),
+    views: r.views.map((v) => (v === view ? { ...v, job_id: job, accepted: false, note } : v)),
+  });
+  deps.kick();
+  return getBuild(deps.db, id);
+}
+
+/**
+ * Adds an extra view beyond the standard ones. Made now when a look is approved, else held
+ * (with the standard views) until one is.
+ */
+export function addView(
+  deps: BuilderDeps,
+  id: string,
+  b: { name: string; ask: string; note?: string },
+) {
+  const r0 = row(deps.db, id);
+  if (r0.savedAssetId)
+    throw conflict({
+      code: 'BUILD_SAVED',
+      message: 'This build is saved. Redo the asset to change it.',
+    });
+  const name = b.name.trim();
+  if (r0.views.some((v) => v.name.toLowerCase() === name.toLowerCase()))
+    throw conflict({ code: 'VIEW_EXISTS', message: `There is already a ${name} view.` });
+  if (!r0.look && !r0.views.length) {
+    // Line up the standard views too, so approving a look makes all of them.
+    try {
+      update(deps.db, id, { views: holdAll(deps.db, r0, standardViews(deps.db, r0)) });
+    } catch {
+      // Made at approval instead.
+    }
+  }
+  const r = row(deps.db, id);
+  const wf = viewWorkflowFor(deps.db, r);
+  const note = b.note ?? '';
+  const job = r.look
+    ? queueImageJob(deps.db, {
+        workflowId: wf.id,
+        kind: 'asset_view',
+        projectId: r.projectId,
+        prompt: viewPrompt(r.kind as BuildKind, r.look.prompt, { ask: b.ask }, wf.style, note),
+        pictures: [outputRef(deps.db, r.look.job_id, 'look')],
+      })
+    : heldJob(deps.db, r, wf.id);
+  update(deps.db, id, {
+    views: [...r.views, { name, job_id: job, accepted: false, ask: b.ask, ...(note && { note }) }],
   });
   deps.kick();
   return getBuild(deps.db, id);
@@ -586,6 +801,16 @@ const MakeLooks = z.object({
 });
 const SetWords = z.object({ words: z.string().min(1).max(2000) });
 const RemakeView = z.object({ view: z.string(), note: z.string().max(1000) });
+const AddView = z.object({
+  name: z.string().trim().min(1).max(60).describe('Short name, e.g. "Hood down" or "Hands"'),
+  ask: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1000)
+    .describe('What the camera shows, e.g. "a close-up of the face, three-quarter angle"'),
+  note: z.string().max(1000).default(''),
+});
 
 const jsonSchema = (s: z.ZodType) => {
   const j = z.toJSONSchema(s) as Record<string, unknown>;
@@ -607,8 +832,15 @@ const TOOLS: Anthropic.Beta.Messages.BetaTool[] = [
   },
   {
     name: 'remake_view',
-    description: 'Makes one view of the accepted look again, with a change.',
+    description:
+      'Makes one view of the accepted look again, with a change. Before a look is accepted, the change is kept and used when the view is made.',
     input_schema: jsonSchema(RemakeView),
+  },
+  {
+    name: 'add_view',
+    description:
+      'Adds an extra reference view beyond the standard ones. Before a look is accepted it waits on hold and is made with the others once the filmmaker accepts one.',
+    input_schema: jsonSchema(AddView),
   },
 ];
 
@@ -626,12 +858,13 @@ export async function builderMessage(
   busy.add(id);
   try {
     const kind = r0.kind as BuildKind;
+    const views = buildDto(db, r0).views.map(
+      (v) => `${v.name} ${v.accepted ? 'accepted' : v.status === 'held' ? 'on hold' : v.status}`,
+    );
     const state = r0.look
-      ? `\n[Look accepted. Views: ${buildDto(db, r0)
-          .views.map((v) => `${v.name} ${v.accepted ? 'accepted' : v.status}`)
-          .join(', ')}]`
+      ? `\n[Look accepted. Views: ${views.join(', ')}]`
       : r0.rounds.length
-        ? `\n[${r0.rounds.length} rounds of options made so far]`
+        ? `\n[${r0.rounds.length} rounds of options made so far${views.length ? `. Views on hold until a look is accepted: ${views.map((v) => v.replace(/ on hold$/, '')).join(', ')}` : ''}]`
         : '';
     const messages = [...(r0.messages as MessageParam[])];
     const last = messages.at(-1);
@@ -708,8 +941,18 @@ export async function builderMessage(
             out = 'Set. The filmmaker can edit them.';
           } else if (b.name === 'remake_view') {
             const i = RemakeView.parse(b.input);
+            const lookNow = !!row(db, id).look;
             remakeView(deps, id, i.view, i.note);
-            out = `Making the ${i.view} view again.`;
+            out = lookNow
+              ? `Making the ${i.view} view again.`
+              : `Noted for the ${i.view} view; it is made once a look is accepted.`;
+          } else if (b.name === 'add_view') {
+            const i = AddView.parse(b.input);
+            const lookNow = !!row(db, id).look;
+            addView(deps, id, i);
+            out = lookNow
+              ? `Making the ${i.name} view.`
+              : `Added ${i.name}; it waits on hold and is made once a look is accepted.`;
           } else throw new Error(`There is no tool ${b.name}.`);
         } catch (e) {
           isError = true;

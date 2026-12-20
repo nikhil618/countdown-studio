@@ -377,8 +377,11 @@ export const BUILD_VIEWS: Record<BuildKind, { name: string; ask: string; angle?:
 
 export const BuildPicture = z.object({
   job_id: z.string(),
-  /** `waiting`: no pod has taken it yet (none is ready, or none has the models it needs). */
-  status: z.enum(['waiting', 'making', 'ready', 'failed']),
+  /**
+   * `held`: lined up, made once you approve a look. `waiting`: no pod has taken it yet (none is
+   * ready, or none has the models it needs).
+   */
+  status: z.enum(['held', 'waiting', 'making', 'ready', 'failed']),
   url: z.string().nullable(),
   error: z.string().nullable(),
   /** Why it is waiting, while it waits. */
@@ -412,7 +415,20 @@ export const AssetBuild = z.object({
     }),
   ),
   look: BuildPicture.extend({ prompt: z.string() }).nullable(),
-  views: z.array(BuildPicture.extend({ name: z.string(), accepted: z.boolean() })),
+  views: z.array(
+    BuildPicture.extend({
+      name: z.string(),
+      accepted: z.boolean(),
+      /** A change asked for this view, used when it is made. */
+      note: z.string(),
+      /** An extra view you asked for, beyond the standard ones. */
+      extra: z.boolean(),
+    }),
+  ),
+  /** Line up the views on hold as soon as looks are being made ("Make views when I approve"). */
+  hold_views: z.boolean(),
+  /** A new version starts from the asset's current picture (false: from scratch). */
+  edit_from_current: z.boolean(),
   saved_asset_id: z.string().nullable(),
   running: z.boolean(),
   created_at: z.string(),
@@ -426,6 +442,8 @@ export const CreateBuildBody = z.object({
   project_id: z.string().optional(),
   /** Make a new version of this library asset. */
   edit_asset_id: z.string().optional(),
+  /** With edit_asset_id: start from its current picture (default) or from scratch. */
+  edit_from_current: z.boolean().default(true),
 });
 export const BuildMessageBody = z.object({
   text: z.string().trim().min(1).max(20_000),
@@ -436,6 +454,17 @@ export const PatchBuildBody = z.object({
   kind: BuildKind.optional(),
   name: z.string().trim().max(200).optional(),
   exact_words: z.string().max(10_000).optional(),
+  hold_views: z.boolean().optional(),
+});
+export const AddViewBody = z.object({
+  name: z.string().trim().min(1).max(60),
+  ask: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1000)
+    .describe('What the camera shows, e.g. "a close-up of the face"'),
+  note: z.string().max(2000).default(''),
 });
 export const AcceptLookBody = z.object({ job_id: z.string() });
 export const RetryViewBody = z.object({ note: z.string().max(2000).default('') });

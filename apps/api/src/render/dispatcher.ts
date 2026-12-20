@@ -621,6 +621,11 @@ export class Dispatcher {
    */
   async move(id: string, podId: string | null) {
     const r = cancelableJob(this.db, id);
+    if (r.status === 'held')
+      throw conflict({
+        code: 'JOB_HELD',
+        message: 'It is on hold until you approve a look in its build.',
+      });
     if (podId) {
       podRow(this.db, podId);
       if (podId === r.podId && r.status !== 'lost') {

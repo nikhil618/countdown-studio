@@ -105,9 +105,29 @@ const list = (names: string[]) =>
     ? (names[0] ?? '')
     : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
-/** Why each queued job is still waiting, in plain words. Jobs that aren't queued are left out. */
-export function waitingReasons(db: Db, rows: JobRow[]): Map<string, string> {
+/**
+ * Why each queued or held job is still waiting, in plain words. Other jobs are left out.
+ * `refs` saves reading the builds again when the caller has them.
+ */
+export function waitingReasons(
+  db: Db,
+  rows: JobRow[],
+  refs?: Map<string, BuildRef>,
+): Map<string, string> {
   const out = new Map<string, string>();
+  const onHold = rows.filter((r) => r.status === 'held');
+  if (onHold.length) {
+    const known = refs ?? buildRefs(db);
+    for (const r of onHold) {
+      const name = known.get(r.id)?.name.trim();
+      out.set(
+        r.id,
+        name
+          ? `On hold until you approve ${name}'s look.`
+          : 'On hold until you approve a look in its build.',
+      );
+    }
+  }
   const queued = rows.filter((r) => r.status === 'queued');
   if (queued.length === 0) return out;
   const allPods = db.select().from(pods).all();
