@@ -8,6 +8,7 @@ import {
   PatchBuildBody,
   PatchConversationBody,
   RetryViewBody,
+  AddViewBody,
   SaveBuildBody,
   ChatBody,
   ShotAssistBody,
@@ -46,6 +47,7 @@ import {
 import {
   acceptLook,
   acceptViews,
+  addView,
   builderMessage,
   createBuild,
   dropLook,
@@ -279,6 +281,11 @@ export async function llmRoutes(
     acceptLook(deps, parse(BuildId, req.params).id, parse(AcceptLookBody, req.body).job_id),
   );
   app.delete('/asset-builds/:id/look', async (req) => dropLook(db, parse(BuildId, req.params).id));
+  app.post('/asset-builds/:id/views', async (req, reply) =>
+    reply
+      .status(201)
+      .send(addView(deps, parse(BuildId, req.params).id, parse(AddViewBody, req.body))),
+  );
   app.post('/asset-builds/:id/views/:name/retry', async (req) => {
     const p = parse(ViewId, req.params);
     return remakeView(deps, p.id, p.name, parse(RetryViewBody, req.body).note);

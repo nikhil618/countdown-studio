@@ -60,7 +60,14 @@ describe('queue', () => {
     );
     await round();
 
-    expect(await counts()).toEqual({ waiting: 2, sending: 0, done: 0, failed: 0, lost: 0 });
+    expect(await counts()).toEqual({
+      held: 0,
+      waiting: 2,
+      sending: 0,
+      done: 0,
+      failed: 0,
+      lost: 0,
+    });
     const waiting = await jobs('group=waiting');
     expect(waiting.map((j) => j.id).sort()).toEqual([shotJob.id, testJob.id].sort());
     for (const j of waiting) expect(j.waiting_reason).toMatch(/No pod is added yet/);

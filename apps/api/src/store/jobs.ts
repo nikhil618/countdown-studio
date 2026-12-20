@@ -67,7 +67,7 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
   const refs = rows.some((r) => r.kind === 'asset_look' || r.kind === 'asset_view')
     ? buildRefs(db)
     : new Map();
-  const reasons = waitingReasons(db, rows);
+  const reasons = waitingReasons(db, rows, refs);
   return rows.map((r) => {
     const w = wf.find((x) => x.id === r.workflowId);
     const p = podRows.find((x) => x.id === r.podId);
@@ -175,6 +175,7 @@ export function queueCounts(db: Db, type?: JobType): QueueCounts {
   const n = (statuses: JobStatus[]) =>
     rows.filter((r) => statuses.includes(r.status as JobStatus)).reduce((a, r) => a + r.n, 0);
   return {
+    held: n(JOB_GROUP_STATUSES.held),
     waiting: n(JOB_GROUP_STATUSES.waiting),
     sending: n(JOB_GROUP_STATUSES.sending),
     done: n(JOB_GROUP_STATUSES.done),
@@ -517,7 +518,12 @@ export function finishJob(
   problem: ProblemKind = 'job_failed',
 ) {
   const r = jobRow(db, id);
-  if (r.status !== 'staged' && !ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)) return;
+  if (
+    r.status !== 'staged' &&
+    r.status !== 'held' &&
+    !ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)
+  )
+    return;
   db.update(jobs)
     .set({ status, finishedAt: now(), ...patch })
     .where(eq(jobs.id, id))
@@ -571,7 +577,11 @@ export function refreshShotStatus(db: Db, shotId: string) {
 
 export function cancelableJob(db: Db, id: string): JobRow {
   const r = jobRow(db, id);
-  if (r.status !== 'staged' && !ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)) {
+  if (
+    r.status !== 'staged' &&
+    r.status !== 'held' &&
+    !ACTIVE_JOB_STATUSES.includes(r.status as JobStatus)
+  ) {
     throw conflict({ code: 'JOB_FINISHED', message: `The job already ${r.status}.` });
   }
   return r;
@@ -587,6 +597,8 @@ export function queueImageJob(
     prompt: string;
     pictures: FileRef[];
     size?: { width: number; height: number };
+    /** `held`: lined up until a look is approved; it never goes to a pod while held. */
+    status?: 'queued' | 'held';
   },
 ): string {
   const w = loadWorkflow(db, o.workflowId);
@@ -602,7 +614,7 @@ export function queueImageJob(
       kind: o.kind,
       projectId: o.projectId,
       workflowId: o.workflowId,
-      status: 'queued',
+      status: o.status ?? 'queued',
       seed: newSeed(),
       width: size.width,
       height: size.height,

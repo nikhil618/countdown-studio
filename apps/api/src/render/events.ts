@@ -88,8 +88,11 @@ export class EventHub {
       .from(jobs)
       .where(
         seen.length
-          ? or(inArray(jobs.status, [...ACTIVE_JOB_STATUSES, 'staged']), inArray(jobs.id, seen))
-          : inArray(jobs.status, [...ACTIVE_JOB_STATUSES, 'staged']),
+          ? or(
+              inArray(jobs.status, [...ACTIVE_JOB_STATUSES, 'staged', 'held']),
+              inArray(jobs.id, seen),
+            )
+          : inArray(jobs.status, [...ACTIVE_JOB_STATUSES, 'staged', 'held']),
       )
       .all();
     const live = new Set<string>();
@@ -106,7 +109,7 @@ export class EventHub {
         });
       }
       // Finished jobs are reported once, then forgotten.
-      if ([...ACTIVE_JOB_STATUSES, 'staged'].includes(j.status as never)) {
+      if ([...ACTIVE_JOB_STATUSES, 'staged', 'held'].includes(j.status as never)) {
         this.jobs.set(j.id, key);
         live.add(j.id);
       }

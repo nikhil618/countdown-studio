@@ -97,7 +97,7 @@ describe('Render screen', () => {
         if (path === '/api/jobs') return Response.json(url.includes('active=true') ? active : []);
         if (path === '/api/projects') return Response.json([]);
         if (path === '/api/queue/counts')
-          return Response.json({ waiting: 1, sending: 1, done: 0, failed: 1, lost: 1 });
+          return Response.json({ held: 0, waiting: 1, sending: 1, done: 0, failed: 1, lost: 1 });
         if (path === '/api/health')
           return Response.json({
             ok: true,
@@ -157,7 +157,7 @@ describe('Render screen', () => {
         if (path === '/api/pods') return Response.json([]);
         if (path === '/api/projects') return Response.json([]);
         if (path === '/api/queue/counts')
-          return Response.json({ waiting: 2, sending: 0, done: 7, failed: 0, lost: 0 });
+          return Response.json({ held: 0, waiting: 2, sending: 0, done: 7, failed: 0, lost: 0 });
         if (path === '/api/health')
           return Response.json({
             ok: true,

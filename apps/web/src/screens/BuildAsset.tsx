@@ -108,12 +108,21 @@ export function BuildAssetScreen() {
       name?: string;
       reuse?: AssetBuild;
       fresh?: boolean;
+      edit?: { asset_id: string; from_current: boolean };
     }) =>
       a.reuse
         ? a.reuse.kind === a.kind && (!a.name || a.reuse.name === a.name)
           ? a.reuse
           : api.patchBuild(a.reuse.id, { kind: a.kind, ...(a.name && { name: a.name }) })
-        : api.createBuild({ kind: a.kind, project_id: pid, name: a.name }),
+        : api.createBuild({
+            kind: a.kind,
+            project_id: pid,
+            name: a.name,
+            ...(a.edit && {
+              edit_asset_id: a.edit.asset_id,
+              edit_from_current: a.edit.from_current,
+            }),
+          }),
     onSuccess: (b, a) => {
       qc.setQueryData(['build', b.id], b);
       void qc.invalidateQueries({ queryKey: ['builds'] });
@@ -129,6 +138,21 @@ export function BuildAssetScreen() {
       (chats.data?.conversations ?? []).filter((c) => c.archived).map((c) => c.build_id),
     );
     const open = (recent.data ?? []).filter((x) => !x.saved_asset_id && !archived.has(x.id));
+    if (ask.edit) {
+      // Redo from the Library: carry on an unfinished redo of the same kind, else start one.
+      const fromCurrent = !ask.scratch;
+      const same = open.find(
+        (x) => x.edit_asset_id === ask.edit && x.edit_from_current === fromCurrent,
+      );
+      if (same) show(same.id);
+      else
+        start.mutate({
+          kind: ask.kind ?? 'character',
+          fresh: true,
+          edit: { asset_id: ask.edit, from_current: fromCurrent },
+        });
+      return;
+    }
     const pick = chooseBuild(open, ask);
     if (pick.open) show(pick.open.id);
     else start.mutate({ kind: ask.kind ?? 'character', name: ask.name, reuse: pick.reuse });
@@ -189,28 +213,40 @@ export function queueOf(b: AssetBuild): QueueRow[] {
   const row = (key: string, name: string, pics: BuildPicture[], round: number | null): QueueRow => {
     const waiting = pics.find((p) => p.status === 'waiting');
     const making = pics.some((p) => p.status === 'making');
+    const held = pics.some((p) => p.status === 'held');
     const failed = pics.filter((p) => p.status === 'failed').length;
     const pending = making || !!waiting;
     const state = making
       ? 'Rendering'
       : waiting
         ? 'Waiting'
-        : failed === pics.length
-          ? 'Failed'
-          : 'Done';
+        : held
+          ? 'On hold'
+          : failed === pics.length
+            ? 'Failed'
+            : 'Done';
     return {
       key,
       name,
       round,
       pending,
       failed: state === 'Failed',
-      sub: pending
-        ? (waiting?.waiting_for ?? `${b.kind[0]!.toUpperCase()}${b.kind.slice(1)} workflow`)
-        : failed && state !== 'Failed'
-          ? `${pics.length - failed} of ${pics.length} came back`
-          : `${b.kind[0]!.toUpperCase()}${b.kind.slice(1)} workflow`,
+      sub:
+        held && !pending
+          ? 'Made once you approve a look'
+          : pending
+            ? (waiting?.waiting_for ?? `${b.kind[0]!.toUpperCase()}${b.kind.slice(1)} workflow`)
+            : failed && state !== 'Failed'
+              ? `${pics.length - failed} of ${pics.length} came back`
+              : `${b.kind[0]!.toUpperCase()}${b.kind.slice(1)} workflow`,
       state,
-      dot: pending ? '#f2c94c' : state === 'Failed' ? '#eb8c7f' : '#6fcf97',
+      dot: pending
+        ? '#f2c94c'
+        : state === 'Failed'
+          ? '#eb8c7f'
+          : state === 'On hold'
+            ? '#9aa0b8'
+            : '#6fcf97',
       tone: pending ? '#f2c94c' : state === 'Failed' ? '#eb8c7f' : '#cfd3e5',
     };
   };
@@ -232,7 +268,7 @@ function Picture({ p, label }: { p: BuildPicture; label: string }) {
           {p.error}
         </span>
       )}
-      {p.status === 'waiting' && (
+      {(p.status === 'waiting' || p.status === 'held') && (
         <span className="absolute inset-0 flex items-center justify-center p-3 text-center text-[13px] text-muted">
           {p.waiting_for ?? 'Waiting for a pod'}
         </span>
@@ -243,6 +279,190 @@ function Picture({ p, label }: { p: BuildPicture; label: string }) {
         </span>
       )}
     </span>
+  );
+}
+
+/** Adds an extra view: made now once a look is approved, else held until one is. */
+function AddView({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [ask, setAsk] = useState('');
+  const add = useMutation({
+    mutationFn: () => api.addView(b.id, { name: name.trim(), ask: ask.trim() }),
+    onSuccess: (x) => {
+      set(x);
+      setName('');
+      setAsk('');
+      setOpen(false);
+    },
+  });
+  if (!open)
+    return (
+      <div>
+        <button type="button" className={btnLink} onClick={() => setOpen(true)}>
+          Add a view
+        </button>
+      </div>
+    );
+  return (
+    <form
+      className="flex flex-col gap-2.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim() && ask.trim()) add.mutate();
+      }}
+    >
+      <div className="flex flex-wrap gap-2.5">
+        <label className="flex flex-[1_1_160px] flex-col gap-1.5 text-[13px] text-muted">
+          View name
+          <input
+            className={input}
+            value={name}
+            maxLength={60}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Hood down"
+          />
+        </label>
+        <label className="flex flex-[3_1_280px] flex-col gap-1.5 text-[13px] text-muted">
+          What the camera shows
+          <input
+            className={input}
+            value={ask}
+            maxLength={1000}
+            onChange={(e) => setAsk(e.target.value)}
+            placeholder="A close-up of the face with the hood pushed back"
+          />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="submit"
+          className={btnQuiet}
+          disabled={!name.trim() || !ask.trim() || add.isPending}
+        >
+          {b.look ? 'Make this view' : 'Add it on hold'}
+        </button>
+        <button type="button" className={btnLink} onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+      <ErrorText error={add.error} />
+    </form>
+  );
+}
+
+/**
+ * The views lined up while the options render. They wait on hold and go to the pods the
+ * moment a look is approved, with any note asked for here.
+ */
+function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) {
+  const hold = useMutation({
+    mutationFn: (on: boolean) => api.patchBuild(b.id, { hold_views: on }),
+    onSuccess: set,
+  });
+  const note = useMutation({
+    mutationFn: (a: { name: string; note: string }) => api.retryView(b.id, a.name, a.note),
+    onSuccess: (x) => {
+      set(x);
+      setEditing(null);
+    },
+  });
+  const [editing, setEditing] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  /** Views one sheet run makes together share a note: "Turnaround and Bust". */
+  const sheet = (v: AssetBuild['views'][number]) => {
+    const same = b.views.filter((x) => x.job_id === v.job_id && !x.extra);
+    return same.length > 1 ? same.map((x) => x.name).join(' and ') : '';
+  };
+  return (
+    <section
+      aria-label="Next, once you approve a look"
+      className="flex flex-col gap-3 rounded-lg border border-line px-4 py-3.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h2 className="m-0 text-[15px] font-medium">Next, once you approve a look</h2>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm">
+          <input
+            type="checkbox"
+            checked={b.hold_views}
+            disabled={hold.isPending}
+            onChange={(e) => hold.mutate(e.target.checked)}
+            className="h-[18px] w-[18px] accent-accent"
+          />
+          Line up the views now
+        </label>
+      </div>
+      {b.views.length ? (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {b.views.map((v) => (
+            <li
+              key={v.name}
+              className="flex flex-col gap-1.5 border-b border-line py-2 last:border-0"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-[15px]">
+                    {v.name}
+                    {v.extra && <span className="ml-2 text-[13px] text-faint">extra</span>}
+                  </span>
+                  <span className="text-[13px] text-muted">
+                    {v.status === 'held'
+                      ? v.note
+                        ? `On hold. Change${sheet(v) ? ` for the ${sheet(v)} sheet` : ''}: ${v.note}`
+                        : 'On hold'
+                      : 'Dropped from the queue. Add a note to line it up again.'}
+                  </span>
+                </span>
+                {editing !== v.name && (
+                  <button
+                    type="button"
+                    className={btnLink}
+                    onClick={() => {
+                      setEditing(v.name);
+                      setText(v.note);
+                    }}
+                  >
+                    {v.note ? 'Change the note' : 'Add a note'}
+                  </button>
+                )}
+              </div>
+              {editing === v.name && (
+                <form
+                  className="flex flex-wrap items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    note.mutate({ name: v.name, note: text.trim() });
+                  }}
+                >
+                  <input
+                    className={`${input} flex-[1_1_240px]`}
+                    value={text}
+                    maxLength={1000}
+                    onChange={(e) => setText(e.target.value)}
+                    aria-label={`What to change in the ${v.name} view`}
+                    placeholder="What to change in this view"
+                  />
+                  <button type="submit" className={btnQuiet} disabled={note.isPending}>
+                    Keep it
+                  </button>
+                  <button type="button" className={btnLink} onClick={() => setEditing(null)}>
+                    Cancel
+                  </button>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="m-0 text-[13px] text-muted">
+          {b.hold_views
+            ? 'The views line up here as soon as the options start rendering.'
+            : 'Views are made after you approve a look.'}
+        </p>
+      )}
+      <AddView b={b} set={set} />
+      <ErrorText error={hold.error ?? note.error} />
+    </section>
   );
 }
 
@@ -360,7 +580,9 @@ function Builder({
     : b.look
       ? 'Accept each view. The Director makes any of them again if you ask.'
       : making(b)
-        ? 'Making options. They show together when they’re done.'
+        ? b.views.length
+          ? 'Making options. Meanwhile the views are lined up below; add notes or extra views now.'
+          : 'Making options. They show together when they’re done.'
         : b.rounds.length
           ? 'Pick the closest one, then accept it or keep talking.'
           : 'Nothing is made until you describe it.';
@@ -629,6 +851,7 @@ function Builder({
                   : 'Pick an option first'}
               </button>
             </div>
+            <HeldViews b={b} set={set} />
           </>
         )}
         {b.look && (
@@ -638,7 +861,14 @@ function Builder({
                 <div key={v.name} className="flex flex-col gap-2">
                   <Picture p={v} label={v.name} />
                   <div className="flex min-h-11 items-center justify-between gap-2">
-                    <span>{v.name}</span>
+                    <span className="flex min-w-0 flex-col">
+                      <span>{v.name}</span>
+                      {v.note && (
+                        <span className="truncate text-[13px] text-muted" title={v.note}>
+                          {v.note}
+                        </span>
+                      )}
+                    </span>
                     <span className="flex items-center gap-1.5">
                       {v.status === 'making' && (
                         <span className="text-sm text-muted">Making it</span>
@@ -696,6 +926,7 @@ function Builder({
                 Pick a different look
               </button>
             </div>
+            {!saved && <AddView b={b} set={set} />}
           </>
         )}
         <ErrorText error={look.error ?? view.error ?? drop.error} />
@@ -758,7 +989,7 @@ function Builder({
           {(
             [
               [!!b.look, 'Accept a look'],
-              [allOk, `Accept its ${BUILD_VIEWS[b.kind].length} views`],
+              [allOk, `Accept its ${b.views.length || BUILD_VIEWS[b.kind].length} views`],
               [named, 'Give it a name'],
             ] as const
           ).map(([ok, text]) => (

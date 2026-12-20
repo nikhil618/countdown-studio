@@ -8,6 +8,7 @@ import { ago, lasts, useNow } from '../components/time';
 
 const GROUPS: [JobGroup, string][] = [
   ['waiting', 'Waiting for a pod'],
+  ['held', 'On hold'],
   ['sending', 'Sending'],
   ['done', 'Done'],
   ['failed', 'Failed'],
@@ -179,6 +180,7 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
 }
 
 const EMPTY: Record<JobGroup, string> = {
+  held: 'Nothing is on hold. Views wait here while a build’s looks are made, until you approve one.',
   waiting: 'Nothing is waiting for a pod.',
   sending: 'Nothing is on a pod right now.',
   done: 'Nothing has come back yet.',
@@ -217,6 +219,13 @@ const STEP: Record<string, string> = {
 function Status({ j, now }: { j: Job; now: number }) {
   const line = 'm-0 text-[13px]';
   switch (j.status) {
+    case 'held':
+      return (
+        <p className={`${line} text-muted`}>
+          {j.waiting_reason ?? 'On hold until you approve a look.'}{' '}
+          <span className="text-faint">It goes to the Queue then, never before.</span>
+        </p>
+      );
     case 'queued':
       return (
         <p className={`${line} text-[#cfd3e5]`}>
@@ -290,6 +299,21 @@ function Actions({
       </Link>
     ) : null;
   switch (j.status) {
+    case 'held':
+      return (
+        <>
+          {open}
+          <button
+            type="button"
+            className={btnLink}
+            disabled={busy}
+            onClick={() => cancel(j.id)}
+            aria-label={`Drop ${j.label}`}
+          >
+            Drop it
+          </button>
+        </>
+      );
     case 'queued':
       return (
         <button

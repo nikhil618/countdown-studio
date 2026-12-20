@@ -29,6 +29,10 @@ export type BuildSearch = {
   fresh?: boolean;
   /** Where the Build button was, for the way back after saving. */
   from?: 'direct';
+  /** Redo this library asset: the build saves a new version of it. */
+  edit?: string;
+  /** With edit: start from scratch instead of the current picture. */
+  scratch?: boolean;
 };
 export type DirectSearch = { shot?: string; turn?: string };
 export type ChatsSearch = { show?: ChatsShow; kind?: ChatsKind; tag?: string; q?: string };
@@ -135,6 +139,8 @@ const routeTree = rootRoute.addChildren([
         ...(str(s.build) && { build: str(s.build) }),
         ...((s.fresh === true || s.fresh === 'true' || s.fresh === 1) && { fresh: true }),
         ...(s.from === 'direct' && { from: 'direct' as const }),
+        ...(str(s.edit) && { edit: str(s.edit) }),
+        ...((s.scratch === true || s.scratch === 'true' || s.scratch === 1) && { scratch: true }),
       };
     },
   }),

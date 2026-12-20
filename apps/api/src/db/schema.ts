@@ -356,9 +356,22 @@ export const assetBuilds = sqliteTable('asset_builds', {
     description?: string;
   } | null>(),
   /** `output` names the job output a view shows, when one job makes several views. */
-  views: text('views', { mode: 'json' })
-    .notNull()
-    .$type<{ name: string; job_id: string; accepted: boolean; output?: string }[]>(),
+  views: text('views', { mode: 'json' }).notNull().$type<
+    {
+      name: string;
+      job_id: string;
+      accepted: boolean;
+      output?: string;
+      /** A change asked for this view. */
+      note?: string;
+      /** An extra view's camera words; standard views take theirs from BUILD_VIEWS. */
+      ask?: string;
+    }[]
+  >(),
+  /** Line up views on hold while looks are being made. */
+  holdViews: integer('hold_views', { mode: 'boolean' }).notNull().default(true),
+  /** A new version starts from the edited asset's current picture. */
+  editFromCurrent: integer('edit_from_current', { mode: 'boolean' }).notNull().default(true),
   savedAssetId: text('saved_asset_id').references(() => assets.id, { onDelete: 'set null' }),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),

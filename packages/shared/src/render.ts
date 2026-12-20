@@ -273,6 +273,11 @@ export const JobKind = z.enum(['shot_video', 'test', 'asset_look', 'asset_view',
 export const JobStatus = z.enum([
   /** In a batch that hasn't been sent yet. */
   'staged',
+  /**
+   * An asset build's next step, lined up before you approve the look it needs. Never goes to a
+   * pod; approving the look moves it to queued.
+   */
+  'held',
   'queued',
   'uploading',
   'running',
@@ -362,9 +367,10 @@ export const Job = z.object({
 export type Job = z.infer<typeof Job>;
 
 /** The Queue's filters: which statuses each one covers. */
-export const JobGroup = z.enum(['waiting', 'sending', 'done', 'failed']);
+export const JobGroup = z.enum(['held', 'waiting', 'sending', 'done', 'failed']);
 export type JobGroup = z.infer<typeof JobGroup>;
 export const JOB_GROUP_STATUSES: Record<JobGroup, JobStatus[]> = {
+  held: ['held'],
   waiting: ['queued'],
   sending: ['uploading', 'running', 'downloading'],
   done: ['succeeded'],
@@ -373,6 +379,8 @@ export const JOB_GROUP_STATUSES: Record<JobGroup, JobStatus[]> = {
 
 /** How many jobs each Queue filter holds. */
 export const QueueCounts = z.object({
+  /** Build steps on hold until you approve a look. */
+  held: z.number().int(),
   waiting: z.number().int(),
   sending: z.number().int(),
   done: z.number().int(),

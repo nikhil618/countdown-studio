@@ -354,9 +354,14 @@ export const api = {
     name?: string;
     project_id?: string;
     edit_asset_id?: string;
+    edit_from_current?: boolean;
   }) => call('POST', '/api/asset-builds', AssetBuild, body),
-  patchBuild: (id: string, body: { kind?: BuildKind; name?: string; exact_words?: string }) =>
-    call('PATCH', `/api/asset-builds/${id}`, AssetBuild, body),
+  patchBuild: (
+    id: string,
+    body: { kind?: BuildKind; name?: string; exact_words?: string; hold_views?: boolean },
+  ) => call('PATCH', `/api/asset-builds/${id}`, AssetBuild, body),
+  addView: (id: string, body: { name: string; ask: string; note?: string }) =>
+    call('POST', `/api/asset-builds/${id}/views`, AssetBuild, body),
   buildMessage: (id: string, text: string, attachments: Attachment[] = []) =>
     call('POST', `/api/asset-builds/${id}/messages`, AssetBuild, { text, attachments }),
   uploadAttachment: (file: File) =>
