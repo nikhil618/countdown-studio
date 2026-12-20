@@ -262,7 +262,7 @@ export function queueOf(b: AssetBuild): QueueRow[] {
 function Picture({ p, label }: { p: BuildPicture; label: string }) {
   return (
     <span className="relative block aspect-video w-full overflow-hidden rounded-lg bg-[#262837]">
-      {/* contain, not cover: a sheet like the 3-head Bust strip is far wider than the box. */}
+      {/* contain, not cover: wide sheets like the Turnaround or the 3-face Bust would be cropped. */}
       {p.url && <img src={p.url} alt={label} className="block h-full w-full object-contain" />}
       {p.status === 'failed' && (
         <span className="absolute inset-0 flex items-center justify-center p-3 text-center text-[13px] text-warn">

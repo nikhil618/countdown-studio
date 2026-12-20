@@ -357,13 +357,16 @@ const BuiltinFile = z.object({
 /**
  * Loads `workflows/builtin/*.json` into the store. A file whose graph or mapping changed
  * becomes a new version, so jobs made with older versions keep pointing at what they used.
- * The first built-in for a purpose becomes the global default when none is set.
+ * The first built-in for a purpose becomes the global default when none is set. A built-in
+ * whose file is gone stops being a default anywhere: its place goes to a current built-in for
+ * the same purpose (see `retireGoneBuiltins`).
  */
 export function syncBuiltins(db: Db, dir: string, log: (msg: string) => void = () => {}) {
   if (!existsSync(dir)) return;
-  for (const file of readdirSync(dir)
+  const files = readdirSync(dir)
     .filter((f) => f.endsWith('.json'))
-    .sort()) {
+    .sort();
+  for (const file of files) {
     const family = `builtin:${path.basename(file, '.json')}`;
     let parsed: z.infer<typeof BuiltinFile>;
     let graph: ComfyGraph;
@@ -406,5 +409,45 @@ export function syncBuiltins(db: Db, dir: string, log: (msg: string) => void = (
     // Built-ins update with the studio: the new release is used from now on.
     useVersion(db, id);
     if (!globalDefaults(db)[parsed.purpose]) setDefault(db, 'global', parsed.purpose, id);
+  }
+  retireGoneBuiltins(db, new Set(files.map((f) => `builtin:${path.basename(f, '.json')}`)), log);
+}
+
+/**
+ * A built-in whose file was removed from the studio is out of date, but it may still be a
+ * default (an early "Scene look (Qwen-Image-Edit 2511)" stayed the scene default and made
+ * game-like places). Each default on it moves to the live version of the first current
+ * built-in for that purpose. The old workflow stays, so past jobs keep their history.
+ */
+function retireGoneBuiltins(db: Db, present: Set<string>, log: (msg: string) => void) {
+  const all = db
+    .select({
+      id: workflows.id,
+      family: workflows.family,
+      purpose: workflows.purpose,
+      name: workflows.name,
+      live: workflows.live,
+    })
+    .from(workflows)
+    .where(eq(workflows.source, 'builtin'))
+    .all();
+  const gone = new Map(all.filter((w) => !present.has(w.family)).map((w) => [w.id, w]));
+  if (!gone.size) return;
+  const replacement = (purpose: string) =>
+    all
+      .filter((w) => w.purpose === purpose && w.live && present.has(w.family))
+      .sort((x, y) => x.family.localeCompare(y.family))[0];
+  for (const d of db.select().from(workflowDefaults).all()) {
+    const old = gone.get(d.workflowId);
+    if (!old) continue;
+    const next = replacement(d.purpose);
+    if (!next) continue;
+    db.update(workflowDefaults)
+      .set({ workflowId: next.id })
+      .where(and(eq(workflowDefaults.scope, d.scope), eq(workflowDefaults.purpose, d.purpose)))
+      .run();
+    log(
+      `Default ${d.purpose} workflow (${d.scope}): ${old.name} is no longer shipped; now ${next.name}.`,
+    );
   }
 }
