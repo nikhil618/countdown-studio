@@ -288,6 +288,7 @@ function sheetWorkflowFor(db: Db, r: Row): string | null {
 const SHEET_VIEWS = [
   { name: 'Turnaround', output: 'turnaround' },
   { name: 'Bust', output: 'bust' },
+  { name: 'Face', output: 'face' },
 ];
 
 /** The picture a job made, as an input for the next job. */

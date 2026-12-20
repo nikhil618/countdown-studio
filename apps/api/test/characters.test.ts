@@ -186,11 +186,11 @@ describe('built-in picture workflows', () => {
     b = AssetBuild.parse(
       (await inject('POST', `/api/asset-builds/${b.id}/look`, { job_id: pick })).json(),
     );
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust']);
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face']);
     expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
     await settleAll();
     b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
-    expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready']);
+    expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready']);
     expect(b.views[0]!.url).not.toBe(b.views[1]!.url);
     const sheetGraph = pod!.prompts.at(-1)!.graph;
     expect(sheetGraph['9']!.inputs.string_b).toContain('yellow raincoat');
@@ -198,7 +198,7 @@ describe('built-in picture workflows', () => {
     expect(sheetGraph['10']!.inputs.image2).toBeUndefined();
     expect(sheetGraph['7']!.inputs.image).toMatch(/\.png$/);
     const job = Job.parse((await inject('GET', `/api/jobs/${b.views[0]!.job_id}`)).json());
-    expect(job.outputs.map((o) => o.name)).toEqual(['turnaround', 'bust']);
+    expect(job.outputs.map((o) => o.name)).toEqual(['turnaround', 'bust', 'face']);
 
     // Remaking one view of a sheet remakes the sheet.
     b = AssetBuild.parse(
@@ -208,7 +208,7 @@ describe('built-in picture workflows', () => {
         })
       ).json(),
     );
-    expect(b.views.map((v) => v.status)).toEqual(['waiting', 'waiting']);
+    expect(b.views.map((v) => v.status)).toEqual(['waiting', 'waiting', 'waiting']);
     expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
     await settleAll();
     expect(pod!.prompts.at(-1)!.graph['9']!.inputs.string_b).toContain('Hood down');
@@ -217,7 +217,7 @@ describe('built-in picture workflows', () => {
     const saved = await inject('POST', `/api/asset-builds/${b.id}/save`, { add_to_project: true });
     expect(saved.statusCode).toBe(200);
     const asset = AssetDetail.parse(saved.json().asset);
-    expect(asset.latest.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust']);
+    expect(asset.latest.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face']);
     expect(asset.notes).toContain('Footwear: Red rubber boots');
   });
 
