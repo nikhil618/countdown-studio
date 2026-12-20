@@ -31,11 +31,20 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
   };
 }
 
-/** Checks a shot's prompt (or the given sections) against the guide. */
+/**
+ * Checks a shot's prompt (or the given sections) against the guide. `slots` limits the
+ * pictures and voices to what the workflow actually sends, so a tag for a dropped file fails.
+ */
 export function checkShotPrompt(
   db: Db,
   shot: Shot,
   sections: Record<string, string> | null = shot.prompt_sections,
+  slots?: { pictures: number; audios: number },
 ): GuideCheck {
-  return checkPrompt(sections, guideShot(db, shot));
+  const g = guideShot(db, shot);
+  if (slots) {
+    g.pictures = g.pictures.slice(0, slots.pictures);
+    g.voices = g.voices.slice(0, slots.audios);
+  }
+  return checkPrompt(sections, g);
 }
