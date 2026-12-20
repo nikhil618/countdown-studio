@@ -382,7 +382,11 @@ function AssetPanel(props: {
         <div className="grid grid-cols-4 gap-2">
           {a.latest.views.map((v) => (
             <figure key={v.url + v.name} className="m-0 flex flex-col gap-1">
-              <img src={v.url} alt={v.name} className="aspect-square w-full rounded object-cover" />
+              <img
+                src={v.url}
+                alt={v.name}
+                className="aspect-square w-full rounded bg-[#262837] object-contain"
+              />
               <figcaption className="truncate text-[12px] text-muted">{v.name}</figcaption>
             </figure>
           ))}

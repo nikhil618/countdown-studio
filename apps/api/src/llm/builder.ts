@@ -762,14 +762,22 @@ export function saveBuild(db: Db, id: string, addToProject: boolean) {
 const field = (about: string) => z.string().max(600).optional().describe(about);
 /** What a character looks like, field by field; saved with the asset as its description. */
 const CharacterDescription = z.object({
-  identity: field('Who they are at a glance: age, build of person, role in the story'),
-  face: field('Face shape, skin, eyes, distinctive marks, usual expression'),
-  body: field('Height, build, posture'),
-  hair: field('Colour, length, style, including how it looks from behind'),
+  identity: field(
+    'Who they are at a glance: age, build of person, role in the story. A creature: what kind of being it is',
+  ),
+  face: field(
+    'Face shape, skin, eyes, distinctive marks, usual expression. A creature: head shape, jaws, teeth, eyes',
+  ),
+  body: field(
+    'Height, build, posture. A creature: body plan (legs, stance, proportions, tail) and size against an adult person',
+  ),
+  hair: field(
+    'Colour, length, style, including how it looks from behind. A creature: what covers it (plates, hide, scales, fur)',
+  ),
   outfit: field('Every garment with colour, material and fit, layer by layer'),
   footwear: field('Shoes or boots, or barefoot'),
   headwear: field('Hat or other headwear, or none'),
-  style: field('Rendering style: photoreal, animated, painterly, and so on'),
+  style: field('Medium: live-action photograph, animated, painterly, and so on'),
 });
 type CharacterDescription = z.infer<typeof CharacterDescription>;
 
