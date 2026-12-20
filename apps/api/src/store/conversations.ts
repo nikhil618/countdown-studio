@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import {
   ACTIVE_JOB_STATUSES,
+  ON_POD_STATUSES,
   type AssetBuild,
   type Conversation,
   type ConversationList,
@@ -10,15 +11,18 @@ import type { Db } from '../db/index.js';
 import {
   assetBuilds,
   assets,
+  chatMessages,
   conversationMarks,
   jobs,
+  llmDebug,
   projectAssets,
   projects,
+  proposals,
   shots,
 } from '../db/schema.js';
-import { badRequest, now } from '../lib/http.js';
-import { buildDto } from '../llm/builder.js';
-import { chatHistory } from '../llm/director.js';
+import { badRequest, conflict, now } from '../lib/http.js';
+import { buildBusy, buildDto } from '../llm/builder.js';
+import { chatHistory, isRunning } from '../llm/director.js';
 import { shotCodes } from './codes.js';
 
 type Mark = typeof conversationMarks.$inferSelect;
@@ -319,4 +323,69 @@ export function patchConversation(db: Db, key: string, body: PatchConversationBo
     .onConflictDoUpdate({ target: conversationMarks.key, set: next })
     .run();
   return { key, starred: next.starred, tags: next.tags, archived: next.archived };
+}
+
+/**
+ * Deletes a conversation for good, not just archived.
+ * A build goes with its pictures (the jobs that made them leave the queue and Takes); an asset
+ * it already saved stays in the library. The Director chat goes with its suggested changes;
+ * shots and their renders stay. Refused while it is answering or a picture is on a pod.
+ */
+export function deleteConversation(db: Db, key: string) {
+  const projectId = projectOf(db, key);
+  const [type, id] = key.split(':') as [string, string];
+  if (type === 'build') {
+    if (buildBusy(id))
+      throw conflict({ code: 'BUILD_BUSY', message: 'Still answering. Try again in a moment.' });
+    const b = db.select().from(assetBuilds).where(eq(assetBuilds.id, id)).get()!;
+    const jobIds = [
+      ...new Set([
+        ...b.rounds.flatMap((r) => r.job_ids),
+        ...(b.look ? [b.look.job_id] : []),
+        ...b.views.map((v) => v.job_id),
+      ]),
+    ];
+    const rows = jobIds.length
+      ? db
+          .select({ id: jobs.id, status: jobs.status })
+          .from(jobs)
+          .where(inArray(jobs.id, jobIds))
+          .all()
+      : [];
+    const onPod = rows.filter((j) => (ON_POD_STATUSES as string[]).includes(j.status));
+    if (onPod.length) {
+      throw conflict({
+        code: 'BUILD_RENDERING',
+        message: `${plural(onPod.length, 'picture')} ${onPod.length === 1 ? 'is' : 'are'} still on a pod. Wait for ${onPod.length === 1 ? 'it' : 'them'} to finish, then delete.`,
+        job_ids: onPod.map((j) => j.id),
+      });
+    }
+    db.transaction((tx) => {
+      if (jobIds.length) tx.delete(jobs).where(inArray(jobs.id, jobIds)).run();
+      tx.delete(llmDebug).where(eq(llmDebug.buildId, id)).run();
+      tx.delete(conversationMarks).where(eq(conversationMarks.key, key)).run();
+      tx.delete(assetBuilds).where(eq(assetBuilds.id, id)).run();
+    });
+    return { key, deleted: true, pictures: jobIds.length };
+  }
+  if (isRunning(projectId!))
+    throw conflict({
+      code: 'CHAT_BUSY',
+      message: 'The Director is still answering. Stop it or wait, then delete.',
+    });
+  db.transaction((tx) => {
+    tx.delete(chatMessages).where(eq(chatMessages.projectId, projectId!)).run();
+    tx.delete(proposals).where(eq(proposals.projectId, projectId!)).run();
+    tx.delete(llmDebug)
+      .where(
+        and(
+          eq(llmDebug.projectId, projectId!),
+          isNull(llmDebug.buildId),
+          inArray(llmDebug.purpose, ['director', 'compaction']),
+        ),
+      )
+      .run();
+    tx.delete(conversationMarks).where(eq(conversationMarks.key, key)).run();
+  });
+  return { key, deleted: true, pictures: 0 };
 }

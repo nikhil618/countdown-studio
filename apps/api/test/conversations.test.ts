@@ -198,5 +198,23 @@ describe('conversations', () => {
     // The builds that made an asset can be found from it.
     const builds = await inject('GET', `/api/asset-builds?project_id=${pid}&asset_id=nope`);
     expect(builds.json()).toEqual([]);
+
+    // Deleting is for good: the build, its pictures and its marks go; the Director chat too.
+    const jobsBefore = (await inject('GET', '/api/jobs')).json() as { id: string }[];
+    const gone = await inject('DELETE', `/api/conversations/${encodeURIComponent(c.key)}`);
+    expect(gone.statusCode).toBe(200);
+    expect(gone.json().deleted).toBe(true);
+    expect((await inject('GET', `/api/asset-builds/${b.id}`)).statusCode).toBe(404);
+    const jobsAfter = (await inject('GET', '/api/jobs')).json() as { id: string }[];
+    expect(jobsAfter.length).toBe(jobsBefore.length - gone.json().pictures);
+    const delD = await inject('DELETE', `/api/conversations/${encodeURIComponent(d.key)}`);
+    expect(delD.statusCode).toBe(200);
+    l = await list(pid);
+    expect(l.conversations).toEqual([]);
+    expect(l.tags).toEqual([]);
+    // The shots the Director talked about stay.
+    const p2 = ProjectDetail.parse((await inject('GET', `/api/projects/${pid}`)).json());
+    expect(p2.shots).toHaveLength(3);
+    expect((await inject('DELETE', '/api/conversations/build:nope')).statusCode).toBe(400);
   });
 });

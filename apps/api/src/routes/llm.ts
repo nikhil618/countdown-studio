@@ -22,7 +22,11 @@ import {
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { parse } from '../lib/http.js';
-import { listConversations, patchConversation } from '../store/conversations.js';
+import {
+  deleteConversation,
+  listConversations,
+  patchConversation,
+} from '../store/conversations.js';
 import { getProject } from '../store/projects.js';
 import {
   LlmNotConfigured,
@@ -245,6 +249,10 @@ export async function llmRoutes(
       parse(z.object({ key: z.string().max(200) }), req.params).key,
       parse(PatchConversationBody, req.body),
     ),
+  );
+  /** Deletes a build chat (with its pictures) or the Director chat for good. */
+  app.delete('/conversations/:key', async (req) =>
+    deleteConversation(db, parse(z.object({ key: z.string().max(200) }), req.params).key),
   );
 
   // ---------- Asset builder ----------
