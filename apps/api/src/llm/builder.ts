@@ -147,6 +147,7 @@ export function buildDto(db: Db, r: Row): AssetBuild {
       extra: !!v.ask,
     })),
     hold_views: r.holdViews,
+    views_changed: viewsChanged(db, r),
     edit_from_current: r.editFromCurrent,
     saved_asset_id: r.savedAssetId,
     running: busy.has(r.id),
@@ -416,6 +417,15 @@ const heldJob = (db: Db, r: Row, workflowId: string) =>
     pictures: [],
     status: 'held',
   });
+
+/** Has the build any view beyond, besides or missing from the standard set, or a note? */
+function viewsChanged(db: Db, r: Row): boolean {
+  if (!r.views.length || r.savedAssetId) return false;
+  if (r.views.some((v) => v.ask || v.note)) return true;
+  const want = standardViews(db, r).map((v) => v.name.toLowerCase());
+  const have = new Set(r.views.map((v) => v.name.toLowerCase()));
+  return want.some((n) => !have.has(n));
+}
 
 /** The standard views of a build: a sheet's, else one per BUILD_VIEWS entry. No jobs yet. */
 function standardViews(db: Db, r: Row): ViewRow[] {
