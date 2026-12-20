@@ -1,12 +1,22 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
-import { H3_SECTIONS, joinPromptSections, type AssetNeed, type Shot } from '@studio/shared';
+import {
+  LLM_SECTIONS,
+  REWRITE_CODES,
+  describeIssues,
+  joinPromptSections,
+  studioSections,
+  type AssetNeed,
+  type GuideCheck,
+  type Shot,
+} from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { HttpError } from '../lib/http.js';
 import { projectAssetList } from '../store/projects.js';
 import { createShots, getShot, patchShot, setMaterials, shotDtos } from '../store/shots.js';
 import { stageShots } from '../store/batches.js';
 import { systemPrompt } from '../store/prompts.js';
+import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
 import { createProposal, type NewProposal } from './proposals.js';
 
@@ -97,43 +107,94 @@ const propose = (env: ToolEnv, p: Omit<NewProposal, 'projectId' | 'turnId'>) => 
 };
 
 const PromptOut = z.object(
-  Object.fromEntries(H3_SECTIONS.map((s) => [s.key, z.string()])) as Record<
-    (typeof H3_SECTIONS)[number]['key'],
+  Object.fromEntries(LLM_SECTIONS.map((k) => [k, z.string()])) as Record<
+    (typeof LLM_SECTIONS)[number],
     z.ZodString
   >,
 );
 
-/** Writes a shot's H3 prompt with the shot prompt writer, as six sections. */
+export type WrittenPrompt = {
+  sections: Record<string, string>;
+  check: GuideCheck;
+  /** True when the first try broke the guide and was written again. */
+  rewritten: boolean;
+};
+
+const needsRewrite = (c: GuideCheck) =>
+  [...c.problems, ...c.warnings].some((i) => REWRITE_CODES.has(i.code));
+
+/**
+ * Writes a shot's H3 prompt in the guide's layout. The studio writes the reference map and
+ * identity from the shot's refs; the model writes action, camera, look, sound and negatives.
+ * If the model's part breaks the guide, it gets the list and one more try.
+ */
 export async function writePromptSections(
   env: Pick<ToolEnv, 'db' | 'projectId' | 'call'>,
   shot: Shot,
   notes: string,
-): Promise<Record<string, string>> {
+): Promise<WrittenPrompt> {
   const sys = systemPrompt(env.db, 'shot_prompt', {
     projectId: env.projectId,
     shotId: shot.id,
   });
   const schema = z.toJSONSchema(PromptOut) as Record<string, unknown>;
   delete schema.$schema;
-  const msg = await callModel(
-    { ...env.call, purpose: 'shot_prompt', promptVersion: sys.version, shotId: shot.id },
+  const studio = studioSections(guideShot(env.db, shot));
+  const ask = `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`;
+  const once = async (messages: { role: 'user' | 'assistant'; content: string }[]) => {
+    const msg = await callModel(
+      { ...env.call, purpose: 'shot_prompt', promptVersion: sys.version, shotId: shot.id },
+      {
+        max_tokens: 16000,
+        system: sys.text,
+        messages,
+        output_config: { format: { type: 'json_schema', schema } },
+      },
+    );
+    if (msg.stop_reason === 'refusal') throw new ToolError('The model declined to write it.');
+    if (msg.stop_reason === 'max_tokens') throw new ToolError('The prompt was cut off.');
+    const raw = textOf(msg) || '{}';
+    const parsed = PromptOut.safeParse(JSON.parse(raw));
+    if (!parsed.success) throw new ToolError('The prompt came back in the wrong shape.');
+    const sections: Record<string, string> = { ...studio, ...parsed.data };
+    return { raw, sections, check: checkShotPrompt(env.db, shot, sections) };
+  };
+  const first = await once([{ role: 'user', content: ask }]);
+  if (!needsRewrite(first.check)) return { ...first, rewritten: false };
+  const second = await once([
+    { role: 'user', content: ask },
+    { role: 'assistant', content: first.raw },
     {
-      max_tokens: 16000,
-      system: sys.text,
-      messages: [
-        {
-          role: 'user',
-          content: `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`,
-        },
-      ],
-      output_config: { format: { type: 'json_schema', schema } },
+      role: 'user',
+      content: `That breaks the studio's prompt guide:\n${describeIssues(first.check)}\n\nWrite all five sections again with these fixed. Change nothing else.`,
     },
-  );
-  if (msg.stop_reason === 'refusal') throw new ToolError('The model declined to write it.');
-  if (msg.stop_reason === 'max_tokens') throw new ToolError('The prompt was cut off.');
-  const parsed = PromptOut.safeParse(JSON.parse(textOf(msg) || '{}'));
-  if (!parsed.success) throw new ToolError('The prompt came back in the wrong shape.');
-  return parsed.data;
+  ]);
+  return { ...second, rewritten: true };
+}
+
+/** A step-list suffix like " (fixed on a rewrite, 2 guide warnings)", or nothing when clean. */
+function guideLabel(w: WrittenPrompt): string {
+  const bits: string[] = [];
+  if (w.rewritten) bits.push('fixed on a rewrite');
+  const p = w.check.problems.length;
+  const n = w.check.warnings.length;
+  if (p) bits.push(`${p} guide problem${p === 1 ? '' : 's'}`);
+  if (n) bits.push(`${n} guide warning${n === 1 ? '' : 's'}`);
+  return bits.length ? ` (${bits.join(', ')})` : '';
+}
+
+/** A short note on what the guide found, for the step list and the Director. */
+export function guideNote(w: WrittenPrompt): string {
+  const { problems, warnings } = w.check;
+  const parts: string[] = [];
+  if (w.rewritten) parts.push('It broke the prompt guide on the first try and was written again.');
+  if (problems.length)
+    parts.push(
+      `It still has ${problems.length} problem${problems.length === 1 ? '' : 's'} that will keep it out of a batch:\n${describeIssues({ problems, warnings: [] })}`,
+    );
+  if (warnings.length)
+    parts.push(`Prompt guide warnings:\n${describeIssues({ problems: [], warnings })}`);
+  return parts.length ? ` ${parts.join(' ')}` : ' It passes the prompt guide.';
 }
 
 // ---------- Tools ----------
@@ -280,19 +341,23 @@ export const TOOLS = [
     }),
     run: async (env, i) => {
       const s = findShot(env.db, env.projectId, i.shot);
-      const sections = await writePromptSections(env, s, i.notes);
+      const written = await writePromptSections(env, s, i.notes);
+      const sections = written.sections;
       const chars = joinPromptSections(sections).length;
       const noRefs = !s.refs.some((r) => r.role === 'picture')
         ? ' The shot has no Picture refs: if it shows a character, place or prop that is not in the project, call request_assets.'
         : '';
-      const warn = (chars > 7000 ? ` It is ${chars} characters, over H3's 7,000.` : '') + noRefs;
+      const warn =
+        (chars > 7000 ? ` It is ${chars} characters, over H3's 7,000.` : '') +
+        noRefs +
+        guideNote(written);
       const has = s.prompt_sections && Object.values(s.prompt_sections).some((v) => v.trim());
       if (!has) {
         patchShot(env.db, s.id, { expected_revision: s.revision, prompt_sections: sections });
         env.onShotsChanged();
         return {
           result: `Saved the prompt for ${s.code} (${chars} characters).${warn}`,
-          label: `Wrote the prompt for ${s.code}`,
+          label: `Wrote the prompt for ${s.code}${guideLabel(written)}`,
         };
       }
       const p = propose(env, {
@@ -305,7 +370,7 @@ export const TOOLS = [
       });
       return {
         result: `Proposed ${p.id}: a new prompt for ${s.code} (${chars} characters).${warn}`,
-        label: `Suggested a new prompt for ${s.code}`,
+        label: `Suggested a new prompt for ${s.code}${guideLabel(written)}`,
       };
     },
   }),

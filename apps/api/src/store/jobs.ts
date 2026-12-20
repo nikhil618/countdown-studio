@@ -44,6 +44,7 @@ import {
 } from './jobmeta.js';
 import { fileUrl, importAsset } from './library.js';
 import { getShot } from './shots.js';
+import { checkShotPrompt } from './promptguide.js';
 import { globalDefaults, loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
 
 export type JobRow = typeof jobs.$inferSelect;
@@ -394,6 +395,10 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
       code: 'NO_H3_PROMPT',
       message: 'No H3 prompt is written yet, so the description is sent instead.',
     });
+  // The prompt guide: identity, reference labels and the action-slot rules.
+  const guide = checkShotPrompt(db, shot);
+  problems.push(...guide.problems);
+  warnings.push(...guide.warnings);
   if (plan) {
     const slots = plan.workflow.mapping;
     if (pictures.length > slots.pictures.length)

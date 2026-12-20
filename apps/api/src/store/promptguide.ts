@@ -1,0 +1,41 @@
+import { eq, inArray } from 'drizzle-orm';
+import { checkPrompt, type GuideCheck, type GuideShot, type Shot } from '@studio/shared';
+import type { Db } from '../db/index.js';
+import { assets, projects } from '../db/schema.js';
+
+/** What the prompt guide needs to know about a shot: its length, frame shape and refs in load order. */
+export function guideShot(db: Db, shot: Shot): GuideShot {
+  const project = db
+    .select({ frameShape: projects.frameShape })
+    .from(projects)
+    .where(eq(projects.id, shot.project_id))
+    .get();
+  const ids = shot.refs.map((r) => r.asset_id);
+  const words = new Map(
+    ids.length
+      ? db
+          .select({ id: assets.id, words: assets.exactWords })
+          .from(assets)
+          .where(inArray(assets.id, ids))
+          .all()
+          .map((a) => [a.id, a.words])
+      : [],
+  );
+  return {
+    duration_s: shot.duration_s,
+    frame_shape: project?.frameShape ?? '16:9',
+    pictures: shot.refs
+      .filter((r) => r.role === 'picture')
+      .map((r) => ({ name: r.name, kind: r.kind, exact_words: words.get(r.asset_id) ?? '' })),
+    voices: shot.refs.filter((r) => r.role === 'voice').map((r) => ({ name: r.name })),
+  };
+}
+
+/** Checks a shot's prompt (or the given sections) against the guide. */
+export function checkShotPrompt(
+  db: Db,
+  shot: Shot,
+  sections: Record<string, string> | null = shot.prompt_sections,
+): GuideCheck {
+  return checkPrompt(sections, guideShot(db, shot));
+}

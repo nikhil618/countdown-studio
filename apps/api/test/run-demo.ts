@@ -49,15 +49,13 @@ function png(name: string, w = 64, h = 36) {
 }
 
 const SECTIONS = {
-  output: 'Create an 8-second, 16:9 animated video using 1 reference image in exact input order.',
-  look: '2D donghua animation; cold blue streetlight, heavy rain, wet asphalt reflections. Sound: rain, distant traffic.',
-  characters:
-    'Kai: 12, thin, yellow raincoat, black hair plastered by rain; always at screen left.',
-  props: 'The video contains exactly one pharmacy bag, in Kai’s right hand.',
-  timeline:
-    'Shot 1 | 0:00-8:00 | Reference image 1\nWide, low angle, slow dolly in.\n- 0:00-2:00: Establish the empty street in rain.\n- 2:00-6:00: Kai runs left to right, bag swinging.\n- 6:00-8:00: He stops under the streetlight and looks down at the grate.',
+  action:
+    '<Subject 1> runs left to right with the pharmacy bag swinging from the right hand of <Subject 1>. <Subject 1> stops and looks down at the grate.',
+  camera: 'Wide, low angle, slow dolly in.',
+  look: '2D donghua animation, cold blue streetlight, heavy rain, wet asphalt reflections.',
+  sound: 'Rain and distant traffic.',
   negative:
-    'No subtitles, watermarks, logos, extra characters or props. No identity drift or flicker.',
+    'No subtitles, watermarks, logos, extra characters or props, no identity drift, only one pharmacy bag.',
 };
 const tu = (id: string, name: string, input: unknown) => ({ type: 'tool_use', id, name, input });
 let n = 0;

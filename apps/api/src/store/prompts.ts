@@ -6,12 +6,14 @@ import {
   type PromptPreview,
   type PromptPurpose,
   PromptPurpose as PurposeSchema,
+  studioSections,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { assets, llmCalls, projects, promptActive, promptVersions } from '../db/schema.js';
 import { badRequest, notFound, now } from '../lib/http.js';
 import { getProject } from './projects.js';
 import { getShot } from './shots.js';
+import { guideShot } from './promptguide.js';
 
 type VarDef = { about: string };
 
@@ -29,8 +31,13 @@ export const VARIABLES: Record<string, VarDef> = {
   'shot.title': { about: 'The shot’s title' },
   'shot.seconds': { about: 'How long the shot is' },
   'shot.description': { about: 'What happens in the shot' },
-  'shot.pictures': { about: 'Its Picture refs, in order, with their exact words' },
-  'shot.voices': { about: 'Its voices' },
+  'shot.pictures': {
+    about: 'Its Picture refs, in load order, each with its <Subject N> tag, kind and exact words',
+  },
+  'shot.voices': { about: 'Its voices, each with its <Audio N> tag' },
+  'shot.references': {
+    about: 'The reference map and identity paragraphs the studio puts at the top of the prompt',
+  },
   'asset.name': { about: 'The asset being built' },
   'asset.description': { about: 'What you told the Director about it' },
   request: { about: 'What you just asked for' },
@@ -73,6 +80,7 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'shot.description',
       'shot.pictures',
       'shot.voices',
+      'shot.references',
     ],
   },
   asset_character: {
@@ -316,38 +324,21 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
   }
   if (ctx.shotId) {
     const s = getShot(db, ctx.shotId);
-    const words = new Map(
-      s.refs.length
-        ? db
-            .select({ id: assets.id, words: assets.exactWords })
-            .from(assets)
-            .where(
-              inArray(
-                assets.id,
-                s.refs.map((r) => r.asset_id),
-              ),
-            )
-            .all()
-            .map((a) => [a.id, a.words])
-        : [],
-    );
+    const g = guideShot(db, s);
     v['shot.id'] = s.code;
     v['shot.title'] = s.title;
     v['shot.seconds'] = String(s.duration_s);
     v['shot.description'] = s.description || '(no description yet)';
-    const pics = s.refs.filter((r) => r.role === 'picture');
     v['shot.pictures'] =
-      pics
+      g.pictures
         .map(
-          (r, i) =>
-            `${i + 1} ${r.name}${words.get(r.asset_id) ? ` (${words.get(r.asset_id)})` : ''}`,
+          (p, i) =>
+            `<Subject ${i + 1}> ${p.name} (${p.kind})${p.exact_words ? `, exact words: ${p.exact_words}` : ', no exact words yet'}`,
         )
-        .join(', ') || '(none)';
-    v['shot.voices'] =
-      s.refs
-        .filter((r) => r.role === 'voice')
-        .map((r) => r.name)
-        .join(', ') || '(none)';
+        .join('\n') || '(none)';
+    v['shot.voices'] = g.voices.map((r, i) => `<Audio ${i + 1}> ${r.name}`).join('\n') || '(none)';
+    const studio = studioSections(g);
+    v['shot.references'] = [studio.refmap, studio.identity].filter(Boolean).join('\n\n');
   }
   return { ...v, ...ctx.extra };
 }

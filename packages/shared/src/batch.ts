@@ -6,6 +6,10 @@ import { Job, Size } from './render.js';
 export const PreflightProblem = z.object({
   code: z.string(),
   message: z.string(),
+  /** The prompt section it was found in, for prompt guide checks. */
+  section: z.string().optional(),
+  /** The words it points at, shortened. */
+  excerpt: z.string().optional(),
 });
 export type PreflightProblem = z.infer<typeof PreflightProblem>;
 

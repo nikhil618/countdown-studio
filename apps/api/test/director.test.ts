@@ -11,14 +11,15 @@ afterEach(async () => app?.close());
 const inject = (method: string, url: string, payload?: unknown) =>
   app.inject({ method: method as 'GET', url, payload: payload as object });
 
+/** What the model writes; the studio adds the reference map and identity. */
 const SECTIONS = {
-  output: 'A 6-second 16:9 video.',
-  look: 'Neon rain.',
-  characters: 'Kai at left.',
-  props: 'None.',
-  timeline: '0:00-6:00 Kai runs.',
+  action: 'A runner sprints across the frame.',
+  camera: 'Wide shot, static.',
+  look: 'Neon rain at night.',
+  sound: 'Footsteps and rain.',
   negative: 'No subtitles.',
 };
+const WRITTEN = { refmap: 'Create a 6-second 16:9 video.', identity: '', ...SECTIONS };
 
 const toolUse = (id: string, name: string, input: unknown) => ({
   type: 'tool_use',
@@ -118,7 +119,7 @@ describe('director', () => {
     const detail = ProjectDetail.parse((await inject('GET', `/api/projects/${id}`)).json());
     expect(detail.shots.map((s) => s.code)).toEqual(['S1-C1', 'S1-C2']);
     const s1 = detail.shots[0]!;
-    expect(s1.prompt_sections).toEqual(SECTIONS);
+    expect(s1.prompt_sections).toEqual(WRITTEN);
     expect(s1.description).toBe('Kai runs.');
 
     const h = ChatHistory.parse((await inject('GET', `/api/projects/${id}/chat/history`)).json());
@@ -447,7 +448,8 @@ describe('model jobs', () => {
     expect(as.json()).toEqual({ description: 'Kai sprints.' });
     expect(fake.requests[1]!.system).toContain('Asked: faster');
     const w = await inject('POST', `/api/shots/${shot.id}/write-prompt`, {});
-    expect(w.json().prompt_sections).toEqual(SECTIONS);
+    expect(w.json().prompt_sections).toEqual(WRITTEN);
+    expect(w.json().rewritten).toBe(false);
     expect(w.json().chars).toBeGreaterThan(50);
 
     await inject('PUT', '/api/director/model', { small_model: 'claude-haiku-5-5' });
@@ -455,6 +457,36 @@ describe('model jobs', () => {
     const last = fake.requests.at(-1)!;
     expect(last.model).toBe('claude-haiku-5-5');
     expect(last.fallbacks).toBeUndefined();
+  });
+
+  it('writes a prompt again once when the first try breaks the prompt guide', async () => {
+    const bad = { ...SECTIONS, action: 'Camera: he runs past the buildings.' };
+    const fake = fakeLlm((p, n) => {
+      if ((p.system as string).startsWith('You write MiniMax'))
+        return {
+          content: [{ type: 'text', text: JSON.stringify(n === 0 ? bad : SECTIONS) }],
+        };
+      return { content: [], stop_reason: 'refusal' };
+    });
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const shot = Shot.parse(
+      (
+        await inject('POST', `/api/projects/${id}/shots`, {
+          request_id: 'x',
+          shots: [{ title: 'Kai runs', duration_s: 6 }],
+        })
+      ).json().shots[0],
+    );
+    const w = (await inject('POST', `/api/shots/${shot.id}/write-prompt`, {})).json();
+    expect(w.rewritten).toBe(true);
+    expect(w.prompt_sections).toEqual(WRITTEN);
+    expect(w.warnings).toEqual([]);
+    expect(fake.requests).toHaveLength(2);
+    const retry = JSON.stringify(fake.requests[1]!.messages);
+    expect(retry).toContain("breaks the studio's prompt guide");
+    expect(retry).toContain('A colon in the action');
+    expect(retry).toContain('Scenery');
   });
 
   it('reports a missing key without calling out', async () => {

@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest';
+import {
+  checkPrompt,
+  isLegacyPrompt,
+  joinPromptSections,
+  sectionsFor,
+  studioSections,
+  type GuideShot,
+} from './promptguide.js';
+
+const HERO =
+  'a lean young man with short spiky black hair, amber eyes, a thin scar through the left eyebrow, wearing a charcoal high-collar jacket with red piping';
+const SWORD = 'a straight single-edged sword with a black wrapped grip and a red tassel';
+
+const shot: GuideShot = {
+  duration_s: 8,
+  frame_shape: '16:9',
+  pictures: [
+    { name: 'Hero', kind: 'character', exact_words: HERO },
+    { name: 'Sword', kind: 'prop', exact_words: SWORD },
+  ],
+  voices: [],
+};
+
+/** The guide's own single-character root shot, in the studio's sections. */
+const good = () => ({
+  ...studioSections(shot),
+  action:
+    "<Subject 1> lies face down on cracked stone, then pushes up onto one knee. <Subject 1> turns his head toward the sword <Subject 2> lying an arm's length away. <Subject 1> reaches out and closes his right hand around the grip of the sword <Subject 2>. <Subject 1> rises to his feet holding the sword <Subject 2> low at his side.",
+  camera: 'Low-angle medium shot, slow dolly in, focus stays on the face of <Subject 1>.',
+  look: '2D donghua animation, dusk light through smoke, warm rim light, muted palette with red accents.',
+  sound: 'Distant sirens, falling debris, a sharp metallic scrape as the sword lifts.',
+  negative:
+    'No subtitles, no watermark, no extra characters, keep the face, hair and jacket of <Subject 1> unchanged.',
+});
+
+const codes = (c: ReturnType<typeof checkPrompt>) => ({
+  problems: c.problems.map((p) => p.code),
+  warnings: c.warnings.map((p) => p.code),
+});
+
+describe('prompt guide', () => {
+  it('writes the reference map and identity from the refs', () => {
+    const s = studioSections({ ...shot, voices: [{ name: 'Hero voice' }] });
+    expect(s.refmap).toBe(
+      'Create a 8-second 16:9 video. <Subject 1> is the character Hero. <Subject 2> is the prop Sword. <Audio 1> is the voice Hero voice.',
+    );
+    expect(s.identity).toBe(`<Subject 1> is ${HERO}. <Subject 2> is ${SWORD}.`);
+  });
+
+  it("passes the guide's own example", () => {
+    expect(codes(checkPrompt(good(), shot))).toEqual({ problems: [], warnings: [] });
+  });
+
+  it('joins guide prompts as plain paragraphs and older ones with headers', () => {
+    const text = joinPromptSections(good());
+    expect(text.startsWith('Create a 8-second')).toBe(true);
+    expect(text).not.toContain('[');
+    const old = { output: '6 seconds', timeline: '0.0s–6.0s Kai runs' };
+    expect(isLegacyPrompt(old)).toBe(true);
+    expect(sectionsFor(old)[0]!.key).toBe('output');
+    expect(joinPromptSections(old)).toBe(
+      '[OUTPUT SPECIFICATION]\n6 seconds\n\n[TIMELINE AND REFERENCE MAPPING]\n0.0s–6.0s Kai runs',
+    );
+  });
+
+  it('blocks retyped looks and labels that do not match the refs', () => {
+    const p = good();
+    p.identity = p.identity.replace('short spiky black hair', 'dark tousled hair');
+    p.action = p.action.replace('<Subject 2> lying', '<Subject 3> lying');
+    const c = checkPrompt(p, shot);
+    expect(codes(c).problems).toEqual(['IDENTITY_MISMATCH', 'UNKNOWN_SUBJECT']);
+    expect(c.problems[0]!.message).toContain('Hero');
+  });
+
+  it('blocks a reference that is never tagged', () => {
+    const c = checkPrompt({ action: `The ${HERO} runs. ${SWORD}.`, camera: 'Wide.' }, shot);
+    expect(codes(c).problems).toEqual(['UNTAGGED_REF']);
+    expect(c.problems[0]!.message).toContain('Hero (<Subject 1>), Sword (<Subject 2>)');
+  });
+
+  it('warns about colons, dashes, pronouns, mixed details and scenery in the action', () => {
+    const p = good();
+    p.action = [
+      '<Subject 1> stands — then turns.',
+      'Camera: low angle on <Subject 1>.',
+      'He grabs the sword <Subject 2>.',
+      '<Subject 1> in a charcoal jacket swings the sword <Subject 2>.',
+      'The sky over the plaza burns.',
+    ].join(' ');
+    expect(codes(checkPrompt(p, shot)).warnings).toEqual([
+      'ACTION_COLON',
+      'ACTION_DASH',
+      'UNTAGGED_PRONOUN',
+      'MIXED_DETAILS',
+      'SCENERY_IN_ACTION',
+    ]);
+  });
+
+  it('allows dashes and colons inside time ranges and checks they cover the shot', () => {
+    const p = good();
+    p.action =
+      'From 0 to 2 seconds <Subject 1> grips the sword <Subject 2>. From 2 to 4 seconds <Subject 1> raises the sword <Subject 2>. From 4 to 8 seconds <Subject 1> holds still.';
+    expect(codes(checkPrompt(p, shot)).warnings).toEqual([]);
+    p.action =
+      '0-2 s <Subject 1> grips the sword <Subject 2>. 3-6 s <Subject 1> raises the sword <Subject 2>.';
+    expect(codes(checkPrompt(p, shot)).warnings).toEqual(['TIMELINE_GAPS']);
+  });
+
+  it('warns about long clips, long single-character shots and cuts with two characters', () => {
+    const p = good();
+    expect(codes(checkPrompt(p, { ...shot, duration_s: 13 })).warnings).toEqual([
+      'LONG_SINGLE',
+      'LONG_CLIP',
+    ]);
+    const two: GuideShot = {
+      ...shot,
+      pictures: [...shot.pictures, { name: 'Rival', kind: 'character', exact_words: 'a rival' }],
+    };
+    const q = {
+      ...studioSections(two),
+      action: `${p.action} Cut to <Subject 3> watching.`,
+    };
+    expect(codes(checkPrompt(q, two)).warnings).toEqual(['MULTI_CUT']);
+  });
+
+  it('flags the older layout the way the first renders were written', () => {
+    const old = {
+      output: 'duration: 6 seconds; reference images used in exact input order: 1 Hero, 2 Sword',
+      characters: `Hero (${HERO}). On screen: upper body.`,
+      props: `Sword (${SWORD}). Held by Hero.`,
+      timeline:
+        '0.0s–2.0s: Hero holds the sword. Rain streaks visible.\n2.0s–6.0s: The claw yanks it down.\nStrict order of actions:\n1. Hero grips the sword.',
+      negative: 'no subtitles',
+    };
+    const c = codes(checkPrompt(old, { ...shot, duration_s: 6 }));
+    expect(c.problems).toEqual(['UNTAGGED_REF']);
+    expect(c.warnings).toEqual([
+      'ACTION_COLON',
+      'UNTAGGED_PRONOUN',
+      'SCENERY_IN_ACTION',
+      'ACTION_TWICE',
+    ]);
+  });
+
+  it('warns when an asset has no exact words', () => {
+    const s: GuideShot = {
+      ...shot,
+      pictures: [{ name: 'Tunnel', kind: 'scene', exact_words: '' }],
+    };
+    const c = checkPrompt({ ...studioSections(s), action: '<Subject 1> drips.' }, s);
+    expect(codes(c)).toEqual({ problems: [], warnings: ['NO_EXACT_WORDS'] });
+  });
+
+  it('checks nothing when no prompt is written', () => {
+    expect(codes(checkPrompt(null, shot))).toEqual({ problems: [], warnings: [] });
+  });
+});

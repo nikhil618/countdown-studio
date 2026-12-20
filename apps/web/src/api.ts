@@ -9,6 +9,7 @@ import {
   Batch,
   Costs,
   Preflight,
+  PreflightProblem,
   ProjectBatches,
   StageResult,
   type RedoBody,
@@ -295,7 +296,13 @@ export const api = {
     call(
       'POST',
       `/api/shots/${id}/write-prompt`,
-      z.object({ prompt_sections: z.record(z.string(), z.string()), chars: z.number() }),
+      z.object({
+        prompt_sections: z.record(z.string(), z.string()),
+        chars: z.number(),
+        rewritten: z.boolean().optional(),
+        problems: z.array(PreflightProblem).default([]),
+        warnings: z.array(PreflightProblem).default([]),
+      }),
       { notes },
     ),
   storyAnalysis: (projectId: string) =>
