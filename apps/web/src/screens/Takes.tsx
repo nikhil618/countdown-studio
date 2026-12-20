@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { H3_SECTIONS, SIZE_PRESETS, joinPromptSections, type Job, type Shot } from '@studio/shared';
+import {
+  SIZE_PRESETS,
+  isLegacyPrompt,
+  joinPromptSections,
+  sectionsFor,
+  type Job,
+  type Preflight,
+  type Shot,
+} from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono } from '../components/ui';
@@ -67,6 +75,7 @@ function Takes({
     void qc.invalidateQueries({ queryKey: ['shot', shot.id] });
     void qc.invalidateQueries({ queryKey: ['project', shot.project_id] });
     void qc.invalidateQueries({ queryKey: ['takes', shot.id] });
+    void qc.invalidateQueries({ queryKey: ['preflight', shot.id] });
   };
 
   return (
@@ -258,16 +267,19 @@ function PromptBox({ shot, onSaved }: { shot: Shot; onSaved: () => void }) {
       onSaved();
     },
   });
+  const check = useQuery({
+    queryKey: ['preflight', shot.id, shot.revision],
+    queryFn: () => api.preflight(shot.id),
+  });
   const sections = edit ?? shot.prompt_sections ?? {};
+  const list = sectionsFor(sections);
   const text = joinPromptSections(sections);
-  const missing = H3_SECTIONS.filter((s) => !sections[s.key]?.trim()).map((s) =>
-    s.header.toLowerCase(),
-  );
+  const missing = list.filter((s) => !sections[s.key]?.trim()).map((s) => s.header.toLowerCase());
   const status = !text
     ? 'Not written yet. Renders send the description until it is.'
     : missing.length
       ? `Missing: ${missing.join(', ')}.`
-      : `All six sections are there. ${text.length.toLocaleString()} of 7,000 characters.`;
+      : `All ${list.length} sections are there. ${text.length.toLocaleString()} of 7,000 characters.`;
 
   return (
     <section aria-label="Prompt" className="flex min-w-0 flex-[999_1_520px] flex-col gap-2.5">
@@ -309,9 +321,16 @@ function PromptBox({ shot, onSaved }: { shot: Shot; onSaved: () => void }) {
         </div>
       </div>
       <div className="flex max-h-[480px] flex-col gap-4 overflow-y-auto rounded-lg bg-[#232532] px-4.5 py-4">
-        {H3_SECTIONS.map((s) => (
+        {list.map((s) => (
           <div key={s.key} className="flex flex-col gap-1">
-            <h3 className={`m-0 text-[13px] font-medium text-accent ${mono}`}>[{s.header}]</h3>
+            <h3 className={`m-0 text-[13px] font-medium text-accent ${mono}`}>
+              [{s.header}]
+              {'by' in s && s.by === 'studio' && (
+                <span className="ml-2 font-sans font-normal text-faint">
+                  from the shot’s refs and the library
+                </span>
+              )}
+            </h3>
             {edit ? (
               <textarea
                 aria-label={s.header}
@@ -329,6 +348,23 @@ function PromptBox({ shot, onSaved }: { shot: Shot; onSaved: () => void }) {
         ))}
       </div>
       {edit && <p className="m-0 text-[13px] text-muted">Not saved until you press Save prompt.</p>}
+      {!edit && text && isLegacyPrompt(shot.prompt_sections) && (
+        <p className="m-0 text-[13px] text-muted">
+          Written in the older layout. Write it again to get the prompt guide’s layout.
+        </p>
+      )}
+      {!edit && check.data && <GuideList check={check.data} />}
+      {edit && write.data && (
+        <GuideList
+          check={{
+            shot_id: shot.id,
+            code: shot.code,
+            ok: write.data.problems.length === 0,
+            problems: write.data.problems,
+            warnings: write.data.warnings,
+          }}
+        />
+      )}
       <ErrorText error={write.error ?? save.error} />
 
       <div className="mt-3 flex flex-col gap-2">
@@ -453,6 +489,32 @@ function NextTake({
       </button>
       <p className="m-0 text-[13px] text-muted">The takes you have stay as they are.</p>
       <ErrorText error={go.error} />
+    </section>
+  );
+}
+
+/** What pre-flight and the prompt guide say about the saved prompt. */
+function GuideList({ check }: { check: Preflight }) {
+  if (!check.problems.length && !check.warnings.length)
+    return <p className="m-0 text-[13px] text-muted">Passes the prompt guide and pre-flight.</p>;
+  const row = (p: Preflight['problems'][number], must: boolean) => (
+    <li key={`${p.code}-${p.message}`} className="flex flex-col gap-0.5">
+      <span className={must ? 'text-warn' : 'text-muted'}>
+        <span className="font-medium">{must ? 'Must fix: ' : 'Should fix: '}</span>
+        {p.message}
+      </span>
+      {p.excerpt && <span className={`text-faint ${mono}`}>“{p.excerpt}”</span>}
+    </li>
+  );
+  return (
+    <section aria-label="Prompt guide" className="flex flex-col gap-1.5">
+      <h3 className="m-0 text-[13px] font-medium">
+        Before it renders: {check.problems.length} to fix, {check.warnings.length} to look at
+      </h3>
+      <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
+        {check.problems.map((p) => row(p, true))}
+        {check.warnings.map((p) => row(p, false))}
+      </ul>
     </section>
   );
 }

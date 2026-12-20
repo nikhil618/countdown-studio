@@ -99,7 +99,7 @@ export const assistShot = (deps: Deps, shotId: string, request: string) =>
 export const writeShotPrompt = (deps: Deps, shotId: string, notes: string) =>
   guard(async () => {
     const s = getShot(deps.db, shotId);
-    const sections = await writePromptSections(
+    const written = await writePromptSections(
       {
         db: deps.db,
         projectId: s.project_id,
@@ -113,5 +113,11 @@ export const writeShotPrompt = (deps: Deps, shotId: string, notes: string) =>
       s,
       notes,
     );
-    return { prompt_sections: sections, chars: joinPromptSections(sections).length };
+    return {
+      prompt_sections: written.sections,
+      chars: joinPromptSections(written.sections).length,
+      rewritten: written.rewritten,
+      problems: written.check.problems,
+      warnings: written.check.warnings,
+    };
   });

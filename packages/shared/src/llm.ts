@@ -150,32 +150,7 @@ export const PromptPreview = z.object({
 });
 export type PromptPreview = z.infer<typeof PromptPreview>;
 
-// ---------- H3 prompt sections ----------
-
-/** The sections of a structured H3 prompt, in order. */
-export const H3_SECTIONS = [
-  { key: 'output', header: 'OUTPUT SPECIFICATION' },
-  { key: 'look', header: 'OVERALL LOOK' },
-  { key: 'characters', header: 'CHARACTER AND SPATIAL CONTINUITY' },
-  { key: 'props', header: 'PROP STATE CONTINUITY' },
-  { key: 'timeline', header: 'TIMELINE AND REFERENCE MAPPING' },
-  { key: 'negative', header: 'NEGATIVE CONSTRAINTS' },
-] as const;
-
-/** Joins prompt sections into the text sent to the workflow. Unknown keys follow, in order. */
-export function joinPromptSections(sections: Record<string, string> | null): string {
-  if (!sections) return '';
-  const known: string[] = H3_SECTIONS.map((s) => s.key);
-  const parts: string[] = [];
-  for (const s of H3_SECTIONS) {
-    const t = sections[s.key]?.trim();
-    if (t) parts.push(`[${s.header}]\n${t}`);
-  }
-  for (const [k, v] of Object.entries(sections)) {
-    if (!known.includes(k) && v.trim()) parts.push(v.trim());
-  }
-  return parts.join('\n\n');
-}
+// H3 prompt sections and the guide checks live in promptguide.ts.
 
 // ---------- Director chat ----------
 

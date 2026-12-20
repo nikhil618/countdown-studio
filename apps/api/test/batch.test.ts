@@ -101,6 +101,51 @@ const batches = async (pid: string) =>
   ProjectBatches.parse((await inject('GET', `/api/projects/${pid}/batch`)).json());
 
 describe('batches', () => {
+  it('keeps shots that break the prompt guide out of the batch', async () => {
+    const { project, shots, kai } = await setup({ shots: 3 });
+    const words = 'a lean teenage boy in a slate-blue hoodie';
+    await inject('PATCH', `/api/library/character/${kai.id}`, { exact_words: words });
+    const prompt = (identity: string, action: string) => ({
+      refmap: 'Create a 6-second 16:9 video. <Subject 1> is the character Kai.',
+      identity,
+      action,
+      camera: 'Wide shot.',
+    });
+    const set = async (s: Shot, sections: Record<string, string>) => {
+      const cur = Shot.parse((await inject('GET', `/api/shots/${s.id}`)).json());
+      const r = await inject('PATCH', `/api/shots/${s.id}`, {
+        expected_revision: cur.revision,
+        prompt_sections: sections,
+      });
+      expect(r.statusCode).toBe(200);
+    };
+    await set(shots[0]!, prompt(`<Subject 1> is ${words}.`, '<Subject 1> runs. He trips.'));
+    await set(shots[1]!, prompt('<Subject 1> is a boy in a blue hoodie.', '<Subject 1> runs.'));
+    await set(shots[2]!, { action: 'Kai runs.' });
+
+    const pf = Preflight.parse(
+      (await inject('GET', `/api/shots/${shots[0]!.id}/preflight`)).json(),
+    );
+    expect(pf.ok).toBe(true);
+    expect(pf.warnings.map((w) => w.code)).toContain('UNTAGGED_PRONOUN');
+
+    const staged = StageResult.parse(
+      (await inject('POST', `/api/projects/${project.id}/batch/stage`, {})).json(),
+    );
+    expect(staged.batch.jobs.map((j) => j.shot_id)).toEqual([shots[0]!.id]);
+    expect(
+      Object.fromEntries(staged.skipped.map((p) => [p.code, p.problems.map((x) => x.code)])),
+    ).toEqual({
+      [shots[1]!.code]: ['IDENTITY_MISMATCH'],
+      [shots[2]!.code]: ['IDENTITY_MISMATCH', 'UNTAGGED_REF'],
+    });
+
+    // Submitting straight to the queue runs the same checks.
+    const r = await inject('POST', `/api/shots/${shots[1]!.id}/submit`, {});
+    expect(r.statusCode).toBe(400);
+    expect(r.json().detail.code).toBe('IDENTITY_MISMATCH');
+  });
+
   it('stages and sends a whole storyboard in two calls, with live events and a cost table', async () => {
     const { project, shots } = await setup();
     const events: StudioEvent[] = [];
