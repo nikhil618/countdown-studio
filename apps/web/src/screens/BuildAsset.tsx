@@ -431,16 +431,14 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
                     >
                       {v.note ? 'Change the note' : 'Add a note'}
                     </button>
-                    {v.extra && (
-                      <button
-                        type="button"
-                        className={btnLink}
-                        disabled={remove.isPending}
-                        onClick={() => remove.mutate(v.name)}
-                      >
-                        Remove
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className={btnLink}
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate(v.name)}
+                    >
+                      Remove
+                    </button>
                   </span>
                 )}
               </div>
@@ -615,7 +613,8 @@ function Builder({
   const chatWidth = useCurrent((s) => s.chatWidth);
   const what = b.kind;
   const cur = b.rounds[round];
-  const allOk = b.views.length > 0 && b.views.every((v) => v.accepted);
+  // Views are optional: remove any you don't want, and save with the rest (or none).
+  const allOk = !!b.look && b.views.every((v) => v.accepted);
   const left = b.views.filter((v) => v.status === 'ready' && !v.accepted).length;
   const named = !!name.trim();
   const saved = !!b.saved_asset_id;
@@ -927,6 +926,16 @@ function Builder({
                         </Link>
                       )}
                       {v.accepted && <span className="text-sm text-accent">Accepted</span>}
+                      {!saved && (
+                        <button
+                          type="button"
+                          className={btnLink}
+                          disabled={removeView.isPending}
+                          onClick={() => removeView.mutate(v.name)}
+                        >
+                          Remove
+                        </button>
+                      )}
                       {!v.accepted && v.status !== 'making' && v.status !== 'waiting' && (
                         <>
                           <button
@@ -936,16 +945,6 @@ function Builder({
                           >
                             Try again
                           </button>
-                          {v.extra && !saved && (
-                            <button
-                              type="button"
-                              className={btnLink}
-                              disabled={removeView.isPending}
-                              onClick={() => removeView.mutate(v.name)}
-                            >
-                              Remove
-                            </button>
-                          )}
                           {v.status === 'ready' && (
                             <button
                               type="button"
@@ -1065,7 +1064,12 @@ function Builder({
           {(
             [
               [!!b.look, 'Accept a look'],
-              [allOk, `Accept its ${b.views.length || BUILD_VIEWS[b.kind].length} views`],
+              [
+                allOk,
+                b.look && !b.views.length
+                  ? 'No views kept'
+                  : `Accept its ${b.views.length || BUILD_VIEWS[b.kind].length} views`,
+              ],
               [named, 'Give it a name'],
             ] as const
           ).map(([ok, text]) => (
