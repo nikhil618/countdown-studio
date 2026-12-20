@@ -122,7 +122,14 @@ describe('Render screen', () => {
     );
 
     expect(await screen.findByText('1 rendering, 1 waiting, 1 needs you.')).toBeInTheDocument();
-    expect(screen.getByText('Rendering S1-C1')).toBeInTheDocument();
+    // The job's name links to its shot in Direct.
+    expect(screen.getByRole('link', { name: 'S1-C1' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/direct?shot='),
+    );
+    // Pods are added in Settings, not here; shots are staged from Direct.
+    expect(screen.queryByRole('button', { name: 'Stage every shot' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Add a pod' })).toBeNull();
     expect(screen.getByText('Not answering')).toBeInTheDocument();
     expect(screen.getByText(/RTX 5090, 3 references already on it/)).toBeInTheDocument();
     expect(screen.getByText(/stopped answering while rendering/)).toBeInTheDocument();
@@ -185,7 +192,10 @@ describe('Render screen', () => {
     expect(screen.getByText('S1-C5, The bridge')).toBeInTheDocument();
     expect(screen.getByText(/No pod is added yet\. It goes out/)).toBeInTheDocument();
     expect(screen.getByText('No pod is added yet.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Add a pod' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add a pod' })).toHaveAttribute(
+      'href',
+      '/settings#pods',
+    );
     // The Render tab and the Queue tab both show what is waiting.
     expect(await screen.findAllByLabelText('2 waiting for a pod')).toHaveLength(2);
     expect(screen.getByRole('button', { name: /Done\s*7/ })).toBeInTheDocument();

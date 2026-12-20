@@ -103,9 +103,15 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
               Jobs wait here and go out once a pod passes Check.
             </span>
           </p>
-          <Link to="/render" className={btnPrimary}>
-            {podList.length === 0 ? 'Add a pod' : 'See pods'}
-          </Link>
+          {podList.length === 0 ? (
+            <Link to="/settings" hash="pods" className={btnPrimary}>
+              Add a pod
+            </Link>
+          ) : (
+            <Link to="/render" className={btnPrimary}>
+              See pods
+            </Link>
+          )}
         </div>
       )}
 

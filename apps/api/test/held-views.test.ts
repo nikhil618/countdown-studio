@@ -97,15 +97,15 @@ describe('views on hold until a look is approved', () => {
       ['Bust', 'held'],
       ['Face', 'held'],
     ]);
-    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(3);
     expect(b.views[0]!.waiting_for).toBe('Made once you approve a look.');
-    expect(await counts()).toMatchObject({ held: 1, waiting: 4 });
+    expect(await counts()).toMatchObject({ held: 3, waiting: 4 });
 
     // The Queue shows it on hold, with the build's name.
     const held = (await inject('GET', '/api/jobs?group=held'))
       .json()
       .map((j: unknown) => Job.parse(j));
-    expect(held).toHaveLength(1);
+    expect(held).toHaveLength(3);
     expect(held[0]!.waiting_reason).toBe("On hold until you approve Kai's look.");
     expect(held[0]!.build_id).toBe(id);
     // A held job can't be moved to a pod.
@@ -118,7 +118,7 @@ describe('views on hold until a look is approved', () => {
       ).json(),
     );
     expect(b.views.every((v) => v.status === 'held')).toBe(true);
-    expect(b.views.map((v) => v.note)).toEqual(['Less smile', 'Less smile', 'Less smile']);
+    expect(b.views.map((v) => v.note)).toEqual(['', 'Less smile', '']);
     b = AssetBuild.parse(
       (
         await inject('POST', `/api/asset-builds/${id}/views`, {
@@ -163,7 +163,7 @@ describe('views on hold until a look is approved', () => {
     b = await getBuild(id);
     expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
     const sent = pod!.prompts.slice(4).map((p) => JSON.stringify(p.graph));
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(4);
     expect(sent.some((g) => g.includes('Less smile') && g.includes('hood up'))).toBe(true);
     expect(sent.some((g) => g.includes('hood pushed back'))).toBe(true);
 
@@ -232,7 +232,7 @@ describe('views on hold until a look is approved', () => {
     const cancel = await inject('POST', `/api/jobs/${b.views[0]!.job_id}/cancel`);
     expect(cancel.statusCode).toBe(200);
     b = await getBuild(id);
-    expect(b.views.map((v) => v.status)).toEqual(['failed', 'failed', 'failed']);
+    expect(b.views.map((v) => v.status)).toEqual(['failed', 'held', 'held']);
     b = AssetBuild.parse(
       (
         await inject('POST', `/api/asset-builds/${id}/views/Turnaround/retry`, {
@@ -376,16 +376,15 @@ describe('back to the standard views', () => {
       ['Face', 'held', '', false],
     ]);
     expect(b.views.some((v) => before.has(v.job_id))).toBe(false);
-    expect((await counts()).held).toBe(1);
+    expect((await counts()).held).toBe(3);
 
     // The next look makes just the standard views, without the old note.
-    await settleAll(); // A "Try again" leaves its older run going; let it finish first.
     const n = pod!.prompts.length;
     await post(`/api/asset-builds/${id}/look`, { job_id: b.rounds[0]!.options[1]!.job_id });
     await settleAll();
     const sent = pod!.prompts.slice(n).map((p) => JSON.stringify(p.graph));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).not.toContain('Less smile');
+    expect(sent).toHaveLength(3);
+    expect(sent.some((g) => g.includes('Less smile'))).toBe(false);
 
     // With a look approved, a reset makes the standard views again from it.
     await post(`/api/asset-builds/${id}/views`, { name: 'Hands', ask: 'both hands' });
@@ -418,7 +417,7 @@ describe('retaking one sheet view', () => {
     expect(b.views.map((v) => [v.name, v.accepted, v.status])).toEqual([
       ['Turnaround', true, 'ready'],
       ['Bust', false, 'waiting'],
-      ['Face', false, 'waiting'],
+      ['Face', false, 'ready'],
     ]);
     expect(b.views[0]!.job_id).toBe(turnaround.job_id);
     expect(b.views[0]!.url).toBe(turnaround.url);
@@ -428,7 +427,7 @@ describe('retaking one sheet view', () => {
     expect((await inject('POST', `/api/asset-builds/${id}/save`, {})).statusCode).toBe(200);
   });
 
-  it('a different look still makes the whole sheet in one run after a split', async () => {
+  it('a different look makes every view again, each as its own job', async () => {
     const fake = looksLlm('A teenage boy in a grey hoodie');
     app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
     await addPod();
@@ -443,9 +442,13 @@ describe('retaking one sheet view', () => {
     await post(`/api/asset-builds/${id}/views/Bust/retry`, { note: 'Closer' });
     let b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/look`)).json());
     expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held']);
-    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(3);
     b = await post(`/api/asset-builds/${id}/look`, { job_id: opts[1]!.job_id });
-    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(1);
+    expect(b.views.map((v) => [v.status, v.accepted])).toEqual([
+      ['waiting', false],
+      ['waiting', false],
+      ['waiting', false],
+    ]);
   });
 });
 

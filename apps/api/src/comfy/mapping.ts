@@ -102,6 +102,11 @@ export type RunInputs = {
   pictures: string[];
   audios: string[];
   batch?: number;
+  /**
+   * Named outputs to make; the others' save nodes are left out, so ComfyUI skips the passes
+   * that only feed them. Unset: every output.
+   */
+  only?: string[];
   /** Pod file name of the 1×1 placeholder, for picture slots set to `blank`. */
   blank?: string;
 };
@@ -135,8 +140,13 @@ export function applyMapping(graph: ComfyGraph, m: Mapping, v: RunInputs): Comfy
   };
   fill(m.pictures, v.pictures);
   fill(m.audios, v.audios);
+  if (v.only) for (const o of m.outputs) if (!v.only.includes(o.name)) removeNode(g, o.node_id);
   return g;
 }
+
+/** The named outputs a job collects: all of them, or only the ones it asked for. */
+export const outputsFor = (m: Mapping, only?: string[]) =>
+  only ? m.outputs.filter((o) => only.includes(o.name)) : m.outputs;
 
 /** Removes a node and every input that links to it (an unused, "switched off" slot). */
 function removeNode(g: ComfyGraph, id: string) {

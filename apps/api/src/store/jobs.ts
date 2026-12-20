@@ -599,6 +599,8 @@ export function queueImageJob(
     size?: { width: number; height: number };
     /** `held`: lined up until a look is approved; it never goes to a pod while held. */
     status?: 'queued' | 'held';
+    /** Make only these named outputs (one view of a character sheet). */
+    only?: string[];
   },
 ): string {
   const w = loadWorkflow(db, o.workflowId);
@@ -620,7 +622,11 @@ export function queueImageJob(
       height: size.height,
       frames: null,
       prompt: o.prompt,
-      inputs: { pictures: o.pictures.slice(0, w.mapping.pictures.length), audios: [] },
+      inputs: {
+        pictures: o.pictures.slice(0, w.mapping.pictures.length),
+        audios: [],
+        ...(o.only && { only: o.only }),
+      },
       outputs: [],
       createdAt: now(),
     })

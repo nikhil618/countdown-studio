@@ -418,6 +418,26 @@ const heldJob = (db: Db, r: Row, workflowId: string) =>
     status: 'held',
   });
 
+/** One view of a character sheet, as its own job that makes only that output. */
+function sheetJob(
+  db: Db,
+  r: Row,
+  workflowId: string,
+  output: string,
+  prompt: string,
+  look: ReturnType<typeof outputRef>,
+  note?: string,
+) {
+  return queueImageJob(db, {
+    workflowId,
+    kind: 'asset_view',
+    projectId: r.projectId,
+    prompt: note ? `${prompt}\n\n${note}` : prompt,
+    pictures: [look, ...editRef(db, r)],
+    only: [output],
+  });
+}
+
 /** Has the build any view beyond, besides or missing from the standard set, or a note? */
 function viewsChanged(db: Db, r: Row): boolean {
   if (!r.views.length || r.savedAssetId) return false;
@@ -438,12 +458,12 @@ function standardViews(db: Db, r: Row): ViewRow[] {
       }));
 }
 
-/** Gives views new held jobs; views that came from one sheet job share one held job. */
+/** Gives each view a new held job. */
 function holdAll(db: Db, r: Row, views: ViewRow[]): ViewRow[] {
   const made = new Map<string, string>();
   const out = views.map((v) => {
-    // One sheet run makes every sheet view, even after a retake split them across jobs.
-    const key = v.output ? 'sheet' : v.job_id || `view:${v.name}`;
+    // Every view is its own job; older builds whose sheet views shared one get split here.
+    const key = `view:${v.name}`;
     let job = made.get(key);
     if (!job) {
       const old = v.job_id
@@ -486,28 +506,16 @@ function startViews(db: Db, r: Row, look: ReturnType<typeof outputRef>, prompt: 
   const specs = BUILD_VIEWS[kind];
   const standard = views.filter((v) => !v.ask && !v.output);
   let wf: ReturnType<typeof viewWorkflowFor> | undefined;
-  const sheets = new Map<string, string>();
   const out = views.map((v) => {
     if (v.output) {
-      const key = 'sheet';
-      let job = sheets.get(key);
-      if (!job) {
-        if (!sheet) {
-          throw badRequest({
-            code: 'NO_WORKFLOW',
-            message: 'Choose a default character views workflow in Settings first.',
-          });
-        }
-        const note = views.find((x) => x.output && x.note)?.note;
-        job = queueImageJob(db, {
-          workflowId: sheet,
-          kind: 'asset_view',
-          projectId: r.projectId,
-          prompt: note ? `${prompt}\n\n${note}` : prompt,
-          pictures: [look, ...editRef(db, r)],
+      // Each sheet view is its own job: the workflow makes only that output.
+      if (!sheet) {
+        throw badRequest({
+          code: 'NO_WORKFLOW',
+          message: 'Choose a default character views workflow in Settings first.',
         });
-        sheets.set(key, job);
       }
+      const job = sheetJob(db, r, sheet, v.output, prompt, look, v.note);
       return { ...v, job_id: job, accepted: false };
     }
     // Builds made before a view was renamed keep their old names: match those by position.
@@ -609,7 +617,7 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
   }
   const look = outputRef(deps.db, r.look.job_id, 'look');
   if (view?.output) {
-    // A sheet: one run makes every view that came from the same job.
+    // One sheet view, on its own: the other views keep their pictures.
     const sheet = sheetWorkflowFor(deps.db, r);
     if (!sheet) {
       throw badRequest({
@@ -617,20 +625,10 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
         message: 'Choose a default character views workflow in Settings first.',
       });
     }
-    const job = queueImageJob(deps.db, {
-      workflowId: sheet,
-      kind: 'asset_view',
-      projectId: r.projectId,
-      prompt: note ? `${r.look.prompt}\n\n${note}` : r.look.prompt,
-      pictures: [look, ...editRef(deps.db, r)],
-    });
-    // The sheet makes its siblings again too, but one you already accepted keeps its picture.
+    const job = sheetJob(deps.db, r, sheet, view.output, r.look.prompt, look, note);
+    if (!r.views.some((v) => v !== view && v.job_id === view.job_id)) retire(deps.db, view.job_id);
     update(deps.db, id, {
-      views: r.views.map((v) =>
-        v === view || (v.job_id === view.job_id && !v.accepted)
-          ? { ...v, job_id: job, accepted: false, note }
-          : v,
-      ),
+      views: r.views.map((v) => (v === view ? { ...v, job_id: job, accepted: false, note } : v)),
     });
     deps.kick();
     return getBuild(deps.db, id);
