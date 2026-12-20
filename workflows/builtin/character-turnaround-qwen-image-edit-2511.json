@@ -10,6 +10,10 @@
       {
         "node_id": "19",
         "input": "string_b"
+      },
+      {
+        "node_id": "26",
+        "input": "string_b"
       }
     ],
     "seed": [
@@ -19,6 +23,10 @@
       },
       {
         "node_id": "24",
+        "input": "seed"
+      },
+      {
+        "node_id": "31",
         "input": "seed"
       }
     ],
@@ -43,6 +51,10 @@
       {
         "node_id": "18",
         "name": "bust"
+      },
+      {
+        "node_id": "33",
+        "name": "face"
       }
     ]
   },
@@ -308,6 +320,98 @@
       },
       "_meta": {
         "title": "Decode face pass"
+      }
+    },
+    "26": {
+      "class_type": "StringConcatenate",
+      "inputs": {
+        "string_a": "Image 1 shows the character to keep. Make one extreme close-up portrait of this same character's face, looking straight into the camera: the face fills the frame from the hairline or top of the head to the chin, nothing below the chin. Keep the exact face shape, eyes, eye colour, brows, nose, mouth, lips, teeth, ears, skin tone, freckles, scars and marks, hair or fur, and for a creature the exact head shape, jaws, teeth, eyes and surface, as in image 1. If there is an image 2, use it to keep the face true. Highly detailed: tack-sharp focus on both eyes with catchlights, visible pores, fine skin texture, peach fuzz, individual eyelashes, brow hairs and strands of hair, or every scale, plate and ridge for a creature, in the same medium and finish as image 1; if it is a photograph, this is a real macro portrait photograph taken with an 85mm lens. Neutral relaxed expression, mouth closed, eye-level camera, soft even studio light with gentle fill and no harsh shadows, plain light grey backdrop. One face only. No text, labels, borders or watermark.",
+        "string_b": "A character.",
+        "delimiter": "\n\nCharacter details:\n"
+      },
+      "_meta": {
+        "title": "Face extreme close-up rules + character details"
+      }
+    },
+    "27": {
+      "class_type": "TextEncodeQwenImageEditPlus",
+      "inputs": {
+        "clip": ["5", 0],
+        "prompt": ["26", 0],
+        "vae": ["6", 0],
+        "image1": ["7", 0],
+        "image2": ["8", 0]
+      },
+      "_meta": {
+        "title": "Encode face close-up with references"
+      }
+    },
+    "28": {
+      "class_type": "FluxKontextMultiReferenceLatentMethod",
+      "inputs": {
+        "conditioning": ["27", 0],
+        "reference_latents_method": "index_timestep_zero"
+      },
+      "_meta": {
+        "title": "Face close-up reference method"
+      }
+    },
+    "29": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+        "conditioning": ["28", 0]
+      },
+      "_meta": {
+        "title": "Face close-up negative (empty)"
+      }
+    },
+    "30": {
+      "class_type": "EmptySD3LatentImage",
+      "inputs": {
+        "width": 1248,
+        "height": 1664,
+        "batch_size": 1
+      },
+      "_meta": {
+        "title": "Face close-up canvas 1248x1664"
+      }
+    },
+    "31": {
+      "class_type": "KSampler",
+      "inputs": {
+        "model": ["4", 0],
+        "positive": ["28", 0],
+        "negative": ["29", 0],
+        "latent_image": ["30", 0],
+        "seed": 1,
+        "steps": 4,
+        "cfg": 1.0,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "denoise": 1.0
+      },
+      "_meta": {
+        "title": "Face close-up sampler"
+      }
+    },
+    "32": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": ["31", 0],
+        "vae": ["6", 0]
+      },
+      "_meta": {
+        "title": "Decode face close-up"
+      }
+    },
+    "33": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": ["32", 0],
+        "filename_prefix": "studio/character_face"
+      },
+      "_meta": {
+        "title": "Save face extreme close-up"
       }
     }
   }

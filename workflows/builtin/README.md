@@ -21,7 +21,7 @@ becomes a new version of that workflow, and old renders keep pointing at the ver
   `prop`, `prop_views` or `music`. `music` workflows take a style (the prompt), lyrics and a
   length in seconds, and save one audio file. `character_views` workflows take the accepted character picture
   (picture slot 1, and an optional face reference in slot 2) and save named outputs
-  `turnaround` and `bust`. `scene_views` and `prop_views` workflows take the accepted picture
+  `turnaround`, `bust` and `face`. `scene_views` and `prop_views` workflows take the accepted picture
   in slot 1 and make one view per run; the prompt says which view. Without one, views are
   made with the scene or prop workflow itself.
 - `graph` is what ComfyUI saves with **Workflow → Export (API)**. The regular save file

@@ -88,8 +88,9 @@ export type PatchPodBody = z.input<typeof PatchPodBody>;
 
 /**
  * What a workflow is for. `character_views` turns an accepted character picture into the
- * reference sheets H3 needs (a full-body turnaround and a 3-angle face close-up sheet) in
- * one run. `scene_views` and `prop_views` make one view per run from the accepted picture, so the views keep its look.
+ * reference sheets H3 needs (a full-body turnaround, a 3-angle head close-up sheet and an
+ * extreme close-up of the face) in one run. `scene_views` and `prop_views` make one view per
+ * run from the accepted picture, so the views keep its look.
  * `music` makes a music track from a style description and optional lyrics.
  */
 export const WorkflowPurpose = z.enum([

@@ -215,8 +215,9 @@ Characters come with two built-in workflows, set as defaults when the studio sta
 - **Character look (Qwen-Image 2512)** makes the four options from the builder's prompt as
   clean full-body reference pictures.
 - **Character turnaround (Qwen-Image-Edit 2511)** (purpose **Character views**) turns the
-  accepted look into a three-figure turnaround sheet (front, three-quarter, back) and a bust
-  strip cut from it, in one run. Without a Character views default, the builder makes the
+  accepted look into a three-figure turnaround sheet (front, three-quarter, back), a Bust
+  sheet of three head close-ups (front, three-quarter, profile) and a Face extreme close-up,
+  in one run. Without a Character views default, the builder makes the
   four separate views instead.
 
 Scenes and props get their four views from the accepted look with Qwen-Image-Edit 2511. Each
