@@ -396,7 +396,13 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
       message: 'No H3 prompt is written yet, so the description is sent instead.',
     });
   // The prompt guide: identity, reference labels and the action-slot rules.
-  const guide = checkShotPrompt(db, shot);
+  // Tags are checked against the files the job sends, slot by slot.
+  const guide = checkShotPrompt(
+    db,
+    shot,
+    shot.prompt_sections,
+    plan && { pictures: plan.pictures.length, audios: plan.audios.length },
+  );
   problems.push(...guide.problems);
   warnings.push(...guide.warnings);
   if (plan) {

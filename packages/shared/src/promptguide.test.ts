@@ -73,6 +73,29 @@ describe('prompt guide', () => {
     expect(c.problems[0]!.message).toContain('Hero');
   });
 
+  it('blocks tags that describe a different picture slot than the job sends', () => {
+    // Slots: 1 Hero, 2 Sword. A prompt written when the refs were the other way round.
+    const swapped: GuideShot = { ...shot, pictures: [shot.pictures[1]!, shot.pictures[0]!] };
+    const p = { ...studioSections(swapped), action: good().action };
+    const c = checkPrompt(p, shot);
+    expect(codes(c).problems).toEqual(['REF_ORDER_MISMATCH', 'REF_ORDER_MISMATCH']);
+    expect(c.problems[0]!.message).toBe(
+      'The prompt says <Subject 1> is Sword, but picture slot 1 sends Hero. Write the prompt again so each tag matches its slot.',
+    );
+    // Identity written by hand in the wrong order is caught by its exact words too.
+    const q = good();
+    q.identity = `<Subject 1> is ${SWORD}. <Subject 2> is ${HERO}.`;
+    expect(codes(checkPrompt(q, shot)).problems).toEqual([
+      'REF_ORDER_MISMATCH',
+      'REF_ORDER_MISMATCH',
+    ]);
+  });
+
+  it('blocks a tag for a picture the workflow has no slot for', () => {
+    const oneSlot: GuideShot = { ...shot, pictures: [shot.pictures[0]!] };
+    expect(codes(checkPrompt(good(), oneSlot)).problems).toEqual(['UNKNOWN_SUBJECT']);
+  });
+
   it('blocks a reference that is never tagged', () => {
     const c = checkPrompt({ action: `The ${HERO} runs. ${SWORD}.`, camera: 'Wide.' }, shot);
     expect(codes(c).problems).toEqual(['UNTAGGED_REF']);

@@ -172,6 +172,27 @@ const TIME_RANGE =
   /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?\s*(?:to|–|—|-)\s*(\d+(?:\.\d+)?)\s*(?:s\b|sec|secs|seconds)/gi;
 
 /**
+ * Which picture a "<Subject N> is ..." statement describes, by name ("the character Kai") or by
+ * the start of its exact words. Undefined when it names none of them.
+ */
+function whoIs(text: string, pictures: GuideRef[]): number | undefined {
+  const t = norm(text).replace(
+    /^(the|a|an)\s+(character|costume|place|prop|layout|reference)\s+/,
+    '',
+  );
+  let best: { i: number; len: number } | undefined;
+  pictures.forEach((p, i) => {
+    const name = norm(p.name);
+    const words = norm(p.exact_words).slice(0, 40);
+    const byName = name && t.startsWith(name) && !/[a-z0-9]/.test(t.charAt(name.length));
+    const byWords = words.length >= 12 && t.startsWith(words);
+    const hits = [byName ? name : '', byWords ? words : ''].filter(Boolean);
+    for (const k of hits) if (!best || k.length > best.len) best = { i, len: k.length };
+  });
+  return best?.i;
+}
+
+/**
  * Checks a shot prompt against the guide. Problems stop a render; warnings show but let it
  * run. A shot with no prompt sections gets no prompt checks (preflight warns about that).
  */
@@ -223,6 +244,21 @@ export function checkPrompt(
         message: `The prompt names <Audio ${n}>, but the shot loads ${shot.voices.length} voice${shot.voices.length === 1 ? '' : 's'}.`,
       });
   }
+  // Each "<Subject N> is ..." must describe the picture the job sends in slot N.
+  for (const m of full.matchAll(/<Subject\s+(\d+)>\s+is\s+([^<]+)/gi)) {
+    const n = Number(m[1]);
+    const said = whoIs(m[2]!, shot.pictures);
+    const sent = shot.pictures[n - 1];
+    if (said === undefined || !sent || said === n - 1) continue;
+    const key = `REF_ORDER:${n}`;
+    if (problems.some((p) => p.excerpt === key)) continue;
+    problems.push({
+      code: 'REF_ORDER_MISMATCH',
+      excerpt: key,
+      message: `The prompt says <Subject ${n}> is ${shot.pictures[said]!.name}, but picture slot ${n} sends ${sent.name}. Write the prompt again so each tag matches its slot.`,
+    });
+  }
+  for (const p of problems) if (p.excerpt?.startsWith('REF_ORDER:')) delete p.excerpt;
   const untagged = shot.pictures.map((p, i) => ({ p, n: i + 1 })).filter((x) => !used.has(x.n));
   if (untagged.length)
     problems.push({

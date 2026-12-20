@@ -17,7 +17,8 @@ import {
 } from '@studio/shared';
 import { makeApp, multipart, png } from './helpers.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
-import { llmCalls } from '../src/db/schema.js';
+import { jobs, llmCalls } from '../src/db/schema.js';
+import { eq } from 'drizzle-orm';
 import type { Db } from '../src/db/index.js';
 import { openDb } from '../src/db/index.js';
 import { runTool, type ToolEnv } from '../src/llm/tools.js';
@@ -36,11 +37,15 @@ afterEach(async () => {
 const inject = (method: string, url: string, payload?: unknown) =>
   app.inject({ method: method as 'GET', url, payload: payload as object });
 
-async function setup(opts: { pods?: number; shots?: number } = {}) {
+async function setup(opts: { pods?: number; shots?: number; graph?: object } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'builtin-'));
   await writeFile(
     path.join(dir, 'text-to-video.json'),
-    JSON.stringify({ name: 'Text to video', purpose: 'shot_video', graph: SAMPLE_GRAPH }),
+    JSON.stringify({
+      name: 'Text to video',
+      purpose: 'shot_video',
+      graph: opts.graph ?? SAMPLE_GRAPH,
+    }),
   );
   db = openDb(':memory:');
   app = await makeApp(
@@ -144,6 +149,59 @@ describe('batches', () => {
     const r = await inject('POST', `/api/shots/${shots[1]!.id}/submit`, {});
     expect(r.statusCode).toBe(400);
     expect(r.json().detail.code).toBe('IDENTITY_MISMATCH');
+  });
+
+  it('checks every <Subject N> against the picture the job sends in slot N', async () => {
+    // A workflow with two picture slots.
+    const graph = {
+      ...SAMPLE_GRAPH,
+      '9': { class_type: 'LoadImage', inputs: { image: 'b.png' }, _meta: { title: 'Ref 2' } },
+    };
+    const { project, shots, kai } = await setup({ shots: 1, graph });
+    const imp = await app.inject({
+      method: 'POST',
+      url: '/api/library/import',
+      ...multipart(
+        { kind: 'prop', name: 'Bag', project_id: project.id },
+        { name: 'bag.png', type: 'image/png', data: png(2) },
+      ),
+    });
+    const bag = ImportResult.parse(imp.json()).asset;
+    await inject('PATCH', `/api/library/character/${kai.id}`, { exact_words: 'a lean boy' });
+    await inject('PATCH', `/api/library/prop/${bag.id}`, { exact_words: 'a paper bag' });
+    const cur = async () => Shot.parse((await inject('GET', `/api/shots/${shots[0]!.id}`)).json());
+    const refs = async (ids: string[]) =>
+      inject('PUT', `/api/shots/${shots[0]!.id}/materials`, {
+        expected_revision: (await cur()).revision,
+        refs: ids.map((asset_id) => ({ asset_id, role: 'picture' })),
+      });
+    await refs([bag.id, kai.id]);
+    await inject('PATCH', `/api/shots/${shots[0]!.id}`, {
+      expected_revision: (await cur()).revision,
+      prompt_sections: {
+        refmap:
+          'Create a 6-second 16:9 video. <Subject 1> is the prop Bag. <Subject 2> is the character Kai.',
+        identity: '<Subject 1> is a paper bag. <Subject 2> is a lean boy.',
+        action: '<Subject 2> grabs the bag <Subject 1>.',
+      },
+    });
+    const ok = Preflight.parse(
+      (await inject('GET', `/api/shots/${shots[0]!.id}/preflight`)).json(),
+    );
+    expect(ok.problems).toEqual([]);
+    const job = Job.parse((await inject('POST', `/api/shots/${shots[0]!.id}/submit`, {})).json());
+    const sent = db.select().from(jobs).where(eq(jobs.id, job.id)).get()!;
+    expect(sent.inputs.pictures.map((p) => p.filename)).toEqual(['Bag', 'Kai']);
+
+    // The refs are swapped after the prompt was written: slot 1 now sends Kai.
+    await refs([kai.id, bag.id]);
+    const bad = Preflight.parse(
+      (await inject('GET', `/api/shots/${shots[0]!.id}/preflight`)).json(),
+    );
+    expect(bad.problems.map((p) => p.code)).toEqual(['REF_ORDER_MISMATCH', 'REF_ORDER_MISMATCH']);
+    expect(bad.problems[0]!.message).toContain('<Subject 1> is Bag, but picture slot 1 sends Kai');
+    const r = await inject('POST', `/api/shots/${shots[0]!.id}/submit`, {});
+    expect(r.json().detail.code).toBe('REF_ORDER_MISMATCH');
   });
 
   it('stages and sends a whole storyboard in two calls, with live events and a cost table', async () => {
