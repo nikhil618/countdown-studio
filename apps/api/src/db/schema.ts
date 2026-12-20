@@ -222,6 +222,8 @@ export const jobs = sqliteTable('jobs', {
   /** Any pod but this one. */
   avoidPodId: text('avoid_pod_id').references(() => pods.id, { onDelete: 'set null' }),
   batchId: text('batch_id').references(() => batches.id, { onDelete: 'set null' }),
+  /** The pod's previous job used other model files, so this one loaded its models first. */
+  modelsSwitched: integer('models_switched', { mode: 'boolean' }).notNull().default(false),
 });
 
 /**

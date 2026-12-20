@@ -63,15 +63,17 @@ A workflow that saves several pictures lists them in `outputs`, each with a lowe
 
 ## What ships here
 
-| File                                             | Purpose           | Models (Apache 2.0 unless noted)                 |
-| ------------------------------------------------ | ----------------- | ------------------------------------------------ |
-| `character-look-qwen-image-2512.json`            | `character`       | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
-| `character-turnaround-qwen-image-edit-2511.json` | `character_views` | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
-| `scene-look-qwen-image-2512.json`                | `scene`           | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
-| `scene-views-qwen-image-edit-2511.json`          | `scene_views`     | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
-| `prop-look-qwen-image-2512.json`                 | `prop`            | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
-| `prop-views-qwen-image-edit-2511.json`           | `prop_views`      | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
-| `music-ace-step-1.5-xl-turbo.json`               | `music`           | ACE-Step 1.5 XL Turbo (MIT)                      |
+| File                                                     | Purpose           | Models (Apache 2.0 unless noted)                 |
+| -------------------------------------------------------- | ----------------- | ------------------------------------------------ |
+| `character-look-qwen-image-2512.json`                    | `character`       | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
+| `character-turnaround-qwen-image-edit-2511.json`         | `character_views` | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
+| `scene-look-qwen-image-2512.json`                        | `scene`           | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
+| `scene-views-qwen-image-edit-2511.json`                  | `scene_views`     | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
+| `prop-look-qwen-image-2512.json`                         | `prop`            | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
+| `prop-views-qwen-image-edit-2511.json`                   | `prop_views`      | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
+| `scene-views-with-angles-lora-qwen-image-edit-2511.json` | `scene_views`     | Same + fal Multiple-Angles LoRA (optional)       |
+| `prop-views-with-angles-lora-qwen-image-edit-2511.json`  | `prop_views`      | Same + fal Multiple-Angles LoRA (optional)       |
+| `music-ace-step-1.5-xl-turbo.json`                       | `music`           | ACE-Step 1.5 XL Turbo (MIT)                      |
 
 No `shot_video` workflow ships here: shots use your own MiniMax H3 workflow, uploaded on
 **Workflows**, under your MiniMax H3 license.

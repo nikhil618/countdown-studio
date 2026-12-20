@@ -233,6 +233,9 @@ function Status({ j, now }: { j: Job; now: number }) {
             ? `In line on ${j.pod_name ?? 'a pod'}`
             : `${STEP[j.status]} ${j.pod_name ?? 'a pod'}`}
           {j.started_at && `, ${lasts((now - Date.parse(j.started_at)) / 1000)}`}
+          {j.models_switched && j.status === 'running' && (
+            <span className="text-faint">. Loading other models first, so this one is slower.</span>
+          )}
         </p>
       );
     case 'succeeded':
@@ -241,6 +244,7 @@ function Status({ j, now }: { j: Job; now: number }) {
           {[
             j.finished_at && `Back ${ago(j.finished_at, now)} ago`,
             j.gpu_seconds !== null && `${lasts(j.gpu_seconds)} on ${j.pod_name ?? 'a pod'}`,
+            j.models_switched && 'loaded its models first',
             j.cost !== null && `$${j.cost.toFixed(2)}`,
           ]
             .filter(Boolean)

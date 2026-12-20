@@ -341,6 +341,12 @@ export const Job = z.object({
   finished_at: z.string().nullable(),
   /** Times it went back in the queue because its pod went away. */
   attempts: z.number().int(),
+  /**
+   * The pod's previous job used other model files, so this job loaded (or reloaded) its models
+   * before rendering. Those runs are the slow ones on a pod whose model files sit on a
+   * network volume.
+   */
+  models_switched: z.boolean(),
   /** Only this pod may take it (after a move). */
   pinned_pod_id: z.string().nullable(),
   batch_id: z.string().nullable(),

@@ -134,7 +134,9 @@ describe('asset builder', () => {
     await settleAll();
     // Views start from the accepted look, uploaded to the pod once for all four.
     expect(pod.uploads).toHaveLength(1);
-    expect(pod.prompts.at(-1)!.graph['2']!.inputs.text).toContain('Show exactly the same subject');
+    expect(pod.prompts.at(-1)!.graph['2']!.inputs.text).toContain(
+      'Same character as the reference picture',
+    );
 
     b = AssetBuild.parse(
       (

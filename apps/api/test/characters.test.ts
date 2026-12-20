@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import {
+  BUILD_VIEWS,
   AssetBuild,
   AssetDetail,
   Job,
@@ -15,6 +16,7 @@ import {
 import { asGraph } from '../src/comfy/graph.js';
 import { Mapping, checkMapping } from '../src/comfy/mapping.js';
 import { podsForGroup, type PodLoad } from '../src/store/queue.js';
+import { viewPrompt } from '../src/llm/builder.js';
 import { fakeLlm } from './fake-llm.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { makeApp } from './helpers.js';
@@ -220,8 +222,8 @@ describe('built-in picture workflows', () => {
   });
 
   it.each([
-    { kind: 'scene' as const, width: 1664, view: 'Wide', words: 'same place' },
-    { kind: 'prop' as const, width: 1328, view: 'Front', words: 'same subject' },
+    { kind: 'scene' as const, width: 1664, view: 'Reverse angle', words: 'Same place' },
+    { kind: 'prop' as const, width: 1328, view: 'Front', words: 'Same object' },
   ])('build a $kind: look from text, then each view from the accepted look', async (t) => {
     const fake = fakeLlm((p) => {
       const last = JSON.stringify(p.messages.at(-1)!.content);
@@ -243,7 +245,10 @@ describe('built-in picture workflows', () => {
       .json()
       .map((f: unknown) => WorkflowFamily.parse(f));
     const look = fams.find((f: WorkflowFamily) => f.purpose === t.kind)!;
-    const views = fams.find((f: WorkflowFamily) => f.purpose === `${t.kind}_views`)!;
+    // The plain views workflow is the default; the Multiple-Angles LoRA one is there to choose.
+    const views = fams.find(
+      (f: WorkflowFamily) => f.purpose === `${t.kind}_views` && !f.name.includes('Angles'),
+    )!;
     expect(defaults[t.kind]).toBe(look.live.id);
     expect(defaults[`${t.kind}_views`]).toBe(views.live.id);
     await addPod(builtinClasses());
@@ -280,7 +285,11 @@ describe('built-in picture workflows', () => {
       expect(g['7']!.inputs.image).toMatch(/\.png$/);
       expect(g['8']!.inputs.string_b).toContain(t.words);
       expect(g['12']!.inputs.width).toBe(t.width);
+      // The edit model already sees the look: the camera move leads, the look isn't repeated.
+      expect(g['8']!.inputs.string_b).toMatch(/^New camera position: /);
+      expect(g['8']!.inputs.string_b).not.toContain('rusty and green');
     }
+    expect(new Set(viewGraphs.map((g) => g['8']!.inputs.string_b)).size).toBe(4);
 
     // Remaking one view uses the views workflow too.
     await inject('POST', `/api/asset-builds/${b.id}/views/${encodeURIComponent(t.view)}/retry`, {
@@ -354,6 +363,10 @@ describe('built-in picture workflows', () => {
     });
     await settleAll();
     expect(pod!.prompts.map((p) => p.graph['2']!.inputs.text)).toEqual(['a1', 'a2', 'b1']);
+    // The first job on the pod and the one after the switch load models; a2 reuses a1's.
+    const done = (await inject('GET', '/api/jobs')).json().map((j: unknown) => Job.parse(j));
+    const switched = Object.fromEntries(done.map((j: Job) => [j.prompt, j.models_switched]));
+    expect(switched).toEqual({ a1: true, a2: false, b1: true });
   });
 
   it('a pod with room finishes one model set before it starts the next', async () => {
@@ -434,5 +447,20 @@ describe('built-in picture workflows', () => {
     await settleAll();
     expect(pod!.prompts.length).toBeGreaterThan(0);
     expect(pod!.requests.filter((r) => r === '/free')).toEqual([]);
+  });
+});
+
+describe('view prompts', () => {
+  it('lead with the camera, add the angles LoRA words only when that LoRA is loaded', () => {
+    const spec = BUILD_VIEWS.scene[0]!;
+    const plain = viewPrompt('scene', 'A mossy bridge', spec, { edit: true, angles: false });
+    expect(plain).toMatch(/^New camera position: rotate the camera 180 degrees/);
+    expect(plain).not.toContain('<sks>');
+    expect(plain).not.toContain('A mossy bridge');
+    const lora = viewPrompt('scene', 'A mossy bridge', spec, { edit: true, angles: true });
+    expect(lora).toMatch(/^<sks> back view eye-level shot wide shot\n\nNew camera position/);
+    // A text-to-picture workflow can't see the look, so it gets the look first.
+    const text = viewPrompt('scene', 'A mossy bridge', spec, { edit: false, angles: false });
+    expect(text).toMatch(/^A mossy bridge\n\nCamera: rotate/);
   });
 });

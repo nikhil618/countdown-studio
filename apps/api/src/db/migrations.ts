@@ -303,4 +303,7 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE pods ADD COLUMN memory TEXT;
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN models_switched INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

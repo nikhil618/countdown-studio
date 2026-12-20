@@ -121,7 +121,7 @@
     "9": {
       "class_type": "StringConcatenate",
       "inputs": {
-        "string_a": "Image 1 shows the character to keep. Make a clean character turnaround sheet of this same character: three full-length figures side by side, the same size and height, evenly spaced on one plain light grey backdrop. Left: facing the camera. Middle: turned three-quarters to the right. Right: seen from directly behind. Every figure keeps the face, hair, body, clothing, footwear, headwear and colours exactly as in image 1. If there is an image 2, use it only to keep the face true. Neutral standing pose, arms relaxed, eye-level camera, soft even light, head to feet in frame. No text, labels, borders or extra figures.",
+        "string_a": "Image 1 shows the character to keep. Make a clean character turnaround sheet of this same character: three full-length figures side by side, the same size and height, evenly spaced on one plain light grey backdrop. Left: facing the camera. Middle: turned three-quarters to the right. Right: seen from directly behind. Every figure keeps the face, hair or fur, body shape, anatomy, clothing, footwear, headwear and colours exactly as in image 1; a creature keeps its exact species features and does not become a real animal. If there is an image 2, use it only to keep the face true. The character's own neutral standing stance, eye-level camera, soft even light, the whole body in frame. No text, labels, borders or extra figures.",
         "string_b": "A character.",
         "delimiter": "\n\nCharacter details:\n"
       },
