@@ -5,6 +5,7 @@ import type { Job, JobGroup, JobType, Pod } from '@studio/shared';
 import { api } from '../api';
 import { Chip, ErrorText, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 import { ago, lasts, useNow } from '../components/time';
+import { JobDetailsPanel } from '../components/JobDetails';
 
 const GROUPS: [JobGroup, string][] = [
   ['waiting', 'Waiting for a pod'],
@@ -45,6 +46,7 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
   const navigate = useNavigate();
   const now = useNow(5000);
   const [limit, setLimit] = useState(PAGE);
+  const [openId, setOpenId] = useState<string | null>(null);
   const counts = useQuery({
     queryKey: ['queue-counts', type ?? ''],
     queryFn: () => api.queueCounts(type),
@@ -167,7 +169,21 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
                 again={(id) => again.mutate(id)}
                 move={(id) => move.mutate(id)}
               />
+              <button
+                type="button"
+                className={btnLink}
+                aria-expanded={openId === j.id}
+                aria-label={`${openId === j.id ? 'Hide' : 'See'} what ${j.label} sends`}
+                onClick={() => setOpenId(openId === j.id ? null : j.id)}
+              >
+                {openId === j.id ? 'Hide details' : 'Details'}
+              </button>
             </div>
+            {openId === j.id && (
+              <div className="basis-full">
+                <JobDetailsPanel jobId={j.id} />
+              </div>
+            )}
           </li>
         ))}
       </ul>

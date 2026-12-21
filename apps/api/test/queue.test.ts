@@ -4,7 +4,15 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { Job, Pod, ProjectDetail, QueueCounts, Shot, WorkflowFamily } from '@studio/shared';
+import {
+  Job,
+  JobDetails,
+  Pod,
+  ProjectDetail,
+  QueueCounts,
+  Shot,
+  WorkflowFamily,
+} from '@studio/shared';
 import { makeApp } from './helpers.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 
@@ -130,5 +138,44 @@ describe('queue', () => {
     expect(first.map((j) => j.prompt)).toEqual(['p2', 'p1']);
     const next = await jobs(`limit=2&before=${encodeURIComponent(first[1]!.created_at)}`);
     expect(next.map((j) => j.prompt)).toEqual(['p0']);
+  });
+  it('shows what a job sends: rebuilt while it waits, then exactly what went to the pod', async () => {
+    const { workflowId } = await setup();
+    const t = Job.parse(
+      (await inject('POST', `/api/workflows/${workflowId}/test`, { prompt: 'a red fox' })).json(),
+    );
+    const details = async () =>
+      JobDetails.parse((await inject('GET', `/api/jobs/${t.id}/details`)).json());
+
+    const before = await details();
+    expect(before.graph_source).toBe('rebuilt');
+    expect(before.job.id).toBe(t.id);
+    expect(before.placements).toContainEqual(
+      expect.objectContaining({
+        what: 'Prompt',
+        node_id: '2',
+        node_title: 'Positive',
+        input: 'text',
+        value: 'a red fox',
+      }),
+    );
+    expect(before.placements).toContainEqual(
+      expect.objectContaining({ what: 'Seed', node_id: '5', value: t.seed }),
+    );
+    expect(before.placements).toContainEqual(
+      expect.objectContaining({ what: 'Picture 1', empty: 'removed', value: null }),
+    );
+    expect(before.graph['2']).toMatchObject({ inputs: { text: 'a red fox' } });
+    expect(before.graph['6']).toBeUndefined();
+
+    fake = await startFakeComfy();
+    await inject('POST', '/api/pods', { name: 'Pod 1', url: fake.url, auth: 'none' });
+    for (let i = 0; i < 12 && (await counts()).done < 1; i++) await round();
+    const after = await details();
+    expect(after.graph_source).toBe('sent');
+    expect(after.comfy_prompt_id).toBe(fake.prompts[0]!.id);
+    expect(after.graph).toEqual(fake.prompts[0]!.graph);
+
+    expect((await inject('GET', '/api/jobs/nope/details')).statusCode).toBe(404);
   });
 });

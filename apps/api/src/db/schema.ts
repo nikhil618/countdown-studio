@@ -226,6 +226,8 @@ export const jobs = sqliteTable('jobs', {
   batchId: text('batch_id').references(() => batches.id, { onDelete: 'set null' }),
   /** The pod's previous job used other model files, so this one loaded its models first. */
   modelsSwitched: integer('models_switched', { mode: 'boolean' }).notNull().default(false),
+  /** The ComfyUI workflow exactly as it went to the pod, with the studio's values in it. */
+  sentGraph: text('sent_graph', { mode: 'json' }).$type<Record<string, unknown>>(),
 });
 
 /**

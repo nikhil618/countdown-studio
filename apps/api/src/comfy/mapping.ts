@@ -160,3 +160,77 @@ function removeNode(g: ComfyGraph, id: string) {
 /** Does a job with this many pictures need the 1×1 placeholder on the pod? */
 export const needsBlank = (m: Mapping, pictures: number) =>
   m.pictures.some((p, i) => i >= pictures && p.when_empty === 'blank');
+
+/** What a saved job holds that goes into its workflow. */
+export type JobValues = {
+  prompt: string;
+  width: number;
+  height: number;
+  frames: number | null;
+  seed: number;
+  inputs: { music?: { lyrics: string; duration_s: number }; only?: string[] };
+};
+
+/** The values a job writes into its workflow, given the files' names on the pod. */
+export function runInputsFor(
+  j: JobValues,
+  purpose: string,
+  files: { pictures: string[]; audios: string[]; blank?: string },
+): RunInputs {
+  return {
+    prompt: j.prompt,
+    width: j.width,
+    height: j.height,
+    frames: j.frames ?? undefined,
+    ...(j.inputs.music && {
+      duration_s: j.inputs.music.duration_s,
+      lyrics: j.inputs.music.lyrics,
+    }),
+    seed: j.seed,
+    pictures: files.pictures,
+    audios: files.audios,
+    blank: files.blank,
+    batch: purpose === 'shot_video' ? undefined : 1,
+    ...(j.inputs.only && { only: j.inputs.only }),
+  };
+}
+
+export type Placement = {
+  what: string;
+  node_id: string;
+  input: string;
+  value: unknown;
+  empty: 'removed' | 'blank' | null;
+};
+
+/** Where applyMapping writes each value, in the same order, for people checking a job. */
+export function placements(m: Mapping, v: RunInputs): Placement[] {
+  const out: Placement[] = [];
+  const put = (what: string, p: { node_id: string; input: string }, value: unknown) =>
+    out.push({ what, node_id: p.node_id, input: p.input, value, empty: null });
+  m.prompt.forEach((p) => put('Prompt', p, v.prompt));
+  m.size.forEach((p) => {
+    put('Width', { node_id: p.node_id, input: p.width_input }, v.width);
+    put('Height', { node_id: p.node_id, input: p.height_input }, v.height);
+  });
+  if (v.frames !== undefined) m.frames.forEach((p) => put('Frames', p, v.frames));
+  if (v.duration_s !== undefined) m.duration.forEach((p) => put('Length (s)', p, v.duration_s));
+  if (v.lyrics !== undefined) m.lyrics.forEach((p) => put('Lyrics', p, v.lyrics));
+  m.seed.forEach((p) => put('Seed', p, v.seed));
+  if (v.batch !== undefined) m.batch.forEach((p) => put('Batch size', p, v.batch));
+  const fill = (
+    word: string,
+    slots: { node_id: string; input: string; when_empty?: 'remove' | 'blank' }[],
+    files: string[],
+  ) =>
+    slots.forEach((p, i) => {
+      const what = `${word} ${i + 1}`;
+      if (files[i] !== undefined) put(what, p, files[i]);
+      else if (p.when_empty === 'blank' && v.blank)
+        out.push({ what, node_id: p.node_id, input: p.input, value: v.blank, empty: 'blank' });
+      else out.push({ what, node_id: p.node_id, input: p.input, value: null, empty: 'removed' });
+    });
+  fill('Picture', m.pictures, v.pictures);
+  fill('Audio', m.audios, v.audios);
+  return out;
+}
