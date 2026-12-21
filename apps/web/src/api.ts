@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  JobDetails,
   Backup,
   Backups,
   ProblemList,
@@ -214,6 +215,7 @@ export const api = {
     }),
 
   job: (id: string) => call('GET', `/api/jobs/${id}`, Job),
+  jobDetails: (id: string) => call('GET', `/api/jobs/${id}/details`, JobDetails),
   jobs: (
     q: {
       project_id?: string;

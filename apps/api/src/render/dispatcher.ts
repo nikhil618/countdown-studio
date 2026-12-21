@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { ON_POD_STATUSES } from '@studio/shared';
 import { ComfyClient, ComfyError, historyError, outputFiles } from '../comfy/client.js';
 import { createHash } from 'node:crypto';
-import { applyMapping, needsBlank, outputsFor } from '../comfy/mapping.js';
+import { applyMapping, needsBlank, outputsFor, runInputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
 import { jobs, pods } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
@@ -61,7 +61,7 @@ const BLANK_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
   'base64',
 );
-const BLANK_SHA = createHash('sha256').update(BLANK_PNG).digest('hex');
+export const BLANK_SHA = createHash('sha256').update(BLANK_PNG).digest('hex');
 
 /**
  * Runs jobs on a pool of pods, in-process. Each tick:
@@ -466,22 +466,11 @@ export class Dispatcher {
           )
         : undefined;
       if (!this.still(j.id, 'uploading', podId)) return;
-      const graph = applyMapping(w.graph, w.mapping, {
-        prompt: j.prompt,
-        width: j.width,
-        height: j.height,
-        frames: j.frames ?? undefined,
-        ...(j.inputs.music && {
-          duration_s: j.inputs.music.duration_s,
-          lyrics: j.inputs.music.lyrics,
-        }),
-        seed: j.seed,
-        pictures,
-        audios,
-        blank,
-        batch: w.purpose === 'shot_video' ? undefined : 1,
-        ...(j.inputs.only && { only: j.inputs.only }),
-      });
+      const graph = applyMapping(
+        w.graph,
+        w.mapping,
+        runInputsFor(j, w.purpose, { pictures, audios, blank }),
+      );
       const promptId = await client.queuePrompt(graph, CLIENT_ID);
       if (!this.still(j.id, 'uploading', podId)) {
         await client.cancel(promptId).catch(() => {});
@@ -489,7 +478,7 @@ export class Dispatcher {
       }
       this.db
         .update(jobs)
-        .set({ status: 'running', comfyPromptId: promptId })
+        .set({ status: 'running', comfyPromptId: promptId, sentGraph: graph })
         .where(eq(jobs.id, j.id))
         .run();
       if (j.shotId) refreshShotStatus(this.db, j.shotId);

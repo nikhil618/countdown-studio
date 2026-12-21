@@ -207,4 +207,107 @@ describe('Render screen', () => {
       ),
     );
   });
+  it('opens a job in the Queue to show its prompt, pictures and workflow', async () => {
+    const sent = job('6', {
+      label: 'S1-C6, Rain through the grate',
+      status: 'succeeded',
+      prompt: '<Subject 1> Kai looks up as rain falls through the grate.',
+      seed: 42,
+      pod_name: 'Pod 1',
+      started_at: t,
+      finished_at: t,
+      type: 'shot',
+      build_id: null,
+      waiting_reason: null,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = url.split('?')[0]!;
+        if (path === '/api/jobs') return Response.json(url.includes('group=done') ? [sent] : []);
+        if (path === '/api/jobs/6/details')
+          return Response.json({
+            job: sent,
+            comfy_prompt_id: 'cp_1',
+            pictures: [
+              {
+                slot: 1,
+                sha256: 'a'.repeat(64),
+                filename: 'Kai.png',
+                mime: 'image/png',
+                url: `/api/files/${'a'.repeat(64)}`,
+                pod_filename: 'aaaaaaaaaaaaaaaa.png',
+                node_title: 'Reference 1',
+              },
+            ],
+            audios: [],
+            music: null,
+            only: null,
+            placements: [
+              {
+                what: 'Prompt',
+                node_id: '2',
+                node_title: 'Positive',
+                input: 'text',
+                value: sent.prompt,
+                empty: null,
+              },
+              {
+                what: 'Picture 2',
+                node_id: '7',
+                node_title: 'Reference 2',
+                input: 'image',
+                value: null,
+                empty: 'removed',
+              },
+            ],
+            graph: { '2': { class_type: 'CLIPTextEncode', inputs: { text: sent.prompt } } },
+            graph_source: 'sent',
+          });
+        if (path === '/api/pods') return Response.json([pod('p1', 'Pod 1')]);
+        if (path === '/api/projects') return Response.json([]);
+        if (path === '/api/queue/counts')
+          return Response.json({ held: 0, waiting: 0, sending: 0, done: 1, failed: 0, lost: 0 });
+        if (path === '/api/health')
+          return Response.json({
+            ok: true,
+            service: 's',
+            version: '0',
+            uptime_s: 1,
+            pods: { total: 1, working: 1 },
+          });
+        return Response.json({ detail: 'Not found' }, { status: 404 });
+      }),
+    );
+    const router = createRouter({
+      routeTree: makeRouter().routeTree,
+      history: createMemoryHistory({ initialEntries: ['/render?view=queue&group=done'] }),
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'See what S1-C6, Rain through the grate sends' }),
+    );
+    const panel = await screen.findByRole('region', {
+      name: 'Details of S1-C6, Rain through the grate',
+    });
+    expect(panel).toHaveTextContent('Kai looks up as rain falls through the grate.');
+    expect(panel).toHaveTextContent('Prompt (57 characters)');
+    expect(panel).toHaveTextContent('cp_1');
+    expect(screen.getByAltText('Picture 1, Kai.png')).toBeInTheDocument();
+    expect(panel).toHaveTextContent('= <Subject 1>');
+    expect(panel).toHaveTextContent('Into Reference 1');
+    expect(panel).toHaveTextContent('The prompt above');
+    expect(panel).toHaveTextContent('Nothing to put here, so this node was taken out');
+    expect(panel).toHaveTextContent('ComfyUI workflow sent to the pod');
+
+    fireEvent.click(screen.getByRole('button', { name: /Hide what S1-C6/ }));
+    expect(screen.queryByRole('region', { name: /Details of/ })).not.toBeInTheDocument();
+  });
 });

@@ -310,4 +310,7 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE asset_builds ADD COLUMN hold_views INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE asset_builds ADD COLUMN edit_from_current INTEGER NOT NULL DEFAULT 1;
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN sent_graph TEXT;
+  `,
 ];

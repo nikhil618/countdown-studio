@@ -71,6 +71,7 @@ import {
   useVersion,
 } from '../store/workflows.js';
 import { queueGroups } from '../store/queue.js';
+import { jobDetails } from '../store/jobdetails.js';
 
 const Id = z.object({ id: z.string() });
 
@@ -198,6 +199,8 @@ export async function renderRoutes(
     return queueCounts(db, q.type);
   });
   app.get('/jobs/:id', async (req) => getJob(db, parse(Id, req.params).id));
+  /** What the job sends to its pod: prompt, files, where each value goes, the workflow. */
+  app.get('/jobs/:id/details', async (req) => jobDetails(db, parse(Id, req.params).id));
   app.get('/queue/groups', async () => queueGroups(db));
   app.patch('/jobs/:id', async (req) =>
     patchJob(db, parse(Id, req.params).id, parse(PatchJobBody, req.body).note),

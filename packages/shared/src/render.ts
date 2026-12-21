@@ -367,6 +367,56 @@ export const Job = z.object({
 });
 export type Job = z.infer<typeof Job>;
 
+/** One studio value and the workflow input it was written into. */
+export const JobPlacement = z.object({
+  /** What the studio wrote: Prompt, Seed, Width, Picture 2 and so on. */
+  what: z.string(),
+  node_id: z.string(),
+  node_title: z.string(),
+  input: z.string(),
+  /** The value written, or null when the slot's node was taken out (nothing to fill it). */
+  value: z.unknown(),
+  /** For an empty picture or audio slot: its node was removed, or the blank picture went in. */
+  empty: z.enum(['removed', 'blank']).nullable(),
+});
+export type JobPlacement = z.infer<typeof JobPlacement>;
+
+/** A file the job sends to the pod, in slot order. */
+export const JobSentFile = z.object({
+  slot: z.number().int(),
+  sha256: z.string(),
+  filename: z.string(),
+  mime: z.string(),
+  url: z.string(),
+  /** Its name on the pod, when it went there (or the name it will get). */
+  pod_filename: z.string().nullable(),
+  /** The workflow's loader it fills; null when the workflow has fewer slots than files. */
+  node_title: z.string().nullable(),
+});
+export type JobSentFile = z.infer<typeof JobSentFile>;
+
+/** Everything a job sends to its pod, for checking a prompt or a render. */
+export const JobDetails = z.object({
+  job: Job,
+  /** The ComfyUI prompt id the pod gave it, once it was sent. */
+  comfy_prompt_id: z.string().nullable(),
+  pictures: z.array(JobSentFile),
+  audios: z.array(JobSentFile),
+  /** Music jobs: the track name, lyrics and length. */
+  music: z.object({ name: z.string(), lyrics: z.string(), duration_s: z.number() }).nullable(),
+  /** Only these named outputs of the workflow are kept. */
+  only: z.array(z.string()).nullable(),
+  placements: z.array(JobPlacement),
+  /** The ComfyUI workflow (API format) with the studio's values in it. */
+  graph: z.record(z.string(), z.unknown()),
+  /**
+   * sent: exactly what went to the pod. rebuilt: made again from the job's saved values, because
+   * the job hasn't gone out yet or went out before the studio kept copies.
+   */
+  graph_source: z.enum(['sent', 'rebuilt']),
+});
+export type JobDetails = z.infer<typeof JobDetails>;
+
 /** The Queue's filters: which statuses each one covers. */
 export const JobGroup = z.enum(['held', 'waiting', 'sending', 'done', 'failed']);
 export type JobGroup = z.infer<typeof JobGroup>;
