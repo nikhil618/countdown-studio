@@ -115,18 +115,19 @@ export class Dispatcher {
 
   /**
    * After a restart: uploads that never reached the pod go back to the queue; jobs the pod
-   * accepted (lost ones too) are polled again, and the pod's answer decides what happens next.
+   * accepted are polled again, and the pod's answer decides what happens next. Lost ones stay
+   * lost, already reported: markPodUp polls them again once their pod answers.
    */
   recover() {
     const rows = this.db
       .select()
       .from(jobs)
-      .where(inArray(jobs.status, ['uploading', 'running', 'downloading', 'lost']))
+      .where(inArray(jobs.status, ['uploading', 'running', 'downloading']))
       .all();
     for (const r of rows) {
       if (r.comfyPromptId && r.podId) {
         this.db.update(jobs).set({ status: 'running' }).where(eq(jobs.id, r.id)).run();
-      } else if (r.status !== 'lost') {
+      } else {
         this.requeue(r.id);
       }
     }

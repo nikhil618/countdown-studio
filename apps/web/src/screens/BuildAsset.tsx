@@ -8,7 +8,7 @@ import {
   type BuildKind,
   type BuildPicture,
 } from '@studio/shared';
-import { api } from '../api';
+import { ApiError, api } from '../api';
 import { useCurrent } from '../state';
 import type { BuildSearch } from '../router';
 import { DebugPrompts } from '../components/DebugPrompts';
@@ -90,6 +90,8 @@ export function BuildAssetScreen() {
     queryFn: () => api.build(buildId!),
     enabled: !!buildId,
     refetchInterval: (q) => (making(q.state.data) ? 2000 : false),
+    // A deleted build won't come back, so don't keep asking for it.
+    retry: (n, e) => !isGone(e) && n < 3,
   });
   // The build goes in the address, so Back, refresh and links all come back to this chat.
   const show = (id: string, replace = true) =>
@@ -131,13 +133,25 @@ export function BuildAssetScreen() {
   });
   // With no build in the address, reopen where they left off instead of starting over.
   const started = useRef(false);
+  // A link to a build that was deleted: drop it from the address and carry on as if none was named.
+  const gone = useRef(new Set<string>());
+  const buildGone = isGone(build.error);
+  useEffect(() => {
+    if (!buildId || !buildGone) return;
+    gone.current.add(buildId);
+    started.current = false;
+    void navigate({ to: '/library/build', search: { ...ask, build: undefined }, replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buildId, buildGone]);
   useEffect(() => {
     if (buildId || started.current || !recent.isFetched || (pid && !chats.isFetched)) return;
     started.current = true;
     const archived = new Set(
       (chats.data?.conversations ?? []).filter((c) => c.archived).map((c) => c.build_id),
     );
-    const open = (recent.data ?? []).filter((x) => !x.saved_asset_id && !archived.has(x.id));
+    const open = (recent.data ?? []).filter(
+      (x) => !x.saved_asset_id && !archived.has(x.id) && !gone.current.has(x.id),
+    );
     if (ask.edit) {
       // Redo from the Library: carry on an unfinished redo of the same kind, else start one.
       const fromCurrent = !ask.scratch;
@@ -188,6 +202,8 @@ export function BuildAssetScreen() {
     </main>
   );
 }
+
+const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 const making = (b?: AssetBuild) =>
   !!b &&
