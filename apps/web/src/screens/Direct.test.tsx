@@ -92,7 +92,7 @@ const llm = {
   key_set: true,
 };
 
-function mount(hist: unknown = history, film?: unknown) {
+function mount(hist: unknown = history, film?: unknown, project = detail) {
   const calls: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -100,6 +100,10 @@ function mount(hist: unknown = history, film?: unknown) {
       const path = url.split('?')[0]!;
       calls.push(`${init?.method ?? 'GET'} ${path}`);
       if (path.includes('/chat/')) asked.push(url);
+      if (init?.method === 'DELETE') {
+        project = { ...project, shots: project.shots.filter((s) => !path.endsWith(s.id)) };
+        return new Response(null, { status: 204 });
+      }
       const routes: Record<string, unknown> = {
         '/api/health': {
           ok: true,
@@ -108,7 +112,7 @@ function mount(hist: unknown = history, film?: unknown) {
           uptime_s: 1,
           pods: { total: 0, working: 0 },
         },
-        '/api/projects/prj_1': detail,
+        '/api/projects/prj_1': project,
         // Without a shot in the address, it is the Whole film chat.
         '/api/projects/prj_1/chat/history': url.includes('shot_id=') ? hist : (film ?? hist),
         '/api/projects/prj_1/chat/fresh': { cleared: 1 },
@@ -248,6 +252,33 @@ describe('Shot chats', () => {
     mount({ ...talk('Hi'), busy_in: 'Whole film' });
     expect(await screen.findByText(/answering in Whole film/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+});
+
+describe('Delete a shot', () => {
+  const second = { ...shot, id: 'shot_2', code: 'S1-C2', position: 1, title: 'The grab' };
+
+  it('asks first, then deletes it and shows the next one', async () => {
+    const calls = mount(history, undefined, { ...detail, shots: [shot, second] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete S1-C1' }));
+    expect(screen.getByText(/get new numbers/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls).not.toContain('DELETE /api/shots/shot_1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete S1-C1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete shot' }));
+    expect(await screen.findByRole('heading', { name: 'The grab' })).toBeInTheDocument();
+    expect(calls).toContain('DELETE /api/shots/shot_1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('leaves the empty storyboard when the last shot goes', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete S1-C1' }));
+    expect(screen.queryByText(/get new numbers/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete shot' }));
+    expect(await screen.findByText(/No shots yet/)).toBeInTheDocument();
   });
 });
 

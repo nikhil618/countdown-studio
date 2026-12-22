@@ -20,6 +20,7 @@ import { api, streamChat } from '../api';
 import { useCurrent } from '../state';
 import { ChatResizer } from '../components/ChatResizer';
 import { Markdown } from '../components/Markdown';
+import { DeleteShotDialog } from '../components/DeleteShotDialog';
 import { DebugPrompts } from '../components/DebugPrompts';
 import {
   AttachButton,
@@ -775,6 +776,7 @@ function ShotPane({
   const i = detail.shots.findIndex((s) => s.id === shot.id);
   const [desc, setDesc] = useState(shot.description);
   const [picking, setPicking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const takes = useQuery({ queryKey: ['takes', shot.id], queryFn: () => api.takes(shot.id) });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['project', pid] });
@@ -852,8 +854,25 @@ function ShotPane({
             >
               ›
             </button>
+            <button
+              type="button"
+              aria-label={`Delete ${shot.code}`}
+              onClick={() => setDeleting(true)}
+              className={`${btnLink} text-warn!`}
+            >
+              Delete
+            </button>
           </div>
         </div>
+        {deleting && (
+          <DeleteShotDialog
+            detail={detail}
+            shot={shot}
+            takes={takes.data?.length ?? 0}
+            onPick={onPick}
+            onClose={() => setDeleting(false)}
+          />
+        )}
         <div className="relative aspect-video w-full max-w-[calc(38dvh*16/9)] overflow-hidden rounded-lg bg-[#262837]">
           {clip ? (
             <video

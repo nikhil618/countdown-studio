@@ -195,6 +195,56 @@ describe('problems', () => {
     expect((await problems()).items).toHaveLength(0);
   });
 
+  it('deletes a shot with its takes, waiting renders and problems, but not off a pod', async () => {
+    const { shot, project } = await setup();
+    const other = Shot.parse(
+      (
+        await inject('POST', `/api/projects/${project.id}/shots`, {
+          request_id: 'r2',
+          shots: [{ part: 'Sewer', title: 'Hide', description: 'Kai hides.', duration_s: 5 }],
+        })
+      ).json().shots[0],
+    );
+    const render = async (id: string) =>
+      Job.parse((await inject('POST', `/api/shots/${id}/submit`, {})).json());
+    const remove = () =>
+      inject('DELETE', `/api/shots/${shot.id}`, { expected_revision: shot.revision });
+
+    fake!.failNext = true;
+    const failed = await render(shot.id);
+    for (let i = 0; i < 5; i++) await round();
+    const take = await render(shot.id);
+    const kept = await render(other.id);
+    for (let i = 0; i < 8; i++) await round();
+    const status = async (id: string) => (await inject('GET', `/api/jobs/${id}`)).json().status;
+    expect([await status(take.id), await status(kept.id)]).toEqual(['succeeded', 'succeeded']);
+    expect((await problems()).items).toHaveLength(1);
+
+    fake!.pollsToFinish = 1000;
+    const onPod = await render(shot.id);
+    for (let i = 0; i < 3; i++) await round();
+    const busy = await remove();
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json().detail).toMatchObject({ code: 'SHOT_RENDERING', job_ids: [onPod.id] });
+    await inject('POST', `/api/jobs/${onPod.id}/cancel`, {});
+
+    // With its pod away, the next render waits.
+    fake!.down = true;
+    await app.dispatcher.pingAll();
+    const waiting = await render(shot.id);
+    await round();
+    expect(await status(waiting.id)).toBe('queued');
+    expect((await remove()).statusCode).toBe(204);
+    for (const j of [failed, take, onPod, waiting])
+      expect((await inject('GET', `/api/jobs/${j.id}`)).statusCode).toBe(404);
+    expect((await problems()).items.map((p) => p.kind)).toEqual(['pod_down']);
+    expect(await status(kept.id)).toBe('succeeded');
+    const left = ProjectDetail.parse((await inject('GET', `/api/projects/${project.id}`)).json());
+    expect(left.shots.map((s) => [s.id, s.code])).toEqual([[other.id, 'S1-C1']]);
+    // Nothing is left for a pod to pick up.
+    await round();
+  });
+
   it('answers an unexpected error with a reference to the log', async () => {
     app = await makeApp();
     app.get('/api/boom', async () => {

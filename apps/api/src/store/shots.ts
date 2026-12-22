@@ -9,12 +9,14 @@ import type {
   ShotStaging,
   ShotStatus,
 } from '@studio/shared';
-import { repairPrompt, type PromptRepair } from '@studio/shared';
+import { ON_POD_STATUSES, repairPrompt, type PromptRepair } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import {
   assets,
   assetVersions,
   idempotency,
+  jobs,
+  problems,
   projectAssets,
   projects,
   shotRefs,
@@ -22,7 +24,9 @@ import {
 } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
+import { isAnswering } from '../llm/director.js';
 import { codesFor } from './codes.js';
+import { deleteConversation, directorKey } from './conversations.js';
 import { fileUrl } from './library.js';
 import { touch } from './projects.js';
 
@@ -274,10 +278,38 @@ export function setStaging(db: Db, id: string, staging: ShotStaging): Shot {
   return getShot(db, id);
 }
 
+/**
+ * Deletes a shot for good, with its takes, its waiting renders, its own chat and its problems.
+ * Clip files stay in the blob store. Refused while the Director is answering (it may be working
+ * on this shot) or a render is on a pod.
+ */
 export function deleteShot(db: Db, id: string, expectedRevision: number) {
+  const r = shotRow(db, id);
+  checkRevision(r, expectedRevision);
+  if (isAnswering(r.projectId)) {
+    throw conflict({
+      code: 'CHAT_BUSY',
+      message: 'The Director is still answering. Stop it or wait, then delete.',
+    });
+  }
+  const onPod = db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.shotId, id), inArray(jobs.status, ON_POD_STATUSES)))
+    .all();
+  if (onPod.length) {
+    throw conflict({
+      code: 'SHOT_RENDERING',
+      message: `${onPod.length} render${onPod.length === 1 ? ' is' : 's are'} still on a pod. Stop ${onPod.length === 1 ? 'it' : 'them'} in the Queue or wait for ${onPod.length === 1 ? 'it' : 'them'} to finish, then delete.`,
+      job_ids: onPod.map((j) => j.id),
+    });
+  }
+  const key = directorKey(r.projectId, id);
   db.transaction((tx) => {
-    const r = shotRow(tx as unknown as Db, id);
-    checkRevision(r, expectedRevision);
+    // Its chat takes its suggestions, star and debug rows along.
+    deleteConversation(tx as unknown as Db, key);
+    tx.delete(jobs).where(eq(jobs.shotId, id)).run();
+    tx.delete(problems).where(eq(problems.shotId, id)).run();
     tx.delete(shots).where(eq(shots.id, id)).run();
     writeOrder(tx as unknown as Db, orderedIds(tx as unknown as Db, r.projectId));
     touch(tx as unknown as Db, r.projectId);
