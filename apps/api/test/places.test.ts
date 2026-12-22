@@ -2,18 +2,20 @@ import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { ProjectDetail, wrongPlaces } from '@studio/shared';
+import { ChatHistory, ProjectDetail, wrongPlaces } from '@studio/shared';
 import { openDb } from '../src/db/index.js';
 import { BlobStore } from '../src/lib/blobs.js';
 import { ensureBlob, importAsset } from '../src/store/library.js';
 import { checkShotPrompt } from '../src/store/promptguide.js';
 import { getShot, patchShot } from '../src/store/shots.js';
+import { setRetryWaits } from '../src/llm/places.js';
 import { fakeLlm } from './fake-llm.js';
 import { makeApp } from './helpers.js';
 
 let app: FastifyInstance | undefined;
+beforeAll(() => setRetryWaits([1, 1]));
 afterEach(async () => {
   await app?.close();
   app = undefined;
@@ -24,7 +26,9 @@ const PLAN = {
   action_in: 'on the street, above the grate',
   camera_in: 'in the sewer, looking up',
   camera_sees: 'the grate from below, with the night sky above',
+  place_name: 'Street Grate From Below',
 };
+const VIEW = 'The grate from below, with the night sky and a street lamp above.';
 const SHOWS = 'A brick sewer tunnel at eye level, looking along it.';
 const PROMPT = { action: 'Kai walks.', camera: 'c', look: 'l', sound: 's', negative: 'n' };
 
@@ -73,6 +77,7 @@ async function studio(steps: [string, unknown][], judge: () => string) {
 }
 const verdict = (fits: boolean) => () =>
   JSON.stringify({
+    view: VIEW,
     places: [{ number: 1, shows: SHOWS, fits, why: 'It looks along the tunnel.' }],
   });
 const refs = { shot: 'S1-C1', pictures: ['Sewer Tunnel'], reason: 'The place' };
@@ -91,7 +96,7 @@ describe('places', () => {
     expect(all[1]).toContain('Call plan_shot for S1-C1 first');
     // The model is shown the picture itself.
     expect(all[2]).toContain('"type":"image"');
-    expect(all[3]).toContain('call request_assets for a new one');
+    expect(all[3]).toContain('button to build Street Grate From Below');
     expect(all[4]).toContain('Sewer Tunnel does not fit. It looks along the tunnel.');
     expect(s.db.$client.prepare('SELECT count(*) n FROM proposals').get()).toEqual({ n: 0 });
     // The Director now knows what the picture shows.
@@ -141,5 +146,59 @@ describe('places', () => {
     expect(all[2]).toContain('could not be compared');
     expect(last).toContain('Proposed ');
     expect(s.shot().staging).toMatchObject({ action_in: PLAN.action_in, places: null });
+  });
+
+  /** The chat that went wrong: Sewer Tunnel already on the shot, then plan and write. */
+  const replay = async (judge: () => string) => {
+    const s = await studio(
+      [
+        ['get_shot', { shot: 'S1-C1' }],
+        ['plan_shot', PLAN],
+        ['write_prompt', { shot: 'S1-C1' }],
+      ],
+      judge,
+    );
+    s.db.$client
+      .prepare(
+        "INSERT INTO shot_refs (shot_id, position, asset_id, role) VALUES (?, 0, ?, 'picture')",
+      )
+      .run(s.shot().id, s.assetId);
+    const { last } = await s.chat();
+    const h = ChatHistory.parse(
+      (
+        await app!.inject({
+          method: 'GET',
+          url: `/api/projects/${s.shot().project_id}/chat/history`,
+        })
+      ).json(),
+    );
+    return { ...s, last, steps: h.turns[0]!.steps };
+  };
+  const busy = () => {
+    throw Object.assign(new Error('Overloaded'), { status: 529 });
+  };
+
+  it('tries again when the model is busy, offers the build and holds the prompt', async () => {
+    let n = 0;
+    const s = await replay(() => (n++ ? verdict(false)() : busy()));
+    expect(s.steps.map((x) => x.ok)).toEqual([true, true, false]);
+    expect(s.steps[1]!.needs).toEqual([
+      {
+        name: 'Street Grate From Below',
+        kind: 'scene',
+        description: `${VIEW} Seen from this camera: in the sewer, looking up. No people.`,
+        shots: ['S1-C1'],
+      },
+    ]);
+    expect(s.last).toContain('S1-C1 still has Sewer Tunnel');
+    expect(s.shot().prompt_sections).toBeNull();
+    expect(s.shot().staging?.camera_sees).toBe(VIEW);
+  });
+
+  it('stops when the model stays busy', async () => {
+    const s = await replay(busy);
+    expect(s.steps.map((x) => x.ok)).toEqual([true, false, false]);
+    expect(s.shot().staging).toBeNull();
+    expect(s.shot().prompt_sections).toBeNull();
   });
 });

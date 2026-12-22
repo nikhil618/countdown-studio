@@ -20,7 +20,7 @@ import { systemPrompt } from '../store/prompts.js';
 import { projectPlaces } from '../store/places.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
-import { planShot } from './places.js';
+import { PlacesBusy, planShot } from './places.js';
 import { createProposal, type NewProposal } from './proposals.js';
 
 /** What a tool needs from the turn it runs in. */
@@ -121,7 +121,7 @@ function placeAdvice(s: Shot): string {
   return [
     fit.length
       ? `Use this place: ${fit.join(' or ')}.`
-      : `No place in the project shows what the camera sees. Leave the place out and call request_assets for a new one, under its own name, that shows: ${st.camera_sees}`,
+      : `No place in the project shows what the camera sees, so a new one has to be built that shows: ${st.camera_sees}`,
     ...not,
   ].join(' ');
 }
@@ -365,20 +365,54 @@ export const TOOLS = [
         .min(1)
         .max(600)
         .describe(
-          'The surroundings in the frame, without the characters, like "the grate from below, with the night sky and a street lamp above"',
+          'Only the surroundings in front of the lens, without the characters. A camera in a sewer looking up sees "the grate from below, with the night sky and a street lamp above", not the tunnel walls or water around it',
         ),
+      place_name: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .describe('A short name for a place showing that view, like "Street Grate From Below"'),
     }),
     run: async (env, i) => {
       const s = findShot(env.db, env.projectId, i.shot);
       const { action_in, camera_in, camera_sees } = i;
-      const planned = await planShot(env, s, { action_in, camera_in, camera_sees });
+      let planned: Shot;
+      try {
+        planned = await planShot(env, s, { action_in, camera_in, camera_sees });
+      } catch (e) {
+        if (!(e instanceof PlacesBusy)) throw e;
+        throw new ToolError(
+          `The model was too busy to compare the place pictures with ${s.code}, so it is not planned. Don't pick refs or write its prompt now. Tell the filmmaker to ask again in a few minutes.`,
+        );
+      }
       env.onShotsChanged();
       const wrong = wrongPlaces(planned).map((p) => p.name);
+      // The build button comes from here, so it never depends on a second tool call.
+      const st = planned.staging!;
+      const taken = projectAssetList(env.db, env.projectId).some(
+        (a) => a.name.trim().toLowerCase() === i.place_name.toLowerCase(),
+      );
+      const needs: AssetNeed[] =
+        st.places && !st.places.some((p) => p.fits)
+          ? [
+              {
+                name: taken ? `${i.place_name} (${s.code} view)` : i.place_name,
+                kind: 'scene',
+                description: `${st.camera_sees} Seen from this camera: ${st.camera_in}. No people.`,
+                shots: [s.code],
+              },
+            ]
+          : [];
       return {
         result:
           `Planned ${s.code}. ${placeAdvice(planned)}` +
+          (needs.length
+            ? ` The filmmaker now sees a button to build ${needs[0]!.name}. Don't write the prompt until it is built.`
+            : '') +
           (wrong.length ? ` The shot has ${wrong.join(', ')} now: suggest refs without it.` : ''),
         label: `Planned where ${s.code} happens`,
+        ...(needs.length && { needs }),
       };
     },
   }),
@@ -434,10 +468,19 @@ export const TOOLS = [
     input: z.object({
       shot: ShotCode,
       notes: z.string().max(4000).default('').describe('Anything the writer should stress'),
+      keep_place: z
+        .boolean()
+        .default(false)
+        .describe('Only when the filmmaker asked to keep a place picture that does not fit'),
     }),
     run: async (env, i) => {
       const s = findShot(env.db, env.projectId, i.shot);
       if (!s.staging) throw needsPlan(s);
+      const wrong = wrongPlaces(s).map((p) => p.name);
+      if (wrong.length && !i.keep_place)
+        throw new ToolError(
+          `${s.code} still has ${wrong.join(', ')}, which doesn't show what its camera sees. Suggest refs without it with set_refs, and write the prompt after the filmmaker accepts. ${placeAdvice(s)}`,
+        );
       const written = await writePromptSections(env, s, i.notes);
       const sections = written.sections;
       const chars = joinPromptSections(sections).length;

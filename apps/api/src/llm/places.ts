@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import type { Attachment, Shot, ShotStaging } from '@studio/shared';
@@ -9,7 +10,21 @@ import { callModel, textOf, type CallContext } from './call.js';
 /** Most place pictures looked at in one call. Ones already described go as text. */
 const MAX_LOOKS = 8;
 
+/** Waits before trying again when the model is busy. */
+let retryWaits = [4_000, 12_000];
+export const setRetryWaits = (ms: number[]) => (retryWaits = ms);
+
+/** The model stayed busy, so the pictures were never compared and nothing was saved. */
+export class PlacesBusy extends Error {}
+
+const isBusy = (e: unknown) =>
+  [429, 500, 502, 503, 504, 529].includes((e as { status?: number })?.status ?? 0) ||
+  ['APIConnectionError', 'APIConnectionTimeoutError'].includes((e as Error)?.name) ||
+  // OpenRouter can report a busy provider in the middle of a stream, with no status.
+  /overloaded|rate.?limit/i.test((e as Error)?.message ?? '');
+
 const Verdicts = z.object({
+  view: z.string(),
   places: z.array(
     z.object({ number: z.number().int(), shows: z.string(), fits: z.boolean(), why: z.string() }),
   ),
@@ -17,14 +32,17 @@ const Verdicts = z.object({
 
 const SYSTEM = `You check location pictures for an animated film. A location picture given to the video model becomes the background of the clip, seen from the picture's own viewpoint.
 
-For each numbered place:
+First write view: one sentence on the surroundings the camera can really see, without the characters. Start from what the shot says, and leave out anything behind or below the camera. A camera in a sewer looking up through a grate sees the grate, the sky and the street above, not the tunnel or its water.
+
+Then for each numbered place:
 - shows: one sentence on what is in the picture and where it is seen from, like "A brick sewer tunnel at eye level, looking along it to a far opening." If the place comes with a description instead of a picture, repeat the description.
-- fits: true only if the picture could be the background of this shot: the same surroundings the camera sees, from a similar direction. A picture of the room the camera stands in does not fit when the camera points out of it.
+- fits: true only if the picture could be the background of this shot: the same surroundings as in view, from a similar direction. A picture of the room the camera stands in does not fit when the camera points out of it.
 - why: one short, plain sentence.`;
 
 /**
  * Compares every place picture in the project with what the shot's camera sees, and saves the
- * plan on the shot. If the model can't do it, the plan is saved without a verdict.
+ * plan on the shot. A busy model is tried again, then throws PlacesBusy. If it answers but can't
+ * do it (no picture input, say), the plan is saved without a verdict.
  */
 export async function planShot(
   env: {
@@ -57,9 +75,8 @@ export async function planShot(
     ]),
   ] as unknown as Anthropic.Beta.Messages.BetaContentBlockParam[];
 
-  let places: ShotStaging['places'] = null;
-  try {
-    const msg = await callModel(
+  const ask = () =>
+    callModel(
       { ...env.call, purpose: 'director', promptVersion: 0, shotId: shot.id },
       {
         max_tokens: 8000,
@@ -68,16 +85,31 @@ export async function planShot(
         output_config: { format: { type: 'json_schema', schema } },
       },
     );
-    const got = Verdicts.parse(JSON.parse(textOf(msg))).places;
+  const { signal } = env.call;
+  let places: ShotStaging['places'] = null;
+  let camera_sees = plan.camera_sees;
+  try {
+    let msg: Awaited<ReturnType<typeof ask>> | undefined;
+    for (let n = 0; !msg; n++) {
+      try {
+        msg = await ask();
+      } catch (e) {
+        if (signal?.aborted || !isBusy(e)) throw e;
+        if (n >= retryWaits.length) throw new PlacesBusy();
+        await sleep(retryWaits[n], undefined, { signal });
+      }
+    }
+    const answer = Verdicts.parse(JSON.parse(textOf(msg)));
+    if (answer.view.trim()) camera_sees = answer.view.trim();
     places = all.flatMap((p, i) => {
-      const v = got.find((x) => x.number === i + 1);
+      const v = answer.places.find((x) => x.number === i + 1);
       if (!v) return [];
       if (!p.shows && v.shows.trim()) savePlaceShows(db, p.asset_id, p.version, v.shows.trim());
       const { asset_id, version, name } = p;
       return [{ asset_id, version, name, fits: v.fits, why: v.why.trim() }];
     });
   } catch (e) {
-    if (env.call.signal?.aborted) throw e;
+    if (signal?.aborted || e instanceof PlacesBusy) throw e;
   }
-  return setStaging(db, shot.id, { ...plan, places });
+  return setStaging(db, shot.id, { ...plan, camera_sees, places });
 }

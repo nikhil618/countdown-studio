@@ -320,4 +320,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE shots ADD COLUMN staging TEXT;
   ALTER TABLE asset_versions ADD COLUMN shows TEXT;
   `,
+  // Plans saved while the model was busy never compared the places, so they are made again.
+  `
+  UPDATE shots SET staging = NULL WHERE staging IS NOT NULL AND json_extract(staging, '$.places') IS NULL;
+  `,
 ];
