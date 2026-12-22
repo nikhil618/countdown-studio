@@ -27,7 +27,6 @@ const base: Conversation = {
   starred: false,
   tags: ['hero'],
   archived: false,
-  shots: [],
 };
 
 describe('Chats filters', () => {
@@ -85,7 +84,7 @@ describe('Build queue tab', () => {
 });
 
 describe('Chats groups', () => {
-  it('shows the Director chat once and every build together as the Library', () => {
+  it('puts every Director chat in one group and every build in the Library', () => {
     const builds = ['b1', 'b2', 'b3', 'b4'].map((id, i) => ({
       ...base,
       key: `build:${id}`,
@@ -99,10 +98,11 @@ describe('Chats groups', () => {
       kind: 'director' as const,
       last_at: '2026-12-19T09:00:00Z',
     };
-    const g = groupsOf([...builds, director]);
+    const shot = { ...director, key: 'director:prj_1:shot_1', last_at: '2026-12-19T08:00:00Z' };
+    const g = groupsOf([...builds, director, shot]);
     expect(g.map((x) => [x.type, x.items.length])).toEqual([
       ['library', 4],
-      ['director', 1],
+      ['director', 2],
     ]);
     expect(groupsOf([director]).map((x) => x.type)).toEqual(['director']);
   });

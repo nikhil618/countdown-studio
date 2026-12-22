@@ -93,6 +93,7 @@ export const LlmTestResult = z.object({ ok: z.boolean(), message: z.string(), mo
 
 export const PromptPurpose = z.enum([
   'director',
+  'director_shot',
   'shot_prompt',
   'asset_character',
   'asset_scene',
@@ -239,6 +240,10 @@ export type ChatTurn = z.infer<typeof ChatTurn>;
 export const ChatHistory = z.object({
   turns: z.array(ChatTurn),
   running: z.boolean(),
+  /** The Director is answering in another of the project's chats: a shot's code, or "Whole film". */
+  busy_in: z.string().nullable().default(null),
+  /** The last turn before "Start fresh": the Director no longer sees it or anything older. */
+  fresh_after: z.string().nullable().default(null),
   tokens: z.object({ input: z.number(), output: z.number() }),
 });
 export type ChatHistory = z.infer<typeof ChatHistory>;
@@ -247,8 +252,13 @@ export const ChatBody = z.object({
   text: z.string().trim().min(1).max(50_000),
   /** The shot on screen, if any. */
   shot_id: z.string().optional(),
+  /** Which chat it goes to: the Whole film chat, or the chat of the shot on screen. */
+  chat: z.enum(['film', 'shot']).default('film'),
   attachments: z.array(Attachment).max(MAX_ATTACHMENTS).default([]),
 });
+
+/** Names one of the project's Director chats: a shot's own, or with no shot, Whole film. */
+export const ChatScope = z.object({ shot_id: z.string().min(1).optional() });
 
 /** Server-sent events from POST /projects/:id/chat/stream. */
 export type ChatEvent =
@@ -458,7 +468,10 @@ export type ConversationStatus = z.infer<typeof ConversationStatus>;
 
 /** One conversation in a project: an asset build, or the project's Director chat. */
 export const Conversation = z.object({
-  /** `build:<id>`, or `director:<project id>` for the project's one Director chat. */
+  /**
+   * `build:<id>`, `director:<project id>` for the Whole film chat, or
+   * `director:<project id>:<shot id>` for one shot's chat.
+   */
   key: z.string(),
   type: z.enum(['build', 'director']),
   /** The build's kind, or `director`. */
@@ -466,6 +479,7 @@ export const Conversation = z.object({
   title: z.string(),
   project_id: z.string().nullable(),
   build_id: z.string().nullable(),
+  /** Set on a shot's own Director chat. */
   shot_id: z.string().nullable(),
   /** The newest turn in it, for Direct to scroll to. */
   turn_id: z.string().nullable(),
@@ -489,20 +503,6 @@ export const Conversation = z.object({
   starred: z.boolean(),
   tags: z.array(z.string()),
   archived: z.boolean(),
-  /** The Director chat: each shot it talked about, with where that shot stands. */
-  shots: z
-    .array(
-      z.object({
-        shot_id: z.string().nullable(),
-        title: z.string(),
-        turn_id: z.string(),
-        status: ConversationStatus,
-        status_text: z.string(),
-        pending: z.number().int(),
-        done: z.number().int(),
-      }),
-    )
-    .default([]),
 });
 export type Conversation = z.infer<typeof Conversation>;
 

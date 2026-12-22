@@ -203,6 +203,10 @@ the automatic retry on a declined request.
 2. Open **Direct** and talk to the Director: "Break the story into shots", "Write the prompt
    for S1-C1". Shots it adds go straight in. Changes to shots you already have come as
    suggestions with your version next to its version: **Accept change** or **Keep mine**.
+   Each shot has its own chat, which knows only that shot, its references and the shots on
+   either side. **Whole film** knows the story and every shot, and is where shots get added.
+   **Start fresh** makes the Director forget the open chat; what is saved on the shots stays.
+   A rule for every shot belongs in the project's look and tone, which every chat reads.
 3. Edit what happens and the references in the shot pane, then **Render this shot**.
    **Takes and prompt** compares takes, edits the six-part H3 prompt, and renders another
    take with a new or kept seed.

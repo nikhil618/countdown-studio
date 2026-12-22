@@ -304,7 +304,9 @@ export const chatMessages = sqliteTable(
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
     turnId: text('turn_id').notNull(),
-    /** user, assistant, or summary (a compacted stretch of older chat). */
+    /** The shot whose own chat this belongs to; null is the Whole film chat. */
+    chatShotId: text('chat_shot_id').references(() => shots.id, { onDelete: 'cascade' }),
+    /** user, assistant, note, steps, summary (a compacted stretch of older chat) or fresh. */
     role: text('role').notNull(),
     /** Anthropic content blocks, exactly as sent or received. */
     content: text('content', { mode: 'json' }).notNull().$type<unknown[]>(),

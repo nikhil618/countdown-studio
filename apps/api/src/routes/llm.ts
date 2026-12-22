@@ -11,6 +11,7 @@ import {
   AddViewBody,
   SaveBuildBody,
   ChatBody,
+  ChatScope,
   ShotAssistBody,
   WritePromptBody,
   type ChatEvent,
@@ -41,7 +42,9 @@ import {
   cancelTurn,
   compactChat,
   currentRun,
+  checkChat,
   isRunning,
+  startFresh,
   startTurn,
 } from '../llm/director.js';
 import {
@@ -62,7 +65,7 @@ import {
 import { analyzeStory, assistShot, writeShotPrompt } from '../llm/jobs.js';
 import { clearDebugCalls, listDebugCalls } from '../llm/call.js';
 import { acceptProposal, declineProposal } from '../llm/proposals.js';
-import { conflict } from '../lib/http.js';
+import { badRequest, conflict } from '../lib/http.js';
 import {
   activatePrompt,
   buildVars,
@@ -162,6 +165,13 @@ export async function llmRoutes(
 
   // ---------- Director chat ----------
 
+  // `?shot_id=` names a shot's own chat; without it, Whole film.
+  type ChatRequest = { params: unknown; query: unknown };
+  const chatOf = (req: ChatRequest) => {
+    const { id } = parse(ProjectId, req.params);
+    return [id, checkChat(db, id, parse(ChatScope, req.query).shot_id)] as const;
+  };
+
   /** Streams a run's events as server-sent events until its turn ends. */
   const pipe = (
     run: NonNullable<ReturnType<typeof currentRun>>,
@@ -198,27 +208,34 @@ export async function llmRoutes(
   app.post('/projects/:id/chat/stream', async (req, reply) => {
     const { id } = parse(ProjectId, req.params);
     const b = parse(ChatBody, req.body);
-    const run = startTurn(deps, id, b.text, b.shot_id, b.attachments);
+    if (b.chat === 'shot' && !b.shot_id)
+      throw badRequest('A shot chat needs the shot it is about.');
+    const run = startTurn(deps, id, b.text, {
+      chat: b.chat === 'shot' ? b.shot_id : null,
+      shotId: b.shot_id,
+      attachments: b.attachments,
+    });
     pipe(run, reply);
     return reply;
   });
   /** Reattaches to a running turn; 204 when nothing is running. */
   app.get('/projects/:id/chat/stream', async (req, reply) => {
-    const run = currentRun(parse(ProjectId, req.params).id);
+    const run = currentRun(...chatOf(req));
     if (!run) return reply.status(204).send();
     pipe(run, reply);
     return reply;
   });
-  app.get('/projects/:id/chat/history', async (req) =>
-    chatHistory(db, parse(ProjectId, req.params).id),
-  );
+  app.get('/projects/:id/chat/history', async (req) => chatHistory(db, ...chatOf(req)));
   app.post('/projects/:id/chat/cancel', async (req) => cancelTurn(parse(ProjectId, req.params).id));
-  app.post('/projects/:id/chat/compact', async (req) => {
-    const { id } = parse(ProjectId, req.params);
-    if (isRunning(id))
+  const idleChat = (req: ChatRequest) => {
+    const at = chatOf(req);
+    if (isRunning(...at))
       throw conflict({ code: 'CHAT_BUSY', message: 'Wait for the Director to finish.' });
-    return compactChat(deps, id);
-  });
+    return at;
+  };
+  app.post('/projects/:id/chat/compact', async (req) => compactChat(deps, ...idleChat(req)));
+  /** The Director stops seeing the chat so far; the messages stay on screen. */
+  app.post('/projects/:id/chat/fresh', async (req) => startFresh(db, ...idleChat(req)));
   app.post('/projects/:id/chat/proposals/:pid/accept', async (req) => {
     const p = parse(ProposalId, req.params);
     return acceptProposal(db, p.id, p.pid);

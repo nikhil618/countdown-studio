@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Attachment, ChatEvent, ChatHistory, ChatStep, ChatTurn } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { chatMessages, llmCalls, projects } from '../db/schema.js';
@@ -11,7 +11,7 @@ import { getShot } from '../store/shots.js';
 import { callModel, describeLlmError, textOf, type BetaMessage } from './call.js';
 import { listProposals, takeDecisions } from './proposals.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
-import { TOOL_PARAMS, runTool } from './tools.js';
+import { runTool, toolParams } from './tools.js';
 
 type Block = Anthropic.Beta.Messages.BetaContentBlockParam;
 type MessageParam = Anthropic.Beta.Messages.BetaMessageParam;
@@ -23,22 +23,31 @@ const MAX_TOKENS = 32_000;
 
 export type DirectorDeps = { db: Db; llm: ClientFactory; kick: () => void };
 
+/** One of a project's Director chats: a shot's own, or null for Whole film. */
+export type ChatId = string | null;
+
 type Run = {
   turnId: string;
+  chat: ChatId;
   abort: AbortController;
   events: ChatEvent[];
   listeners: Set<(e: ChatEvent) => void>;
   done: Promise<void>;
 };
+/** By project: the Director answers in one of its chats at a time. */
 const runs = new Map<string, Run>();
 
-export const isRunning = (projectId: string) => runs.has(projectId);
-export const currentRun = (projectId: string) => runs.get(projectId);
+export const currentRun = (projectId: string, chat: ChatId) => {
+  const r = runs.get(projectId);
+  return r?.chat === chat ? r : undefined;
+};
+export const isRunning = (projectId: string, chat: ChatId) => !!currentRun(projectId, chat);
 
 function save(
   db: Db,
   r: {
     projectId: string;
+    chat: ChatId;
     turnId: string;
     role: string;
     content: unknown[];
@@ -48,6 +57,7 @@ function save(
   db.insert(chatMessages)
     .values({
       projectId: r.projectId,
+      chatShotId: r.chat,
       turnId: r.turnId,
       role: r.role,
       content: r.content,
@@ -57,13 +67,14 @@ function save(
     .run();
 }
 
-const rows = (db: Db, projectId: string) =>
-  db
-    .select()
-    .from(chatMessages)
-    .where(eq(chatMessages.projectId, projectId))
-    .orderBy(asc(chatMessages.id))
-    .all();
+const inChat = (projectId: string, chat: ChatId) =>
+  and(
+    eq(chatMessages.projectId, projectId),
+    chat ? eq(chatMessages.chatShotId, chat) : isNull(chatMessages.chatShotId),
+  );
+
+const rows = (db: Db, projectId: string, chat: ChatId) =>
+  db.select().from(chatMessages).where(inChat(projectId, chat)).orderBy(asc(chatMessages.id)).all();
 
 /**
  * The message list for the API from the stored chat: summaries go in front of the next user
@@ -83,7 +94,7 @@ export function buildMessages(all: Row[]): MessageParam[] {
     }));
   for (const r of all.filter((x) => !x.archived)) {
     const content = r.content as Block[];
-    if (r.role === 'note' || r.role === 'steps') continue;
+    if (r.role === 'note' || r.role === 'steps' || r.role === 'fresh') continue;
     if (r.role === 'summary') {
       prefix.push(...content);
       continue;
@@ -125,9 +136,11 @@ export function startTurn(
   deps: DirectorDeps,
   projectId: string,
   text: string,
-  shotId?: string,
-  attachments: Attachment[] = [],
+  opts: { chat?: ChatId; shotId?: string; attachments?: Attachment[] } = {},
 ): Run {
+  const { chat = null, attachments = [] } = opts;
+  // A shot's chat is always about that shot, whatever is on screen.
+  const shotId = chat ?? opts.shotId;
   const { db } = deps;
   if (!db.select().from(projects).where(eq(projects.id, projectId)).get())
     throw notFound('Project');
@@ -140,6 +153,7 @@ export function startTurn(
   }
   const run: Run = {
     turnId: newId('turn'),
+    chat,
     abort: new AbortController(),
     events: [],
     listeners: new Set(),
@@ -168,11 +182,13 @@ async function runTurn(
 ) {
   const { db } = deps;
   const settings = getLlmSettings(db);
-  const decisions = takeDecisions(db, projectId);
-  const shotLine = shotId ? `[On screen: ${getShot(db, shotId).code}]\n` : '';
+  const { chat } = run;
+  const where = { projectId, chat, turnId: run.turnId };
+  const turnIds = new Set(rows(db, projectId, chat).map((r) => r.turnId));
+  const decisions = takeDecisions(db, projectId, turnIds);
+  const shotLine = shotId && !chat ? `[On screen: ${getShot(db, shotId).code}]\n` : '';
   save(db, {
-    projectId,
-    turnId: run.turnId,
+    ...where,
     role: 'user',
     content: [
       ...(decisions ? [{ type: 'text', text: decisions }] : []),
@@ -191,28 +207,29 @@ async function runTurn(
     turnId: run.turnId,
     signal: run.abort.signal,
   };
+  const purpose = chat ? 'director_shot' : 'director';
   let steps = 0;
   let lastInput = 0;
   let note: string | null = null;
   try {
     for (;;) {
-      const sys = systemPrompt(db, 'director', { projectId, shotId });
+      const sys = systemPrompt(db, purpose, { projectId, shotId });
       const out = steps >= settings.max_steps;
       let msg: BetaMessage;
       try {
         msg = await callModel(
           {
             ...call,
-            purpose: 'director',
+            purpose,
             promptVersion: sys.version,
             onText: (t) => emit({ type: 'text', text: t }),
           },
           {
             max_tokens: MAX_TOKENS,
             system: sys.text,
-            tools: TOOL_PARAMS,
+            tools: toolParams(!!chat),
             ...(out && { tool_choice: { type: 'none' } }),
-            messages: buildMessages(rows(db, projectId)),
+            messages: buildMessages(rows(db, projectId, chat)),
           },
         );
       } catch (e) {
@@ -238,8 +255,7 @@ async function runTurn(
         content = content.filter((b) => b.type !== 'tool_use');
         note = 'The reply was cut off.';
       }
-      if (content.length)
-        save(db, { projectId, turnId: run.turnId, role: 'assistant', content, shotId });
+      if (content.length) save(db, { ...where, role: 'assistant', content, shotId });
       if (msg.stop_reason !== 'tool_use') break;
 
       steps += 1;
@@ -273,6 +289,7 @@ async function runTurn(
               projectId,
               turnId: run.turnId,
               toolUseId: b.id,
+              onlyShotId: chat,
               call,
               kick: deps.kick,
               onProposal: (proposal) => emit({ type: 'proposal', proposal }),
@@ -299,8 +316,8 @@ async function runTurn(
           ...(!r.ok && { is_error: true }),
         });
       }
-      save(db, { projectId, turnId: run.turnId, role: 'user', content: results, shotId });
-      if (done.length) save(db, { projectId, turnId: run.turnId, role: 'steps', content: done });
+      save(db, { ...where, role: 'user', content: results, shotId });
+      if (done.length) save(db, { ...where, role: 'steps', content: done });
       if (run.abort.signal.aborted) {
         note = 'Stopped.';
         break;
@@ -309,14 +326,13 @@ async function runTurn(
   } finally {
     if (note)
       save(db, {
-        projectId,
-        turnId: run.turnId,
+        ...where,
         role: 'note',
         content: [{ type: 'text', text: note }],
       });
     emit({ type: 'done', note });
   }
-  if (lastInput > COMPACT_AT) await compactChat(deps, projectId).catch(() => {});
+  if (lastInput > COMPACT_AT) await compactChat(deps, projectId, chat).catch(() => {});
 }
 
 export function cancelTurn(projectId: string) {
@@ -329,21 +345,66 @@ export function cancelTurn(projectId: string) {
 
 const stepLabel = (b: { name: string }) => b.name.replaceAll('_', ' ');
 
-export function chatHistory(db: Db, projectId: string): ChatHistory {
+/** What a chat is called on screen: a shot's code, or Whole film. */
+const chatName = (db: Db, chat: ChatId) => {
+  if (!chat) return 'Whole film';
+  try {
+    return getShot(db, chat).code;
+  } catch {
+    return 'another chat'; // The shot was deleted while the Director was answering in it.
+  }
+};
+
+/** Checks a chat named in a request: its project exists, and its shot is in it. */
+export function checkChat(db: Db, projectId: string, shotId?: string): ChatId {
   if (!db.select().from(projects).where(eq(projects.id, projectId)).get())
     throw notFound('Project');
-  const all = rows(db, projectId);
+  if (shotId && getShot(db, shotId).project_id !== projectId) throw notFound('Shot');
+  return shotId ?? null;
+}
+
+/**
+ * Start fresh: the Director stops seeing the chat so far. The messages stay on screen, and the
+ * shots keep everything saved on them.
+ */
+export function startFresh(db: Db, projectId: string, chat: ChatId) {
+  const live = rows(db, projectId, chat).filter((r) => !r.archived);
+  if (!live.length) return { cleared: 0 };
+  // Decisions on suggestions it no longer remembers aren't news to it.
+  takeDecisions(db, projectId, new Set(live.map((r) => r.turnId)));
+  db.update(chatMessages).set({ archived: true }).where(inChat(projectId, chat)).run();
+  db.insert(chatMessages)
+    .values({
+      projectId,
+      chatShotId: chat,
+      turnId: 'fresh',
+      role: 'fresh',
+      content: [],
+      archived: true,
+      createdAt: now(),
+    })
+    .run();
+  return { cleared: new Set(live.map((r) => r.turnId)).size };
+}
+
+export function chatHistory(db: Db, projectId: string, chat: ChatId): ChatHistory {
+  if (!db.select().from(projects).where(eq(projects.id, projectId)).get())
+    throw notFound('Project');
+  const all = rows(db, projectId, chat);
   const props = listProposals(db, projectId);
   const turns = new Map<string, ChatTurn>();
   const labels = new Map<string, ChatStep>();
+  const shown = (r: Row) => !['summary', 'steps', 'fresh'].includes(r.role);
   let lastSummary = -1;
+  let freshAfter: string | null = null;
   all.forEach((r, i) => {
-    if (r.role === 'summary') lastSummary = i;
+    if (r.role === 'summary' || r.role === 'fresh') lastSummary = i;
+    if (r.role === 'fresh') freshAfter = all.slice(0, i).findLast(shown)?.turnId ?? null;
     if (r.role === 'steps')
       for (const st of r.content as (ChatStep & { id: string })[]) labels.set(st.id, st);
   });
   all.forEach((r, i) => {
-    if (r.role === 'summary' || r.role === 'steps') return;
+    if (!shown(r)) return;
     let t = turns.get(r.turnId);
     if (!t) {
       t = {
@@ -399,17 +460,24 @@ export function chatHistory(db: Db, projectId: string): ChatHistory {
       output: sql<number>`coalesce(sum(${llmCalls.outputTokens}), 0)`,
     })
     .from(llmCalls)
-    .where(eq(llmCalls.projectId, projectId))
+    .where(chat ? eq(llmCalls.shotId, chat) : eq(llmCalls.projectId, projectId))
     .get()!;
-  return { turns: [...turns.values()], running: runs.has(projectId), tokens };
+  const run = runs.get(projectId);
+  return {
+    turns: [...turns.values()],
+    running: run?.chat === chat,
+    busy_in: run && run.chat !== chat ? chatName(db, run.chat) : null,
+    fresh_after: freshAfter,
+    tokens,
+  };
 }
 
 // ---------- Compaction ----------
 
 /** Summarizes the chat so far; the model then sees the summary instead of the older turns. */
-export async function compactChat(deps: DirectorDeps, projectId: string) {
+export async function compactChat(deps: DirectorDeps, projectId: string, chat: ChatId) {
   const { db } = deps;
-  const live = rows(db, projectId).filter((r) => !r.archived);
+  const live = rows(db, projectId, chat).filter((r) => !r.archived);
   if (!live.length) return { compacted: 0 };
   const transcript = live
     .map((r) => {
@@ -457,6 +525,7 @@ export async function compactChat(deps: DirectorDeps, projectId: string) {
     tx.insert(chatMessages)
       .values({
         projectId,
+        chatShotId: chat,
         turnId: 'summary',
         role: 'summary',
         content: [{ type: 'text', text: `Summary of the chat so far:\n${summary}` }],

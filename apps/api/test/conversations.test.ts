@@ -129,7 +129,7 @@ describe('conversations', () => {
     expect(c.thumbs).toHaveLength(4);
     expect(l.needs_you).toBe(1);
 
-    // The Director's talk is one conversation, with the shots it talked about inside.
+    // Whole film and each shot's own chat are separate, each with what it needs.
     const shots = (
       await inject('POST', `/api/projects/${pid}/shots`, {
         request_id: 'r1',
@@ -137,27 +137,31 @@ describe('conversations', () => {
       })
     ).json().shots as { id: string }[];
     await inject('POST', `/api/projects/${pid}/chat/stream`, { text: 'Plan the shot' });
-    for (const s of shots)
-      await inject('POST', `/api/projects/${pid}/chat/stream`, { text: 'Hi', shot_id: s.id });
+    for (const s of shots.slice(0, 2))
+      await inject('POST', `/api/projects/${pid}/chat/stream`, {
+        text: 'Hi',
+        shot_id: s.id,
+        chat: 'shot',
+      });
     l = await list(pid);
     const ds = l.conversations.filter((x) => x.type === 'director');
-    expect(ds).toHaveLength(1);
-    const d = ds[0]!;
-    expect(d).toMatchObject({
-      key: `director:${pid}`,
-      title: 'Director',
-      status: 'needs_you',
-      status_text: 'Build Kai first.',
-      messages: 4,
-    });
-    expect(d.shots.map((x) => x.title)).toEqual([
-      'S1-C3 Shot 3',
-      'S1-C2 Shot 2',
-      'S1-C1 Shot 1',
-      'General talk',
+    expect(ds.map((x) => [x.title, x.shot_id, x.messages, x.status]).sort()).toEqual([
+      ['S1-C1 Shot 1', shots[0]!.id, 1, 'paused'],
+      ['S1-C2 Shot 2', shots[1]!.id, 1, 'paused'],
+      ['Whole film', null, 1, 'needs_you'],
     ]);
-    expect(d.shots[3]!.status).toBe('needs_you');
+    const d = ds.find((x) => !x.shot_id)!;
+    expect(d).toMatchObject({ key: `director:${pid}`, status_text: 'Build Kai first.' });
     expect(d.turn_id).toBeTruthy();
+
+    // Deleting one shot's chat leaves the others.
+    const one = encodeURIComponent(`director:${pid}:${shots[0]!.id}`);
+    expect((await inject('DELETE', `/api/conversations/${one}`)).statusCode).toBe(200);
+    l = await list(pid);
+    expect(l.conversations.filter((x) => x.type === 'director')).toHaveLength(2);
+    expect(
+      (await inject('DELETE', `/api/conversations/director:${pid}:shot_nope`)).statusCode,
+    ).toBe(400);
     expect(l.needs_you).toBe(2);
 
     // Star, tag and archive.
@@ -210,7 +214,7 @@ describe('conversations', () => {
     const delD = await inject('DELETE', `/api/conversations/${encodeURIComponent(d.key)}`);
     expect(delD.statusCode).toBe(200);
     l = await list(pid);
-    expect(l.conversations).toEqual([]);
+    expect(l.conversations.map((x) => x.title)).toEqual(['S1-C2 Shot 2']);
     expect(l.tags).toEqual([]);
     // The shots the Director talked about stay.
     const p2 = ProjectDetail.parse((await inject('GET', `/api/projects/${pid}`)).json());

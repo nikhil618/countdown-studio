@@ -118,6 +118,9 @@ const upload = (fields: Record<string, string | undefined>, file: File) => {
   return fd;
 };
 
+const chatQuery = (shotId?: string) =>
+  shotId ? `?${new URLSearchParams({ shot_id: shotId })}` : '';
+
 export const api = {
   health: () => call('GET', '/api/health', HealthResponse),
   system: () => call('GET', '/api/system', SystemInfo),
@@ -310,8 +313,16 @@ export const api = {
   storyAnalysis: (projectId: string) =>
     call('POST', `/api/projects/${projectId}/story-analysis`, StoryAnalysis, {}),
 
-  chatHistory: (projectId: string) =>
-    call('GET', `/api/projects/${projectId}/chat/history`, ChatHistory),
+  /** One Director chat: a shot's own, or with no shot, Whole film. */
+  chatHistory: (projectId: string, shotId?: string) =>
+    call('GET', `/api/projects/${projectId}/chat/history${chatQuery(shotId)}`, ChatHistory),
+  freshChat: (projectId: string, shotId?: string) =>
+    call(
+      'POST',
+      `/api/projects/${projectId}/chat/fresh${chatQuery(shotId)}`,
+      z.object({ cleared: z.number() }),
+      {},
+    ),
   cancelChat: (projectId: string) =>
     call('POST', `/api/projects/${projectId}/chat/cancel`, z.object({ running: z.boolean() }), {}),
   compactChat: (projectId: string) =>
@@ -407,18 +418,23 @@ export const api = {
  */
 export async function streamChat(
   projectId: string,
+  /** The shot whose own chat this is; with none, Whole film. */
+  chatShotId: string | undefined,
   body: { text: string; shot_id?: string; attachments?: Attachment[] } | null,
   onEvent: (e: ChatEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const url = `/api/projects/${projectId}/chat/stream`;
+  const url = `/api/projects/${projectId}/chat/stream${chatQuery(chatShotId)}`;
   const res = await fetch(
     url,
     body
       ? {
           method: 'POST',
           headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({
+            ...body,
+            ...(chatShotId ? { chat: 'shot', shot_id: chatShotId } : { chat: 'film' }),
+          }),
           signal,
         }
       : { headers: { accept: 'text/event-stream' }, signal },

@@ -28,8 +28,9 @@ import { shotCodes } from './codes.js';
 type Mark = typeof conversationMarks.$inferSelect;
 
 export const buildKey = (id: string) => `build:${id}`;
-/** The project's one Director chat. */
-export const directorKey = (projectId: string) => `director:${projectId}`;
+/** A Director chat: a shot's own, or Whole film. */
+export const directorKey = (projectId: string, shotId: string | null) =>
+  shotId ? `director:${projectId}:${shotId}` : `director:${projectId}`;
 
 const snippet = (s: string) => {
   // Plain words for a one-line preview: no Markdown marks.
@@ -104,7 +105,6 @@ export function buildState(
     starred: false,
     tags: [],
     archived: false,
-    shots: [],
   };
 }
 
@@ -135,9 +135,14 @@ function buildConversations(db: Db, projectId: string): Conversation[] {
   return out;
 }
 
+/** The Whole film chat and every shot's own chat that has messages. */
 function directorConversations(db: Db, projectId: string): Conversation[] {
-  const history = chatHistory(db, projectId);
-  if (!history.turns.length) return [];
+  const used = db
+    .selectDistinct({ chat: chatMessages.chatShotId })
+    .from(chatMessages)
+    .where(eq(chatMessages.projectId, projectId))
+    .all();
+  if (!used.length) return [];
   const have = new Set(
     db
       .select({ name: assets.name })
@@ -147,35 +152,33 @@ function directorConversations(db: Db, projectId: string): Conversation[] {
       .all()
       .map((a) => a.name.trim().toLowerCase()),
   );
-  const shotRows = db
-    .select({ id: shots.id, title: shots.title })
-    .from(shots)
-    .where(eq(shots.projectId, projectId))
-    .all();
-  const titles = new Map(shotRows.map((s) => [s.id, s.title]));
+  const titles = new Map(
+    db
+      .select({ id: shots.id, title: shots.title })
+      .from(shots)
+      .where(eq(shots.projectId, projectId))
+      .all()
+      .map((s) => [s.id, s.title]),
+  );
   const codes = shotCodes(db, [projectId]);
   const jobRows = db
-    .select({ shotId: jobs.shotId, status: jobs.status, outputs: jobs.outputs })
+    .select({ shotId: jobs.shotId, status: jobs.status })
     .from(jobs)
     .where(and(eq(jobs.projectId, projectId), isNotNull(jobs.shotId)))
     .all();
 
-  const groups = new Map<string, typeof history.turns>();
-  for (const t of history.turns) {
-    const id = t.shot_id && titles.has(t.shot_id) ? t.shot_id : '';
-    groups.set(id, [...(groups.get(id) ?? []), t]);
-  }
-  // One chat; the shots it talked about are listed inside it.
-  type Shot = Conversation['shots'][number];
-  const shotsIn: Shot[] = [];
-  for (const [id, turns] of groups) {
-    const shotId = id || null;
-    const last = turns.at(-1)!;
+  return used.flatMap(({ chat }): Conversation[] => {
+    const history = chatHistory(db, projectId, chat);
+    const last = history.turns.at(-1);
+    if (!last) return [];
     const unbuilt = last.steps
       .flatMap((s) => s.needs ?? [])
       .filter((n) => !have.has(n.name.trim().toLowerCase()));
-    const proposals = turns.flatMap((t) => t.proposals).filter((p) => p.status === 'pending');
-    const mine = shotId ? jobRows.filter((j) => j.shotId === shotId) : [];
+    const proposals = history.turns
+      .flatMap((t) => t.proposals)
+      .filter((p) => p.status === 'pending');
+    // Renders belong to a shot, so only its own chat counts them.
+    const mine = chat ? jobRows.filter((j) => j.shotId === chat) : [];
     const pending = mine.filter((j) => (ACTIVE_JOB_STATUSES as string[]).includes(j.status)).length;
     const done = mine.filter((j) => j.status === 'succeeded').length;
     let status: Conversation['status'] = 'paused';
@@ -186,75 +189,41 @@ function directorConversations(db: Db, projectId: string): Conversation[] {
     } else if (unbuilt.length) {
       status = 'needs_you';
       text = `Build ${unbuilt.map((n) => n.name).join(', ')} first.`;
+    } else if (history.running) {
+      status = 'making';
+      text = 'The Director is answering.';
     } else if (pending) {
       status = 'making';
       text = `${plural(pending, 'take')} rendering or waiting.`;
     }
-    shotsIn.push({
-      shot_id: shotId,
-      title: shotId
-        ? `${codes.get(shotId) ? `${codes.get(shotId)} ` : ''}${titles.get(shotId)}`
-        : 'General talk',
-      turn_id: last.turn_id,
-      status,
-      status_text: text,
-      pending,
-      done,
-    });
-  }
-  // Newest talk first.
-  const order = new Map(history.turns.map((t, i) => [t.turn_id, i]));
-  shotsIn.sort((a, b) => (order.get(b.turn_id) ?? 0) - (order.get(a.turn_id) ?? 0));
-
-  const needs = shotsIn.filter((x) => x.status === 'needs_you');
-  const pending = shotsIn.reduce((n, x) => n + x.pending, 0);
-  const done = shotsIn.reduce((n, x) => n + x.done, 0);
-  let status: Conversation['status'] = 'paused';
-  let text = 'Nothing waiting on you.';
-  if (needs.length === 1) {
-    status = 'needs_you';
-    text = needs[0]!.shot_id
-      ? `${needs[0]!.title}: ${needs[0]!.status_text}`
-      : needs[0]!.status_text;
-  } else if (needs.length > 1) {
-    status = 'needs_you';
-    text = `${needs.length} shots need you.`;
-  } else if (history.running) {
-    status = 'making';
-    text = 'The Director is answering.';
-  } else if (pending) {
-    status = 'making';
-    text = `${plural(pending, 'take')} rendering or waiting.`;
-  }
-  const last = history.turns.at(-1)!;
-  return [
-    {
-      key: directorKey(projectId),
-      type: 'director',
-      kind: 'director',
-      title: 'Director',
-      project_id: projectId,
-      build_id: null,
-      shot_id: null,
-      turn_id: last.turn_id,
-      last_text: snippet(last.reply || last.user),
-      last_at: last.created_at,
-      messages: history.turns.filter((t) => t.user).length,
-      status,
-      status_text: text,
-      pending,
-      done,
-      thumbs: [],
-      options: [],
-      views_to_accept: 0,
-      ready_to_save: false,
-      saved_asset_id: null,
-      starred: false,
-      tags: [],
-      archived: false,
-      shots: shotsIn,
-    },
-  ];
+    return [
+      {
+        key: directorKey(projectId, chat),
+        type: 'director',
+        kind: 'director',
+        title: chat ? `${codes.get(chat) ?? ''} ${titles.get(chat) ?? ''}`.trim() : 'Whole film',
+        project_id: projectId,
+        build_id: null,
+        shot_id: chat,
+        turn_id: last.turn_id,
+        last_text: snippet(last.reply || last.user),
+        last_at: last.created_at,
+        messages: history.turns.filter((t) => t.user).length,
+        status,
+        status_text: text,
+        pending,
+        done,
+        thumbs: [],
+        options: [],
+        views_to_accept: 0,
+        ready_to_save: false,
+        saved_asset_id: null,
+        starred: false,
+        tags: [],
+        archived: false,
+      },
+    ];
+  });
 }
 
 /** Every conversation in a project, newest first, with its star, tags and archive. */
@@ -292,7 +261,7 @@ export function listConversations(db: Db, projectId: string): ConversationList {
 
 /** The project a conversation key belongs to, checking that what it names exists. */
 function projectOf(db: Db, key: string): string | null {
-  const [type, a, b] = key.split(':');
+  const [type, a, b, c] = key.split(':');
   if (type === 'build' && a && b === undefined) {
     const r = db
       .select({ p: assetBuilds.projectId })
@@ -301,8 +270,15 @@ function projectOf(db: Db, key: string): string | null {
       .get();
     if (r) return r.p;
   }
-  if (type === 'director' && a && b === undefined) {
-    if (db.select({ id: projects.id }).from(projects).where(eq(projects.id, a)).get()) return a;
+  if (type === 'director' && a && c === undefined) {
+    const known = b
+      ? db
+          .select({ id: shots.id })
+          .from(shots)
+          .where(and(eq(shots.id, b), eq(shots.projectId, a)))
+          .get()
+      : db.select({ id: projects.id }).from(projects).where(eq(projects.id, a)).get();
+    if (known) return a;
   }
   throw badRequest('That conversation does not exist.');
 }
@@ -328,12 +304,12 @@ export function patchConversation(db: Db, key: string, body: PatchConversationBo
 /**
  * Deletes a conversation for good, not just archived.
  * A build goes with its pictures (the jobs that made them leave the queue and Takes); an asset
- * it already saved stays in the library. The Director chat goes with its suggested changes;
+ * it already saved stays in the library. A Director chat goes with its suggested changes;
  * shots and their renders stay. Refused while it is answering or a picture is on a pod.
  */
 export function deleteConversation(db: Db, key: string) {
   const projectId = projectOf(db, key);
-  const [type, id] = key.split(':') as [string, string];
+  const [type, id, shotId] = key.split(':') as [string, string, string | undefined];
   if (type === 'build') {
     if (buildBusy(id))
       throw conflict({ code: 'BUILD_BUSY', message: 'Still answering. Try again in a moment.' });
@@ -368,23 +344,40 @@ export function deleteConversation(db: Db, key: string) {
     });
     return { key, deleted: true, pictures: jobIds.length };
   }
-  if (isRunning(projectId!))
+  const chat = shotId ?? null;
+  if (isRunning(projectId!, chat))
     throw conflict({
       code: 'CHAT_BUSY',
       message: 'The Director is still answering. Stop it or wait, then delete.',
     });
+  const mine = and(
+    eq(chatMessages.projectId, projectId!),
+    chat ? eq(chatMessages.chatShotId, chat) : isNull(chatMessages.chatShotId),
+  );
   db.transaction((tx) => {
-    tx.delete(chatMessages).where(eq(chatMessages.projectId, projectId!)).run();
-    tx.delete(proposals).where(eq(proposals.projectId, projectId!)).run();
+    const turns = tx
+      .selectDistinct({ id: chatMessages.turnId })
+      .from(chatMessages)
+      .where(mine)
+      .all()
+      .map((t) => t.id);
+    tx.delete(proposals)
+      .where(and(eq(proposals.projectId, projectId!), inArray(proposals.turnId, turns)))
+      .run();
     tx.delete(llmDebug)
       .where(
         and(
           eq(llmDebug.projectId, projectId!),
-          isNull(llmDebug.buildId),
-          inArray(llmDebug.purpose, ['director', 'compaction']),
+          inArray(llmDebug.turnId, turns),
+          inArray(llmDebug.purpose, ['director', 'director_shot']),
         ),
       )
       .run();
+    // A summary call belongs to no turn, and holds text from the chat it shortened.
+    tx.delete(llmDebug)
+      .where(and(eq(llmDebug.projectId, projectId!), eq(llmDebug.purpose, 'compaction')))
+      .run();
+    tx.delete(chatMessages).where(mine).run();
     tx.delete(conversationMarks).where(eq(conversationMarks.key, key)).run();
   });
   return { key, deleted: true, pictures: 0 };

@@ -27,7 +27,7 @@ import {
   dropProps,
   useAttachments,
 } from '../components/Attachments';
-import { ErrorText, VoiceIcon, btnLink, btnPrimary, btnQuiet } from '../components/ui';
+import { Chip, ErrorText, VoiceIcon, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 
 const MAX_PICTURES = 9;
 const MAX_VOICES = 3;
@@ -42,12 +42,15 @@ type Live = {
 };
 
 export function DirectScreen() {
-  const { projectId, shotByProject, setShot } = useCurrent();
+  const { projectId, shotByProject, setShot, chatByProject, setChat } = useCurrent();
   // Opened from Chats or the Queue on one shot.
   const ask = useSearch({ strict: false });
   useEffect(() => {
     if (projectId && ask.shot) setShot(projectId, ask.shot);
-  }, [projectId, ask.shot, setShot]);
+    // A link to a shot opens that shot's chat, unless it names the other one.
+    const chat = ask.chat ?? (ask.shot ? 'shot' : undefined);
+    if (projectId && chat) setChat(projectId, chat);
+  }, [projectId, ask.shot, ask.chat, setShot, setChat]);
   const project = useQuery({
     queryKey: ['project', projectId],
     queryFn: () => api.project(projectId!),
@@ -66,9 +69,17 @@ export function DirectScreen() {
   if (!project.data) return null;
   const d = project.data;
   const shot = d.shots.find((s) => s.id === shotByProject[projectId]) ?? d.shots[0];
+  // With no shots there is only Whole film. Otherwise the shot on screen brings its own chat.
+  const film = !shot || chatByProject[projectId] === 'film';
   return (
     <main className="flex min-h-0 flex-1 flex-wrap xl:h-[calc(100dvh-56px)] xl:flex-none xl:flex-nowrap xl:overflow-hidden">
-      <Chat detail={d} shot={shot} />
+      <Chat
+        key={`${projectId}:${film ? 'film' : shot.id}`}
+        detail={d}
+        shot={shot}
+        film={film}
+        onChat={(c) => setChat(projectId, c)}
+      />
       <section aria-label="Shot" className="flex min-h-0 min-w-0 flex-[999_1_620px] flex-col">
         <div className="flex min-h-0 flex-1 flex-col xl:overflow-y-auto">
           {shot ? (
@@ -103,12 +114,38 @@ const runtime = (s: number) =>
 
 // ---------- Chat ----------
 
-function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
+/** Messages typed but not sent, by chat, so looking at another shot doesn't lose them. */
+const drafts = new Map<string, string>();
+
+function Chat({
+  detail,
+  shot,
+  film,
+  onChat,
+}: {
+  detail: ProjectDetail;
+  shot?: Shot;
+  /** True for the Whole film chat, false for the shot's own. */
+  film: boolean;
+  onChat: (chat: 'film' | 'shot') => void;
+}) {
   const pid = detail.project.id;
+  /** The shot whose own chat this is. */
+  const own = film ? undefined : shot?.id;
+  const draftKey = `${pid}:${own ?? 'film'}`;
   const qc = useQueryClient();
-  const history = useQuery({ queryKey: ['chat', pid], queryFn: () => api.chatHistory(pid) });
+  const history = useQuery({
+    queryKey: ['chat', pid, own ?? 'film'],
+    queryFn: () => api.chatHistory(pid, own),
+    // Answering in another chat: look again until it is free.
+    refetchInterval: (q) => (q.state.data?.busy_in ? 2000 : false),
+  });
   const llm = useQuery({ queryKey: ['llm'], queryFn: api.llmSettings });
-  const [draft, setDraft] = useState('');
+  const [draft, setDraftState] = useState(() => drafts.get(draftKey) ?? '');
+  const setDraft = (t: string) => {
+    drafts.set(draftKey, t);
+    setDraftState(t);
+  };
   const [live, setLive] = useState<Live | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [modelOpen, setModelOpen] = useState(false);
@@ -142,7 +179,7 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
     setError(null);
     setLive({ user, files, reply: '', steps: [], proposals: [] });
     try {
-      await streamChat(pid, body, onEvent);
+      await streamChat(pid, own, body, onEvent);
     } catch (e) {
       setError(e);
     } finally {
@@ -172,15 +209,19 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
     if (t) {
       shown.current = turnAsked;
       el.scrollTop = t.offsetTop - el.offsetTop - 12;
-    } else if (!turnAsked || shown.current === turnAsked) el.scrollTop = el.scrollHeight;
+    } else el.scrollTop = el.scrollHeight;
   }, [history.data, live, turnAsked]);
 
   const files = useAttachments();
-  const canSend = !live && !files.uploading && (!!draft.trim() || files.attachments.length > 0);
+  const busyIn = live ? null : (history.data?.busy_in ?? null);
+  const canSend =
+    !live && !busyIn && !files.uploading && (!!draft.trim() || files.attachments.length > 0);
   const send = (text: string) => {
     const sent = files.attachments;
     const t = text.trim() || (sent.length ? 'Here are the attached files.' : '');
-    if (!t || live || files.uploading) return;
+    if (!t || live || busyIn || files.uploading) return;
+    // The first shots appear while it answers; stay in this chat instead of jumping to theirs.
+    if (film) onChat('film');
     setDraft('');
     files.clear();
     void run(
@@ -196,6 +237,18 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
       setModelOpen(false);
     },
   });
+  const [askFresh, setAskFresh] = useState(false);
+  const fresh = useMutation({
+    mutationFn: () => api.freshChat(pid, own),
+    onSuccess: () => {
+      setAskFresh(false);
+      refresh();
+    },
+  });
+  // Something the Director still remembers.
+  const remembers = (history.data?.turns ?? []).some(
+    (t, i, all) => i > all.findIndex((x) => x.turn_id === history.data?.fresh_after),
+  );
   const modelName = llm.data && modelLabel(llm.data.provider, llm.data.model);
   // A shot with no Picture refs has nothing to lock its look, and the Director's last
   // request may still be unbuilt: in both cases, building comes before writing the prompt.
@@ -205,13 +258,11 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
   const noRefs = !!shot && (unbuilt || !shot.refs.some((r) => r.role === 'picture'));
   const chips = !shot
     ? ['Break the story into shots']
-    : noRefs
-      ? [`Find what ${shot.code} needs`, 'Plan the next shots']
-      : [
-          `Write the prompt for ${shot.code}`,
-          `Check ${shot.code} for continuity`,
-          'Plan the next shots',
-        ];
+    : film
+      ? ['Plan the next shots', 'Check the storyboard for gaps']
+      : noRefs
+        ? [`Find what ${shot.code} needs`]
+        : [`Write the prompt for ${shot.code}`, `Check ${shot.code} for continuity`];
   const chipText = (c: string) =>
     shot && c === `Find what ${shot.code} needs`
       ? `Find what ${shot.code} needs: pick refs from the project for it, and ask me to build any character, place or prop it shows that isn't in the project yet.`
@@ -257,6 +308,56 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
         )}
       </div>
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-2">
+        <div role="group" aria-label="Which chat" className="flex flex-wrap gap-2">
+          {shot && (
+            <Chip on={!film} onClick={() => onChat('shot')}>
+              This shot, {shot.code}
+            </Chip>
+          )}
+          <Chip on={film} onClick={() => onChat('film')}>
+            Whole film
+          </Chip>
+        </div>
+        {remembers && !live && !history.data?.running && (
+          <button
+            type="button"
+            aria-expanded={askFresh}
+            onClick={() => setAskFresh((x) => !x)}
+            className="ml-auto min-h-9 px-1 text-[13px] text-muted hover:text-ink"
+          >
+            Start fresh
+          </button>
+        )}
+      </div>
+      {askFresh && (
+        <div
+          role="group"
+          aria-label="Start fresh"
+          className="flex flex-wrap items-center gap-2 border-b border-line bg-[#272431] px-5 py-3"
+        >
+          <p className="m-0 w-full text-[13px]">
+            The Director forgets this chat so far. The messages stay here to read, and{' '}
+            {film ? 'your shots keep' : `${shot!.code} keeps`} everything saved on{' '}
+            {film ? 'them' : 'it'}.
+          </p>
+          <div className="flex gap-2">
+            <button type="button" className={btnQuiet} onClick={() => setAskFresh(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className={btnPrimary}
+              disabled={fresh.isPending}
+              onClick={() => fresh.mutate()}
+            >
+              Start fresh now
+            </button>
+          </div>
+          <ErrorText error={fresh.error} />
+        </div>
+      )}
+
       <div
         ref={scroller}
         className="flex min-h-[360px] flex-[1_1_0] flex-col gap-5 overflow-y-auto p-5 xl:min-h-0"
@@ -264,19 +365,29 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
       >
         {history.data?.turns.length === 0 && !live && (
           <p className="m-0 text-muted">
-            Tell the Director what you want. It reads the story and the storyboard, adds shots,
-            writes prompts and suggests changes you can accept or keep.
+            {film
+              ? 'Tell the Director what you want. It reads the story and the storyboard, adds shots, writes prompts and suggests changes you can accept or keep.'
+              : `This chat is only about ${shot!.code}. The Director sees this shot, its references and the shots on either side, not the rest of your talk. For planning, and anything said earlier, open Whole film.`}
           </p>
         )}
         {history.data?.turns.map((t) => (
-          <Turn
-            key={t.turn_id}
-            turn={t}
-            pid={pid}
-            have={have}
-            debug={!!llm.data?.debug}
-            onSend={live ? undefined : send}
-          />
+          <Fragment key={t.turn_id}>
+            <Turn
+              turn={t}
+              pid={pid}
+              have={have}
+              debug={!!llm.data?.debug}
+              onSend={live || busyIn ? undefined : send}
+            />
+            {t.turn_id === history.data.fresh_after && (
+              <p
+                role="separator"
+                className="m-0 border-t border-line pt-2 text-center text-[13px] text-muted"
+              >
+                Started fresh. The Director doesn’t see anything above this line.
+              </p>
+            )}
+          </Fragment>
         ))}
         {live && (
           <Turn
@@ -301,8 +412,14 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
       </div>
 
       <div className="flex flex-col gap-2.5 border-t border-line px-5 pt-3.5 pb-5">
+        {busyIn && (
+          <p role="status" className="m-0 text-[13px] text-warn">
+            The Director is answering in {busyIn}. You can send here when it’s done.
+          </p>
+        )}
         <div className="flex flex-wrap gap-2">
           {!live &&
+            !busyIn &&
             chips.map((c) => (
               <button
                 key={c}
@@ -313,7 +430,7 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
                 {c}
               </button>
             ))}
-          {!live && noRefs && (
+          {!live && !film && noRefs && (
             <Link
               to="/library/build"
               search={{ from: 'direct' }}
@@ -328,7 +445,7 @@ function Chat({ detail, shot }: { detail: ProjectDetail; shot?: Shot }) {
           className="flex flex-col gap-1 rounded-[14px] border border-[#75798c] bg-ground px-3.5 pt-3 pb-2"
         >
           <label htmlFor="say" className="text-[13px] text-muted">
-            {shot ? `About ${shot.code}, ${shot.title}` : `About ${detail.project.name}`}
+            {!film && shot ? `About ${shot.code}, ${shot.title}` : `About ${detail.project.name}`}
           </label>
           <textarea
             id="say"

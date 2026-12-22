@@ -13,7 +13,7 @@ import {
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { HttpError } from '../lib/http.js';
-import { projectAssetList } from '../store/projects.js';
+import { getProject, projectAssetList } from '../store/projects.js';
 import { createShots, getShot, patchShot, setMaterials, shotDtos } from '../store/shots.js';
 import { stageShots } from '../store/batches.js';
 import { systemPrompt } from '../store/prompts.js';
@@ -29,6 +29,8 @@ export type ToolEnv = {
   projectId: string;
   turnId: string;
   toolUseId: string;
+  /** In a shot's own chat, the only shot the tools may change. */
+  onlyShotId?: string | null;
   call: Omit<CallContext, 'purpose' | 'promptVersion' | 'onText'>;
   kick: () => void;
   onProposal: (p: ReturnType<typeof createProposal>) => void;
@@ -223,6 +225,17 @@ export function guideNote(w: WrittenPrompt): string {
   return parts.length ? ` ${parts.join(' ')}` : ' It passes the prompt guide.';
 }
 
+/** In a shot's own chat, refuses a change to any other shot. */
+function changeable(env: ToolEnv, code: string): Shot {
+  const s = findShot(env.db, env.projectId, code);
+  if (env.onlyShotId && s.id !== env.onlyShotId) {
+    throw new ToolError(
+      `This chat only works on ${getShot(env.db, env.onlyShotId).code}. Tell the filmmaker to open the chat of ${s.code}, or Whole film.`,
+    );
+  }
+  return s;
+}
+
 // ---------- Tools ----------
 
 export const TOOLS = [
@@ -248,6 +261,16 @@ export const TOOLS = [
       const s = findShot(env.db, env.projectId, i.shot);
       return { result: describeShot(s), label: `Read ${s.code}` };
     },
+  }),
+  tool({
+    name: 'read_story',
+    description:
+      "Reads the film's full story. Use only when the shot's description leaves out something you need.",
+    input: z.object({}),
+    run: async (env) => ({
+      result: getProject(env.db, env.projectId).project.story || 'No story yet.',
+      label: 'Read the story',
+    }),
   }),
   tool({
     name: 'add_shots',
@@ -317,7 +340,7 @@ export const TOOLS = [
       reason: z.string().max(500),
     }),
     run: async (env, i) => {
-      const s = findShot(env.db, env.projectId, i.shot);
+      const s = changeable(env, i.shot);
       const before: Record<string, unknown> = {};
       const after: Record<string, unknown> = {};
       for (const k of ['title', 'description', 'duration_s', 'part'] as const) {
@@ -375,7 +398,7 @@ export const TOOLS = [
         .describe('A short name for a place showing that view, like "Street Grate From Below"'),
     }),
     run: async (env, i) => {
-      const s = findShot(env.db, env.projectId, i.shot);
+      const s = changeable(env, i.shot);
       const { action_in, camera_in, camera_sees } = i;
       let planned: Shot;
       try {
@@ -431,7 +454,7 @@ export const TOOLS = [
       reason: z.string().max(500),
     }),
     run: async (env, i) => {
-      const s = findShot(env.db, env.projectId, i.shot);
+      const s = changeable(env, i.shot);
       const refs = resolveRefs(env.db, env.projectId, i.pictures, i.voices);
       if (!s.staging) throw needsPlan(s);
       const places = projectPlaces(env.db, env.projectId).filter((x) =>
@@ -467,14 +490,20 @@ export const TOOLS = [
       'Writes the structured H3 prompt for a shot from its description, plan and refs. Needs plan_shot first. A first prompt is saved straight away; replacing one the shot already has becomes a suggestion.',
     input: z.object({
       shot: ShotCode,
-      notes: z.string().max(4000).default('').describe('Anything the writer should stress'),
+      notes: z
+        .string()
+        .max(600, 'at most 600 characters: leave out what the shot, its plan and its refs say')
+        .default('')
+        .describe(
+          "Only what the filmmaker asked for that the shot's description, plan and refs don't already say. The writer reads those itself, so never restate the shot. Usually empty",
+        ),
       keep_place: z
         .boolean()
         .default(false)
         .describe('Only when the filmmaker asked to keep a place picture that does not fit'),
     }),
     run: async (env, i) => {
-      const s = findShot(env.db, env.projectId, i.shot);
+      const s = changeable(env, i.shot);
       if (!s.staging) throw needsPlan(s);
       const wrong = wrongPlaces(s).map((p) => p.name);
       if (wrong.length && !i.keep_place)
@@ -561,7 +590,7 @@ export const TOOLS = [
       "Stages shots into the project's next batch, after the same checks a render runs. Nothing renders until the filmmaker sends the batch from Render, so staging costs nothing. Shots that fail a check come back with the reason.",
     input: z.object({ shots: z.array(ShotCode).min(1).max(500) }),
     run: async (env, i) => {
-      const ids = i.shots.map((c) => findShot(env.db, env.projectId, c).id);
+      const ids = i.shots.map((c) => changeable(env, c).id);
       const r = stageShots(env.db, env.projectId, { shot_ids: ids });
       env.onShotsChanged();
       const codes = new Map(r.batch.jobs.map((j) => [j.shot_id, j.shot_code]));
@@ -586,7 +615,7 @@ export const TOOLS = [
   }),
 ];
 
-export const TOOL_PARAMS: Anthropic.Beta.Messages.BetaTool[] = TOOLS.map((t) => {
+const TOOL_PARAMS: Anthropic.Beta.Messages.BetaTool[] = TOOLS.map((t) => {
   const schema = z.toJSONSchema(t.input, { io: 'input' }) as Record<string, unknown>;
   delete schema.$schema;
   return {
@@ -597,6 +626,14 @@ export const TOOL_PARAMS: Anthropic.Beta.Messages.BetaTool[] = TOOLS.map((t) => 
   };
 });
 
+/** Whole film has the story and the storyboard in its instructions; a shot's chat adds no shots. */
+const NOT_IN = { film: ['read_story'], shot: ['get_storyboard', 'add_shots'] };
+const allowed = (name: string, oneShot: boolean) =>
+  !NOT_IN[oneShot ? 'shot' : 'film'].includes(name);
+
+/** The tools the Director gets in a chat. */
+export const toolParams = (oneShot: boolean) => TOOL_PARAMS.filter((t) => allowed(t.name, oneShot));
+
 /** Runs one tool call. Bad input and refused changes come back as error results. */
 export async function runTool(
   env: ToolEnv,
@@ -604,7 +641,8 @@ export async function runTool(
   input: unknown,
 ): Promise<ToolOut & { ok: boolean }> {
   const t = TOOLS.find((x) => x.name === name);
-  if (!t) return { result: `There is no tool ${name}.`, label: name, ok: false };
+  if (!t || !allowed(name, !!env.onlyShotId))
+    return { result: `There is no tool ${name}.`, label: name, ok: false };
   const parsed = t.input.safeParse(input);
   if (!parsed.success) {
     return {

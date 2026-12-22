@@ -6,6 +6,7 @@ import {
   type PromptPreview,
   type PromptPurpose,
   PromptPurpose as PurposeSchema,
+  joinPromptSections,
   studioSections,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
@@ -27,11 +28,15 @@ export const VARIABLES: Record<string, VarDef> = {
     about:
       'Characters, places, props and voices in this project, with their exact words and a short description',
   },
+  'library.names': { about: 'Just the names and kinds of everything in this project' },
   'shots.list': { about: 'Every shot in the project, by code, with its length and title' },
   'shot.id': { about: 'The shot’s code, like S2-C3' },
   'shot.title': { about: 'The shot’s title' },
   'shot.seconds': { about: 'How long the shot is' },
   'shot.description': { about: 'What happens in the shot' },
+  'shot.prompt': { about: 'Its H3 prompt, if it has one' },
+  'shot.before': { about: 'The shot before it: code, title and what happens' },
+  'shot.after': { about: 'The shot after it: code, title and what happens' },
   'shot.pictures': {
     about: 'Its Picture refs, in load order, each with its <Subject N> tag, kind and exact words',
   },
@@ -55,8 +60,8 @@ const ASSET_VARS = [
 
 export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars: string[] }> = {
   director: {
-    name: 'Director',
-    when: 'The main chat on Direct. It plans shots, picks refs and stages renders.',
+    name: 'Director, whole film',
+    when: 'The Whole film chat on Direct. It plans shots, picks refs and stages renders.',
     vars: [
       'project.name',
       'project.direction',
@@ -67,6 +72,25 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'shot.id',
       'shot.title',
       'shot.description',
+    ],
+  },
+  director_shot: {
+    name: 'Director, one shot',
+    when: 'A shot’s own chat on Direct. It knows that shot and the ones on either side.',
+    vars: [
+      'project.name',
+      'project.direction',
+      'project.frame_shape',
+      'library.names',
+      'shot.id',
+      'shot.title',
+      'shot.seconds',
+      'shot.description',
+      'shot.pictures',
+      'shot.voices',
+      'shot.prompt',
+      'shot.before',
+      'shot.after',
     ],
   },
   shot_prompt: {
@@ -282,6 +306,12 @@ export type VarContext = {
   extra?: Record<string, string>;
 };
 
+/** Text on one line, shortened. */
+const cut = (text: string, max: number) => {
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
+
 /** Builds every variable a template can use from the project and shot. */
 export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
   const v: Record<string, string> = {};
@@ -313,12 +343,20 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
       d.assets
         .map((a) => {
           const i = info.get(a.asset_id);
-          const notes = i?.notes.replace(/\s+/g, ' ').trim() ?? '';
-          const about = notes.length > 240 ? `${notes.slice(0, 239)}…` : notes;
+          const about = cut(i?.notes ?? '', 240);
           const shows = seen.get(`${a.asset_id}:${a.version}`);
           return `- ${a.name} (${a.kind})${i?.words ? `: ${i.words}` : ''}${about ? ` [${about}]` : ''}${shows ? ` [the picture shows: ${shows}]` : ''}`;
         })
         .join('\n') || '(nothing brought in yet)';
+    v['library.names'] =
+      d.assets.map((a) => `- ${a.name} (${a.kind})`).join('\n') || '(nothing brought in yet)';
+    const at = d.shots.findIndex((s) => s.id === ctx.shotId);
+    const beside = (s: (typeof d.shots)[number] | undefined, none: string) =>
+      s ? `${s.code} ${s.title}. ${cut(s.description, 400)}`.trim() : none;
+    if (at >= 0) {
+      v['shot.before'] = beside(d.shots[at - 1], '(none, this is the first)');
+      v['shot.after'] = beside(d.shots[at + 1], '(none, this is the last)');
+    }
     v['shots.list'] =
       d.shots
         .map(
@@ -345,6 +383,7 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
             `<Subject ${i + 1}> ${p.name} (${p.kind})${p.exact_words ? `, exact words: ${p.exact_words}` : ', no exact words yet'}`,
         )
         .join('\n') || '(none)';
+    v['shot.prompt'] = joinPromptSections(s.prompt_sections) || '(not written)';
     v['shot.voices'] = g.voices.map((r, i) => `<Audio ${i + 1}> ${r.name}`).join('\n') || '(none)';
     const studio = studioSections(g);
     v['shot.references'] = [studio.refmap, studio.identity].filter(Boolean).join('\n\n');
