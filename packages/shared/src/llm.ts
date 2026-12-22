@@ -219,6 +219,17 @@ export const ChatStep = z.object({
 });
 export type ChatStep = z.infer<typeof ChatStep>;
 
+/** What a turn asked to have built. Two steps can ask for the same thing: the later one wins. */
+export function neededAssets(steps: Pick<ChatStep, 'needs'>[]): AssetNeed[] {
+  const byName = new Map<string, AssetNeed>();
+  for (const n of steps.flatMap((s) => s.needs ?? [])) {
+    const key = n.name.trim().toLowerCase();
+    const shots = [...new Set([...(byName.get(key)?.shots ?? []), ...n.shots])];
+    byName.set(key, { ...n, shots });
+  }
+  return [...byName.values()];
+}
+
 /** One turn of the chat as shown: what the filmmaker said and what the Director did. */
 export const ChatTurn = z.object({
   turn_id: z.string(),

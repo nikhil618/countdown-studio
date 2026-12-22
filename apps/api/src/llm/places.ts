@@ -32,7 +32,7 @@ const Verdicts = z.object({
 
 const SYSTEM = `You check location pictures for an animated film. A location picture given to the video model becomes the background of the clip, seen from the picture's own viewpoint.
 
-First write view: one sentence on the surroundings the camera can really see, without the characters. Start from what the shot says, and leave out anything behind or below the camera. A camera in a sewer looking up through a grate sees the grate, the sky and the street above, not the tunnel or its water.
+First write view: one sentence on the surroundings the camera can really see, without the characters or any part of them, like legs or a shadow. Start from what the shot says, and leave out anything behind or below the camera. A camera in a sewer looking up through a grate sees the grate, the sky and the street above, not the tunnel or its water.
 
 Then for each numbered place:
 - shows: one sentence on what is in the picture and where it is seen from, like "A brick sewer tunnel at eye level, looking along it to a far opening." If the place comes with a description instead of a picture, repeat the description.

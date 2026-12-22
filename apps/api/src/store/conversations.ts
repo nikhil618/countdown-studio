@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import {
   ACTIVE_JOB_STATUSES,
   ON_POD_STATUSES,
+  neededAssets,
   type AssetBuild,
   type Conversation,
   type ConversationList,
@@ -171,9 +172,7 @@ function directorConversations(db: Db, projectId: string): Conversation[] {
     const history = chatHistory(db, projectId, chat);
     const last = history.turns.at(-1);
     if (!last) return [];
-    const unbuilt = last.steps
-      .flatMap((s) => s.needs ?? [])
-      .filter((n) => !have.has(n.name.trim().toLowerCase()));
+    const unbuilt = neededAssets(last.steps).filter((n) => !have.has(n.name.trim().toLowerCase()));
     const proposals = history.turns
       .flatMap((t) => t.proposals)
       .filter((p) => p.status === 'pending');
