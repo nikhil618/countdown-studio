@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { ImportResult, Job, Pod, ProjectDetail, Shot } from '@studio/shared';
+import { ImportResult, Job, Pod, ProblemList, ProjectDetail, Shot } from '@studio/shared';
 import { makeApp, multipart, png } from './helpers.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 
@@ -186,6 +186,30 @@ describe('pod pool', () => {
     const j = (await allJobs(project.id))[0]!;
     expect(j).toMatchObject({ pod_id: p!.id, error: null });
     expect(fakes[0]!.prompts).toHaveLength(1);
+  });
+
+  it('reports a lost render once, however often the studio restarts while its pod is down', async () => {
+    await setup(1);
+    const { project, shots: list } = await shots(1);
+    await inject('POST', `/api/shots/${list[0]!.id}/submit`, {});
+    fakes[0]!.pollsToFinish = 3;
+    await until(async () => !!(await allJobs(project.id))[0]!.render_started_at);
+    fakes[0]!.down = true;
+    await until(async () => (await allJobs(project.id))[0]!.status === 'lost');
+
+    for (let i = 0; i < 2; i++) {
+      app.dispatcher.recover();
+      await app.dispatcher.tick();
+      await app.dispatcher.idle();
+    }
+    expect((await allJobs(project.id))[0]!.status).toBe('lost');
+    const { items } = ProblemList.parse((await inject('GET', '/api/problems')).json());
+    expect(items.filter((p) => p.kind === 'job_lost')).toHaveLength(1);
+
+    // It is still picked up when the pod comes back with it.
+    app.dispatcher.recover();
+    fakes[0]!.down = false;
+    await until(async () => (await allJobs(project.id))[0]!.status === 'succeeded');
   });
 
   it('marks a render lost when its pod restarts without it, and forgets its uploads', async () => {
