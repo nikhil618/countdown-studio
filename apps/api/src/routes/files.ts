@@ -30,17 +30,39 @@ export function attachMime(mime: string, filename: string) {
   return BY_EXT[filename.split('.').pop()?.toLowerCase() ?? ''];
 }
 
+/** The part a Range header asks for; undefined means send the whole file. */
+export function byteRange(header: string | undefined, size: number) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
+  if (!m || (!m[1] && !m[2])) return undefined;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (m[1] && m[2] && Number(m[2]) < start) return undefined;
+  return start >= size ? ('outside' as const) : { start, end };
+}
+
 export async function fileRoutes(app: FastifyInstance, opts: { db: Db; blobs: BlobStore }) {
   // Files are content-addressed, so a URL's bytes never change and can be cached forever.
   app.get('/files/:sha', async (req, reply) => {
     const { sha } = parse(z.object({ sha: z.string().regex(/^[0-9a-f]{64}$/) }), req.params);
     const b = opts.db.select().from(blobTable).where(eq(blobTable.sha256, sha)).get();
     if (!b) throw notFound('File');
-    return reply
+    reply
       .header('content-type', b.mime)
-      .header('content-length', b.bytes)
-      .header('cache-control', 'public, max-age=31536000, immutable')
-      .send(opts.blobs.read(sha));
+      .header('accept-ranges', 'bytes')
+      .header('cache-control', 'public, max-age=31536000, immutable');
+    // Browsers ask for parts of a clip; without them the player can't jump to a time.
+    const range = byteRange(req.headers.range, b.bytes);
+    if (range === 'outside') {
+      return reply.status(416).header('content-range', `bytes */${b.bytes}`).send();
+    }
+    if (range) {
+      return reply
+        .status(206)
+        .header('content-range', `bytes ${range.start}-${range.end}/${b.bytes}`)
+        .header('content-length', range.end - range.start + 1)
+        .send(opts.blobs.read(sha, range));
+    }
+    return reply.header('content-length', b.bytes).send(opts.blobs.read(sha));
   });
 
   /** Stores a file to send with a Director or asset builder message. */

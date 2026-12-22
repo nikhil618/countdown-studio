@@ -316,6 +316,24 @@ export type JobOutput = z.infer<typeof JobOutput>;
 export const JobType = z.enum(['shot', 'character', 'scene', 'prop', 'music', 'test', 'picture']);
 export type JobType = z.infer<typeof JobType>;
 
+/** A black bar along one side of a clip. */
+export const ClipBar = z.object({
+  side: z.enum(['left', 'right', 'top', 'bottom']),
+  /** Share of the frame's width or height it covers. */
+  percent: z.number().int(),
+});
+export type ClipBar = z.infer<typeof ClipBar>;
+
+/** What the studio saw when it checked a finished clip. A guide only: it never blocks a take. */
+export const ClipCheck = z.object({
+  /** Seconds into the clip where the picture cuts to another shot. */
+  cuts: z.array(z.number()),
+  bars: z.array(ClipBar),
+  /** Why the clip couldn't be checked, or null. */
+  error: z.string().nullable(),
+});
+export type ClipCheck = z.infer<typeof ClipCheck>;
+
 export const Job = z.object({
   id: z.string(),
   kind: JobKind,
@@ -364,6 +382,8 @@ export const Job = z.object({
   build_id: z.string().nullable(),
   /** Why a queued job hasn't gone to a pod yet; null when it isn't queued. */
   waiting_reason: z.string().nullable(),
+  /** What the clip check found, for shot clips; null until it has run. */
+  clip_check: ClipCheck.nullable(),
 });
 export type Job = z.infer<typeof Job>;
 

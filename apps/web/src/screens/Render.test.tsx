@@ -63,6 +63,7 @@ const job = (id: string, extra: object) => ({
   type: 'shot',
   build_id: null,
   waiting_reason: null,
+  clip_check: null,
   ...extra,
 });
 
@@ -219,6 +220,7 @@ describe('Render screen', () => {
       type: 'shot',
       build_id: null,
       waiting_reason: null,
+      clip_check: null,
     });
     vi.stubGlobal(
       'fetch',

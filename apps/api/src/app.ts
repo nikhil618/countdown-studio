@@ -21,6 +21,7 @@ import { llmRoutes } from './routes/llm.js';
 import { defaultClientFactory, type ClientFactory } from './llm/settings.js';
 import { setBuiltinPromptsDir } from './store/prompts.js';
 import { Dispatcher, type DispatcherOptions } from './render/dispatcher.js';
+import { ClipChecker } from './render/clipchecker.js';
 import { EventHub } from './render/events.js';
 import { podCounts } from './store/pods.js';
 import { syncBuiltins } from './store/workflows.js';
@@ -61,6 +62,9 @@ export async function buildApp(
   const events = new EventHub(db, deps.eventsMs);
   app.decorate('events', events);
   app.addHook('preClose', async () => events.close());
+  const clipChecker = new ClipChecker(db, blobs, app.log, (id) => events.jobChanged(id));
+  if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => clipChecker.start());
+  app.decorate('clipChecker', clipChecker);
   const backups = new BackupService(
     db.$client,
     backupDir(dbFile),
@@ -72,6 +76,7 @@ export async function buildApp(
   app.decorate('backups', backups);
   app.addHook('onClose', async () => {
     backups.stop();
+    await clipChecker.stop();
     await dispatcher.stop();
     if (!deps.db) db.$client.close();
   });
@@ -131,6 +136,7 @@ declare module 'fastify' {
   interface FastifyInstance {
     dispatcher: Dispatcher;
     events: EventHub;
+    clipChecker: ClipChecker;
     backups: BackupService;
   }
 }

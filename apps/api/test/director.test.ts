@@ -69,7 +69,17 @@ describe('director', () => {
         };
       }
       if (last.includes('"t2"'))
-        return { content: [toolUse('t3', 'write_prompt', { shot: 'S1-C1' })] };
+        return {
+          content: [
+            toolUse('t3a', 'plan_shot', {
+              shot: 'S1-C1',
+              action_in: 'the street',
+              camera_in: 'the street, at eye level',
+              camera_sees: 'wet road and shop fronts',
+            }),
+            toolUse('t3', 'write_prompt', { shot: 'S1-C1' }),
+          ],
+        };
       if (last.includes('"t3"')) {
         return {
           content: [
@@ -101,7 +111,7 @@ describe('director', () => {
     const steps = events
       .filter((e) => e.type === 'step')
       .map((e) => e.step as { label: string; ok: boolean });
-    expect(steps.map((s) => s.ok)).toEqual([false, true, true, true, true]);
+    expect(steps.map((s) => s.ok)).toEqual([false, true, true, true, true, true]);
     expect(steps[1]!.label).toBe('Added 2 shots');
     expect(events.filter((e) => e.type === 'proposal')).toHaveLength(2);
     expect(events.at(-1)).toEqual({ type: 'done', note: null });
@@ -130,6 +140,7 @@ describe('director', () => {
     expect(turn.steps.map((s) => s.label)).toEqual([
       'Tried add_shots',
       'Added 2 shots',
+      'Planned where S1-C1 happens',
       'Wrote the prompt for S1-C1',
       'Suggested a change to S1-C1',
       'Suggested a new prompt for S1-C1',

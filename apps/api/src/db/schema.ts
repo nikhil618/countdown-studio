@@ -1,4 +1,4 @@
-import type { Attachment } from '@studio/shared';
+import type { Attachment, ClipCheck, ShotStaging } from '@studio/shared';
 import { sqliteTable, text, integer, real, primaryKey, index } from 'drizzle-orm/sqlite-core';
 
 export const projects = sqliteTable('projects', {
@@ -29,6 +29,8 @@ export const shots = sqliteTable(
       string,
       string
     > | null>(),
+    /** Where the action and camera are, and which place pictures show what the camera sees. */
+    staging: text('staging', { mode: 'json' }).$type<ShotStaging | null>(),
     revision: integer('revision').notNull().default(1),
     /** The take used in the cut (a job id; the database clears it if the job goes). */
     cutJobId: text('cut_job_id'),
@@ -70,6 +72,8 @@ export const assetVersions = sqliteTable(
       .references(() => blobs.sha256),
     filename: text('filename').notNull(),
     createdAt: text('created_at').notNull(),
+    /** For a place: what its picture shows and from where, as the model saw it. */
+    shows: text('shows'),
     /** Extra views made by the asset builder: front, side and so on. */
     views: text('views', { mode: 'json' })
       .notNull()
@@ -228,6 +232,8 @@ export const jobs = sqliteTable('jobs', {
   modelsSwitched: integer('models_switched', { mode: 'boolean' }).notNull().default(false),
   /** The ComfyUI workflow exactly as it went to the pod, with the studio's values in it. */
   sentGraph: text('sent_graph', { mode: 'json' }).$type<Record<string, unknown>>(),
+  /** Cuts and black bars found in a finished shot clip; null until it has been checked. */
+  clipCheck: text('clip_check', { mode: 'json' }).$type<ClipCheck>(),
 });
 
 /**

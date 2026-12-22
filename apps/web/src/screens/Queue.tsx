@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { Job, JobGroup, JobType, Pod } from '@studio/shared';
 import { api } from '../api';
+import { ClipFlag } from '../components/ClipCheck';
 import { Chip, ErrorText, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 import { ago, lasts, useNow } from '../components/time';
 import { JobDetailsPanel } from '../components/JobDetails';
@@ -271,16 +272,19 @@ function Status({ j, now }: { j: Job; now: number }) {
       );
     case 'succeeded':
       return (
-        <p className={`${line} text-muted`}>
-          {[
-            j.finished_at && `Back ${ago(j.finished_at, now)} ago`,
-            j.gpu_seconds !== null && `${lasts(j.gpu_seconds)} on ${j.pod_name ?? 'a pod'}`,
-            j.models_switched && 'loaded its models first',
-            j.cost !== null && `$${j.cost.toFixed(2)}`,
-          ]
-            .filter(Boolean)
-            .join(', ')}
-        </p>
+        <>
+          <p className={`${line} text-muted`}>
+            {[
+              j.finished_at && `Back ${ago(j.finished_at, now)} ago`,
+              j.gpu_seconds !== null && `${lasts(j.gpu_seconds)} on ${j.pod_name ?? 'a pod'}`,
+              j.models_switched && 'loaded its models first',
+              j.cost !== null && `$${j.cost.toFixed(2)}`,
+            ]
+              .filter(Boolean)
+              .join(', ')}
+          </p>
+          <ClipFlag job={j} />
+        </>
       );
     case 'lost':
       return (

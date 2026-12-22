@@ -250,15 +250,17 @@ describe('backups', () => {
     const file = path.join(dir, 'studio.db');
     const db = openDb(file);
     // Undo the newest migration, as if the database came from the release before it.
-    db.$client.exec('ALTER TABLE jobs DROP COLUMN sent_graph;');
-    db.$client.pragma('user_version = 14');
+    db.$client.exec(
+      'ALTER TABLE shots DROP COLUMN staging; ALTER TABLE asset_versions DROP COLUMN shows;',
+    );
+    db.$client.pragma('user_version = 16');
     db.$client.close();
 
     openDb(file).$client.close();
     const kept = listBackups(path.join(dir, 'backups'));
     expect(kept.map((b) => b.reason)).toEqual(['upgrade']);
     const old = new Database(path.join(dir, 'backups', kept[0]!.name), { readonly: true });
-    expect(old.pragma('user_version', { simple: true })).toBe(14);
+    expect(old.pragma('user_version', { simple: true })).toBe(16);
     old.close();
 
     // Opening an up-to-date database makes no copy.

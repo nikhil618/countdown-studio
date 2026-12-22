@@ -4,6 +4,7 @@ import type { RenderSearch } from '../router';
 import { QueueView } from './Queue';
 import type { Batch, Costs, Job, Pod, Shot } from '@studio/shared';
 import { api } from '../api';
+import { ClipFlag } from '../components/ClipCheck';
 import { useCurrent } from '../state';
 import { STATE } from '../components/pods';
 import { Badge, ErrorText, Working, btnLink, btnPrimary, btnQuiet } from '../components/ui';
@@ -461,6 +462,7 @@ function Clip({ j, name, now }: { j: Job; name: string; now: number }) {
                 .join(', ')}
         </span>
       </span>
+      <ClipFlag job={j} />
     </>
   );
   return j.shot_id ? (

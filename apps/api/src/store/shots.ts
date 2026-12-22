@@ -6,6 +6,7 @@ import type {
   PatchShotBody,
   Shot,
   ShotMaterialsBody,
+  ShotStaging,
   ShotStatus,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
@@ -89,6 +90,7 @@ function toDto(
     duration_s: r.durationS,
     status: r.status as ShotStatus,
     prompt_sections: r.promptSections ?? null,
+    staging: r.staging ?? null,
     refs: refs.map((x) => ({
       asset_id: x.asset.id,
       role: x.ref.role as 'picture' | 'voice',
@@ -215,6 +217,9 @@ export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
         ...(body.part !== undefined && { part: body.part }),
         ...(body.title !== undefined && { title: body.title }),
         ...(body.description !== undefined && { description: body.description }),
+        // A new description can move the action or the camera, so the shot is planned again.
+        ...(body.description !== undefined &&
+          body.description !== r.description && { staging: null }),
         ...(body.duration_s !== undefined && { durationS: body.duration_s }),
         ...(body.status !== undefined && { status: body.status }),
         ...(body.prompt_sections !== undefined && { promptSections: body.prompt_sections }),
@@ -230,6 +235,12 @@ export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
     }
     touch(tx as unknown as Db, r.projectId);
   });
+  return getShot(db, id);
+}
+
+/** Saves where the shot's action and camera are. It isn't an edit, so the revision stays. */
+export function setStaging(db: Db, id: string, staging: ShotStaging): Shot {
+  db.update(shots).set({ staging }).where(eq(shots.id, id)).run();
   return getShot(db, id);
 }
 

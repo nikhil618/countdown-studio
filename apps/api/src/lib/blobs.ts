@@ -46,8 +46,9 @@ export class BlobStore {
     }
   }
 
-  read(sha256: string) {
-    return createReadStream(this.pathOf(sha256));
+  /** The file's bytes, or just `start` to `end` (both included). */
+  read(sha256: string, range?: { start: number; end: number }) {
+    return createReadStream(this.pathOf(sha256), range);
   }
 }
 

@@ -173,6 +173,26 @@ export const ShotRef = z.object({
 });
 export type ShotRef = z.infer<typeof ShotRef>;
 
+/** Where a shot's action is, where its camera stands and what the camera sees. */
+export const ShotStaging = z.object({
+  action_in: z.string(),
+  camera_in: z.string(),
+  camera_sees: z.string(),
+  /** Whether each place picture shows what the camera sees; null when they weren't compared. */
+  places: z
+    .array(
+      z.object({
+        asset_id: z.string(),
+        version: z.number().int(),
+        name: z.string(),
+        fits: z.boolean(),
+        why: z.string(),
+      }),
+    )
+    .nullable(),
+});
+export type ShotStaging = z.infer<typeof ShotStaging>;
+
 export const Shot = z.object({
   id: z.string(),
   project_id: z.string(),
@@ -185,6 +205,8 @@ export const Shot = z.object({
   duration_s: z.number(),
   status: ShotStatus,
   prompt_sections: PromptSections.nullable(),
+  /** Written by the Director before it picks refs; cleared when the description changes. */
+  staging: ShotStaging.nullable(),
   refs: z.array(ShotRef),
   /** The take in the cut, if you chose one. */
   cut_job_id: z.string().nullable(),
@@ -237,3 +259,10 @@ export const ShotMaterialsBody = z.object({
 export type ShotMaterialsBody = z.infer<typeof ShotMaterialsBody>;
 
 export const DeleteShotBody = z.object({ expected_revision: z.number().int() });
+
+/** The place pictures on a shot that don't show what its camera sees. */
+export function wrongPlaces(shot: Pick<Shot, 'refs' | 'staging'>) {
+  return (shot.staging?.places ?? []).filter(
+    (p) => !p.fits && shot.refs.some((r) => r.asset_id === p.asset_id && r.version === p.version),
+  );
+}

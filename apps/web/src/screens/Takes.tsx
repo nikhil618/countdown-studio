@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
@@ -12,6 +12,7 @@ import {
 } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
+import { ClipFlag, ClipReport } from '../components/ClipCheck';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono } from '../components/ui';
 
 export function TakesScreen() {
@@ -153,6 +154,7 @@ function Takes({
                     Take {n(t)}
                     {shot.cut_job_id === t.id && <span className="text-accent">, in the cut</span>}
                   </span>
+                  <ClipFlag job={t} />
                 </button>
               );
             })}
@@ -190,6 +192,11 @@ function TakePane({
     onSettled: () => void qc.invalidateQueries({ queryKey: ['takes'] }),
   });
   const clip = clipOf(take);
+  const player = useRef<HTMLVideoElement>(null);
+  /** Shows the moment just before a cut, so playing on shows it happen. */
+  const seek = (s: number) => {
+    if (player.current) player.current.currentTime = Math.max(0, s - 0.5);
+  };
   const facts = [
     `${take.width}×${take.height}`,
     `seed ${take.seed}`,
@@ -202,6 +209,7 @@ function TakePane({
       <div className="relative aspect-video overflow-hidden rounded-lg bg-[#262837]">
         {clip && (
           <video
+            ref={player}
             src={clip.url}
             controls
             className="h-full w-full object-cover"
@@ -226,6 +234,7 @@ function TakePane({
       </div>
       <ErrorText error={cut.error} />
       <p className="m-0 text-[13px] text-muted tabular-nums">{facts.join(', ')}</p>
+      <ClipReport job={take} onSeek={seek} />
       <label className="flex flex-col gap-1 text-[13px] text-muted">
         Your note
         <input

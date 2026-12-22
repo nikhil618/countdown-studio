@@ -118,6 +118,7 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       type: jobType(r, refs.get(r.id)),
       build_id: refs.get(r.id)?.buildId ?? null,
       waiting_reason: reasons.get(r.id) ?? null,
+      clip_check: r.clipCheck ?? null,
     };
   });
 }

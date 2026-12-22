@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
+import type { Shot } from '@studio/shared';
 import { makeRouter } from '../router';
+import { PlaceWarning } from './Direct';
 import { useCurrent } from '../state';
 
 afterEach(() => {
@@ -24,6 +26,7 @@ const shot = {
   status: 'draft',
   prompt_sections: null,
   refs: [],
+  staging: null,
   cut_job_id: null,
   revision: 1,
   created_at: t,
@@ -179,5 +182,29 @@ describe('Direct screen', () => {
     expect(screen.getByRole('button', { name: 'Find what S1-C1 needs' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Write the prompt for S1-C1' })).toBeNull();
     expect(screen.getByRole('separator', { name: 'Resize the chat' })).toBeInTheDocument();
+  });
+});
+
+describe('PlaceWarning', () => {
+  const place = { asset_id: 'ast_1', version: 1, name: 'Sewer Tunnel' };
+  const planned = {
+    ...shot,
+    refs: [{ ...place, role: 'picture', kind: 'scene', url: '/x' }],
+    staging: {
+      action_in: 'on the street',
+      camera_in: 'in the sewer, looking up',
+      camera_sees: 'the grate and the night sky',
+      places: [{ ...place, fits: false, why: 'It looks along the tunnel.' }],
+    },
+  } as unknown as Shot;
+
+  it('warns about a place that does not match', () => {
+    render(<PlaceWarning shot={planned} />);
+    expect(screen.getByText(/Sewer Tunnel picture doesn’t show/)).toBeTruthy();
+  });
+
+  it('drops the warning once the place is off the shot', () => {
+    render(<PlaceWarning shot={{ ...planned, refs: [] }} />);
+    expect(screen.queryByText(/Sewer Tunnel picture/)).toBeNull();
   });
 });
