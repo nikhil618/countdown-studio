@@ -207,7 +207,13 @@ export function markPodDown(db: Db, id: string, state: PodState, error: string) 
     .where(eq(pods.id, id))
     .run();
   if (!r.downSince) {
-    recordProblem(db, { kind: 'pod_down', message: `${r.name}: ${error}`, podId: id });
+    recordProblem(db, {
+      kind: 'pod_down',
+      message: `${r.name}: ${error}`,
+      podId: id,
+      // A stopped or restarting pod is expected; a wrong password is not.
+      known: state === 'offline' ? 'pod_away' : undefined,
+    });
   }
 }
 

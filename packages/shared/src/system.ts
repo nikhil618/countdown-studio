@@ -56,6 +56,56 @@ export type Problem = z.infer<typeof Problem>;
 export const ProblemList = z.object({ items: z.array(Problem), unseen: z.number().int() });
 export type ProblemList = z.infer<typeof ProblemList>;
 
+// ---------- Issue log ----------
+
+export const IssueKind = z.enum([
+  ...ProblemKind.options,
+  /** A shot was refused by the checks before a render. */
+  'render_blocked',
+  /** The API answered a request with an error. */
+  'request_failed',
+  /** The web app hit an error of its own. */
+  'page_crash',
+]);
+export type IssueKind = z.infer<typeof IssueKind>;
+
+/** Issues that clear up by themselves and need no fix. */
+export const IssueKnown = z.enum(['pod_away']);
+export type IssueKnown = z.infer<typeof IssueKnown>;
+
+/** One thing that went wrong on one day, with how often. */
+export const Issue = z.object({
+  day: z.string(),
+  fingerprint: z.string(),
+  kind: IssueKind,
+  code: z.string().nullable(),
+  /** The newest message. */
+  message: z.string(),
+  known: IssueKnown.nullable(),
+  count: z.number().int(),
+  first_at: z.string(),
+  last_at: z.string(),
+  project_id: z.string().nullable(),
+  shot_id: z.string().nullable(),
+  job_id: z.string().nullable(),
+  pod_id: z.string().nullable(),
+  /** The stack, for errors that have one. */
+  detail: z.string().nullable(),
+});
+export type Issue = z.infer<typeof Issue>;
+
+export const IssueList = z.object({ items: z.array(Issue) });
+export type IssueList = z.infer<typeof IssueList>;
+
+/** An error the web app reports about itself. */
+export const PageErrorBody = z.object({
+  message: z.string().min(1).max(2000),
+  stack: z.string().max(8000).optional(),
+  /** The screen it happened on. */
+  path: z.string().max(500),
+});
+export type PageErrorBody = z.infer<typeof PageErrorBody>;
+
 // ---------- Backups ----------
 
 export const BackupReason = z.enum(['auto', 'manual', 'upgrade', 'restore']);

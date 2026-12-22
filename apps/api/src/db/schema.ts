@@ -402,6 +402,32 @@ export const problems = sqliteTable('problems', {
   seenAt: text('seen_at'),
 });
 
+/**
+ * Everything that went wrong, grouped into one row per issue per day. Clearing the problems list
+ * leaves it alone, so it can be read later to find what needs fixing.
+ */
+export const issues = sqliteTable(
+  'issues',
+  {
+    day: text('day').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    kind: text('kind').notNull(),
+    code: text('code'),
+    message: text('message').notNull(),
+    /** Why it needs no fix (a pod that went away), or null when it might. */
+    known: text('known'),
+    count: integer('count').notNull().default(1),
+    firstAt: text('first_at').notNull(),
+    lastAt: text('last_at').notNull(),
+    projectId: text('project_id'),
+    shotId: text('shot_id'),
+    jobId: text('job_id'),
+    podId: text('pod_id'),
+    detail: text('detail'),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.fingerprint] }), index('issues_last').on(t.lastAt)],
+);
+
 /** What was sent to the model, kept only while debug mode is on in Settings. */
 export const llmDebug = sqliteTable('llm_debug', {
   id: integer('id').primaryKey({ autoIncrement: true }),

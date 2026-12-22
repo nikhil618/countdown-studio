@@ -9,6 +9,7 @@ import { backupDir, openDb, type Db } from './db/index.js';
 import { BackupService } from './lib/backups.js';
 import { LogStream, REDACT } from './lib/logs.js';
 import { getSystemSettings, recordProblem } from './store/system.js';
+import { recordFailedRequest } from './store/issues.js';
 import { systemRoutes } from './routes/system.js';
 import { BlobStore } from './lib/blobs.js';
 import { setAttachmentStore } from './lib/attachments.js';
@@ -82,8 +83,20 @@ export async function buildApp(
   });
 
   app.setErrorHandler((err: FastifyError | HttpError, req, reply) => {
-    if (err instanceof HttpError) return reply.status(err.statusCode).send({ detail: err.detail });
     const status = err.statusCode ?? 500;
+    const route = req.routeOptions.url ?? req.url;
+    recordFailedRequest(
+      db,
+      {
+        method: req.method,
+        route,
+        shotId: route.startsWith('/api/shots/:id') ? (req.params as { id?: string }).id : undefined,
+      },
+      status,
+      err instanceof HttpError ? err.detail : err.message,
+      status >= 500 ? err.stack : undefined,
+    );
+    if (err instanceof HttpError) return reply.status(status).send({ detail: err.detail });
     if (status >= 500) {
       req.log.error({ err }, 'request failed');
       // `ref` matches the request id in the log file, so the full error can be found there.

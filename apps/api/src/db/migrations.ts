@@ -329,4 +329,25 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE chat_messages ADD COLUMN chat_shot_id TEXT REFERENCES shots(id) ON DELETE CASCADE;
   CREATE INDEX chat_messages_chat ON chat_messages(project_id, chat_shot_id, id);
   `,
+  // Everything that goes wrong, one row per issue per day. Clearing problems leaves it alone.
+  `
+  CREATE TABLE issues (
+    day TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    code TEXT,
+    message TEXT NOT NULL,
+    known TEXT,
+    count INTEGER NOT NULL DEFAULT 1,
+    first_at TEXT NOT NULL,
+    last_at TEXT NOT NULL,
+    project_id TEXT,
+    shot_id TEXT,
+    job_id TEXT,
+    pod_id TEXT,
+    detail TEXT,
+    PRIMARY KEY (day, fingerprint)
+  );
+  CREATE INDEX issues_last ON issues(last_at);
+  `,
 ];

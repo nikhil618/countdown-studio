@@ -4,6 +4,7 @@ import { Link, useRouter, type ErrorComponentProps } from '@tanstack/react-route
 import { create } from 'zustand';
 import type { Problem, ProblemKind } from '@studio/shared';
 import { api } from '../api';
+import { reportPageError } from '../report';
 import { ErrorText, btnLink, btnPrimary, btnQuiet } from './ui';
 
 export const PROBLEM_LABEL: Record<ProblemKind, string> = {
@@ -327,6 +328,7 @@ export function CrashScreen({ error: raw, reset }: ErrorComponentProps) {
   const router = useRouter();
   const error = raw instanceof Error ? raw : new Error(String(raw));
   const [copied, setCopied] = useState(false);
+  useEffect(() => reportPageError(raw), [raw]);
   const details = `${error.name}: ${error.message}\n${error.stack ?? ''}\nat ${typeof location !== 'undefined' ? location.pathname : ''}`;
   return (
     <main className="mx-auto box-border flex w-full max-w-[720px] flex-col gap-4 px-6 pt-12 pb-12">

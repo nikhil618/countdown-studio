@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
 import {
   Backups,
+  IssueList,
   Job,
   Pod,
   ProblemList,
@@ -18,6 +19,7 @@ import { makeApp } from './helpers.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { openDb } from '../src/db/index.js';
 import { backupName, listBackups, parseBackupName, pruneBackups } from '../src/lib/backups.js';
+import { listIssues, recordIssue } from '../src/store/issues.js';
 import { LogStream, pruneLogs } from '../src/lib/logs.js';
 
 let app: FastifyInstance;
@@ -250,22 +252,95 @@ describe('backups', () => {
     const file = path.join(dir, 'studio.db');
     const db = openDb(file);
     // Undo the newest migration, as if the database came from the release before it.
-    db.$client.exec(
-      'DROP INDEX chat_messages_chat; ALTER TABLE chat_messages DROP COLUMN chat_shot_id',
-    );
-    db.$client.pragma('user_version = 18');
+    db.$client.exec('DROP TABLE issues');
+    db.$client.pragma('user_version = 19');
     db.$client.close();
 
     openDb(file).$client.close();
     const kept = listBackups(path.join(dir, 'backups'));
     expect(kept.map((b) => b.reason)).toEqual(['upgrade']);
     const old = new Database(path.join(dir, 'backups', kept[0]!.name), { readonly: true });
-    expect(old.pragma('user_version', { simple: true })).toBe(18);
+    expect(old.pragma('user_version', { simple: true })).toBe(19);
     old.close();
 
     // Opening an up-to-date database makes no copy.
     openDb(file).$client.close();
     expect(listBackups(path.join(dir, 'backups'))).toHaveLength(1);
+  });
+});
+
+describe('issue log', () => {
+  const issues = async (q = '') =>
+    IssueList.parse((await inject('GET', `/api/issues${q}`)).json()).items;
+
+  it('says why a render was refused, and keeps it when problems are cleared', async () => {
+    const { shot, project } = await setup();
+    await inject('PATCH', `/api/shots/${shot.id}`, {
+      expected_revision: shot.revision,
+      duration_s: 2,
+    });
+    expect((await inject('POST', `/api/shots/${shot.id}/submit`, {})).statusCode).toBe(400);
+    expect((await inject('POST', `/api/shots/${shot.id}/submit`, {})).statusCode).toBe(400);
+    await inject('POST', '/api/problems/delete', {});
+
+    const list = await issues();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({
+      kind: 'render_blocked',
+      code: 'BAD_DURATION',
+      shot_id: shot.id,
+      project_id: project.id,
+      count: 2,
+      known: null,
+    });
+    // Shots left out of a batch are counted too.
+    await inject('POST', `/api/projects/${project.id}/batch/stage`, {});
+    expect((await issues())[0]!.count).toBe(3);
+  });
+
+  it('groups repeats of a failed request, whatever its ids', async () => {
+    await setup();
+    await inject('GET', '/api/asset-builds/build_aaaaaaaaaaaaaa');
+    await inject('GET', '/api/asset-builds/build_bbbbbbbbbbbbbb');
+    const list = await issues();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ kind: 'request_failed', code: '404', count: 2 });
+    expect(list[0]!.message).toMatch(/^GET \/api\/asset-builds\/:id answered 404: /);
+  });
+
+  it('marks a pod that went away as known, and a failed render as not', async () => {
+    const { shot } = await setup();
+    fake!.failNext = true;
+    await inject('POST', `/api/shots/${shot.id}/submit`, {});
+    for (let i = 0; i < 5; i++) await round();
+    fake!.down = true;
+    await app.dispatcher.pingAll();
+    expect((await issues()).map((i) => [i.kind, i.known]).sort()).toEqual([
+      ['job_failed', null],
+      ['pod_down', 'pod_away'],
+    ]);
+    expect((await issues('?hide_known=true')).map((i) => i.kind)).toEqual(['job_failed']);
+    expect(await issues('?since=2999-01-01T00:00:00Z')).toEqual([]);
+  });
+
+  it('takes errors from the web app', async () => {
+    await setup();
+    const body = { message: 'TypeError: x is undefined', stack: 'at Render', path: '/render' };
+    expect((await inject('POST', '/api/issues/page', body)).statusCode).toBe(204);
+    expect((await issues())[0]).toMatchObject({
+      kind: 'page_crash',
+      code: '/render',
+      detail: 'at Render',
+    });
+  });
+
+  it('drops issues after 90 days', () => {
+    const db = openDb(':memory:');
+    recordIssue(db, { kind: 'llm_failed', message: 'old' });
+    db.$client.prepare("UPDATE issues SET day = '2000-01-01'").run();
+    recordIssue(db, { kind: 'llm_failed', message: 'new' });
+    expect(listIssues(db).items.map((i) => i.message)).toEqual(['new']);
+    db.$client.close();
   });
 });
 
