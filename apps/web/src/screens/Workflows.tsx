@@ -288,13 +288,13 @@ function Selected({
           <div className="flex min-w-0 flex-col gap-1.5">
             <h2 className="m-0 text-xl font-medium">{fam.name}</h2>
             <p className={`m-0 ${mono} break-all text-muted`}>{w?.filename}</p>
-            <div className="flex flex-wrap gap-1.5 text-[13px] text-[#cfd3e5]">
+            <div className="relative flex flex-wrap gap-1.5 text-[13px] text-[#cfd3e5]">
               <span className="rounded-xl bg-[#2b2d3d] px-2.5 py-0.5">
                 {builtin ? 'Built-in' : 'Custom'}
               </span>
               <span className="inline-flex items-center gap-1 rounded-xl bg-[#2b2d3d] py-0.5 pr-1 pl-2.5">
                 {PURPOSE_LABEL[fam.purpose]}
-                <PurposeNote purpose={fam.purpose} />
+                <PurposeNote purpose={fam.purpose} inRow />
               </span>
               <span className="rounded-xl bg-[#2b2d3d] px-2.5 py-0.5">
                 {fam.purpose === 'shot_video'
@@ -412,9 +412,9 @@ function Selected({
             const f = families.find((x) => x.versions.some((y) => y.id === id));
             const ver = f?.versions.find((y) => y.id === id);
             return (
-              <div key={p} className="flex items-baseline justify-between gap-3 text-sm">
+              <div key={p} className="relative flex items-baseline justify-between gap-3 text-sm">
                 <span className="flex-none">
-                  {PURPOSE_LABEL[p]} <PurposeNote purpose={p} />
+                  {PURPOSE_LABEL[p]} <PurposeNote purpose={p} inRow />
                 </span>
                 <span className="min-w-0 text-right text-[#cfd3e5]">
                   {f
@@ -796,8 +796,8 @@ function MappingTable({ w, locked, vName }: { w: WorkflowDetail; locked: boolean
             : `The studio fills these nodes for every ${video ? 'shot' : audio ? 'track' : 'asset'}. Everything else in your workflow stays as you built it.`}
         </p>
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[600px] border-separate border-spacing-0 text-sm">
+      <div className="overflow-x-auto pb-2">
+        <table className="w-full min-w-[500px] border-separate border-spacing-0 text-sm">
           <thead>
             <tr className="text-[13px] text-muted">
               <th

@@ -153,11 +153,15 @@ export function Badge({ n, label }: { n: number; label: string }) {
 export const MINIMAX_NOTE =
   'MiniMax H3: what you can do with these videos is set by your MiniMax H3 license. Check its terms before publishing, for example on a monetised YouTube channel.';
 
-/** A small ⓘ that shows a note on hover or keyboard focus. */
-export function InfoTip({ text, label }: { text: string; label: string }) {
+/**
+ * A small ⓘ that shows a note on hover or keyboard focus. With `inRow` the note lines up with the
+ * nearest `relative` parent instead of the icon, so near a screen edge it can't widen the page
+ * (even a hidden note counts towards the page's width).
+ */
+export function InfoTip({ text, label, inRow }: { text: string; label: string; inRow?: boolean }) {
   const id = useId();
   return (
-    <span className="group relative inline-flex align-middle">
+    <span className={`group inline-flex align-middle ${inRow ? '' : 'relative'}`}>
       <button
         type="button"
         aria-label={label}
@@ -169,7 +173,7 @@ export function InfoTip({ text, label }: { text: string; label: string }) {
       <span
         id={id}
         role="tooltip"
-        className="pointer-events-none invisible absolute top-7 left-0 z-20 w-[280px] rounded-md bg-[#2b2d3d] px-3 py-2 text-left text-[13px] leading-snug font-normal text-[#e7e9f3] opacity-0 shadow-[0_0_0_1px_#595d6c,0_8px_24px_rgba(0,0,0,0.5)] group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100"
+        className={`pointer-events-none invisible absolute left-0 z-20 w-[280px] ${inRow ? 'top-full max-w-full' : 'top-7'} rounded-md bg-[#2b2d3d] px-3 py-2 text-left text-[13px] leading-snug font-normal text-[#e7e9f3] opacity-0 shadow-[0_0_0_1px_#595d6c,0_8px_24px_rgba(0,0,0,0.5)] group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100`}
       >
         {text}
       </span>
@@ -178,8 +182,8 @@ export function InfoTip({ text, label }: { text: string; label: string }) {
 }
 
 /** The licence note for shot video workflows; nothing for other purposes. */
-export function PurposeNote({ purpose }: { purpose: string }) {
+export function PurposeNote({ purpose, inRow }: { purpose: string; inRow?: boolean }) {
   return purpose === 'shot_video' ? (
-    <InfoTip text={MINIMAX_NOTE} label="Licence note for shot video" />
+    <InfoTip text={MINIMAX_NOTE} label="Licence note for shot video" inRow={inRow} />
   ) : null;
 }
