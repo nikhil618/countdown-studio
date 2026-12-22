@@ -13,6 +13,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Chat addresses asked for, with their query. */
+let asked: string[] = [];
+afterEach(() => (asked = []));
+
 const t = '2026-12-18T00:00:00Z';
 const shot = {
   id: 'shot_1',
@@ -88,13 +92,14 @@ const llm = {
   key_set: true,
 };
 
-function mount(hist: unknown = history) {
+function mount(hist: unknown = history, film?: unknown) {
   const calls: string[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const path = url.split('?')[0]!;
       calls.push(`${init?.method ?? 'GET'} ${path}`);
+      if (path.includes('/chat/')) asked.push(url);
       const routes: Record<string, unknown> = {
         '/api/health': {
           ok: true,
@@ -104,7 +109,9 @@ function mount(hist: unknown = history) {
           pods: { total: 0, working: 0 },
         },
         '/api/projects/prj_1': detail,
-        '/api/projects/prj_1/chat/history': hist,
+        // Without a shot in the address, it is the Whole film chat.
+        '/api/projects/prj_1/chat/history': url.includes('shot_id=') ? hist : (film ?? hist),
+        '/api/projects/prj_1/chat/fresh': { cleared: 1 },
         '/api/director/model': llm,
         '/api/shots/shot_1/takes': [],
         '/api/projects/prj_1/chat/proposals/prop_1/accept': {
@@ -117,7 +124,7 @@ function mount(hist: unknown = history) {
         : Response.json({ detail: 'Not found' }, { status: 404 });
     }),
   );
-  useCurrent.setState({ projectId: 'prj_1', shotByProject: {} });
+  useCurrent.setState({ projectId: 'prj_1', shotByProject: {}, chatByProject: {} });
   const router = createRouter({
     routeTree: makeRouter().routeTree,
     history: createMemoryHistory({ initialEntries: ['/direct'] }),
@@ -182,6 +189,48 @@ describe('Direct screen', () => {
     expect(screen.getByRole('button', { name: 'Find what S1-C1 needs' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Write the prompt for S1-C1' })).toBeNull();
     expect(screen.getByRole('separator', { name: 'Resize the chat' })).toBeInTheDocument();
+  });
+});
+
+describe('Shot chats', () => {
+  const turn = history.turns[0]!;
+  const talk = (user: string) => ({ ...history, turns: [{ ...turn, user, proposals: [] }] });
+
+  it('opens the shot’s own chat, switches to Whole film and keeps the draft', async () => {
+    mount(talk('About the stalk'), talk('Break it into shots'));
+    expect(await screen.findByText('About the stalk')).toBeInTheDocument();
+    expect(screen.queryByText('Break it into shots')).toBeNull();
+    fireEvent.change(screen.getByLabelText('About S1-C1, The stalk'), {
+      target: { value: 'Half a thought' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Whole film' }));
+    expect(await screen.findByText('Break it into shots')).toBeInTheDocument();
+    expect(screen.queryByText('About the stalk')).toBeNull();
+    expect(screen.getByLabelText('About The Countdown')).toHaveValue('');
+
+    fireEvent.click(screen.getByRole('button', { name: 'This shot, S1-C1' }));
+    expect(await screen.findByLabelText('About S1-C1, The stalk')).toHaveValue('Half a thought');
+  });
+
+  it('starts fresh after a confirmation, on this chat only', async () => {
+    mount(talk('Old talk'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
+    expect(asked.some((u) => u.includes('/fresh'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Start fresh now' }));
+    await waitFor(() => expect(asked).toContain('/api/projects/prj_1/chat/fresh?shot_id=shot_1'));
+  });
+
+  it('marks where it started fresh, and has nothing left to clear', async () => {
+    mount({ ...talk('Old talk'), fresh_after: 'turn_1' });
+    expect(await screen.findByText(/Started fresh/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start fresh' })).toBeNull();
+  });
+
+  it('waits while the Director answers in another chat', async () => {
+    mount({ ...talk('Hi'), busy_in: 'Whole film' });
+    expect(await screen.findByText(/answering in Whole film/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 });
 

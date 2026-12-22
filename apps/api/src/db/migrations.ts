@@ -324,4 +324,9 @@ export const MIGRATIONS: string[] = [
   `
   UPDATE shots SET staging = NULL WHERE staging IS NOT NULL AND json_extract(staging, '$.places') IS NULL;
   `,
+  // Each shot has its own Director chat. Talk from before this stays in Whole film (null).
+  `
+  ALTER TABLE chat_messages ADD COLUMN chat_shot_id TEXT REFERENCES shots(id) ON DELETE CASCADE;
+  CREATE INDEX chat_messages_chat ON chat_messages(project_id, chat_shot_id, id);
+  `,
 ];

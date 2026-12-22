@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Proposal, ProposalKind, Shot } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { proposals } from '../db/schema.js';
@@ -151,18 +151,23 @@ export function declineProposal(db: Db, projectId: string, id: string) {
 }
 
 /** What the filmmaker decided since the Director last heard, as a line for its next message. */
-export function takeDecisions(db: Db, projectId: string): string {
+export function takeDecisions(db: Db, projectId: string, turnIds: Set<string>): string {
   const codes = codeMap(db, projectId);
   const done = db
     .select()
     .from(proposals)
     .where(and(eq(proposals.projectId, projectId), eq(proposals.reported, false)))
     .all()
-    .filter((r) => r.status !== 'pending');
+    .filter((r) => r.status !== 'pending' && turnIds.has(r.turnId));
   if (!done.length) return '';
   db.update(proposals)
     .set({ reported: true })
-    .where(and(eq(proposals.projectId, projectId), eq(proposals.reported, false)))
+    .where(
+      inArray(
+        proposals.id,
+        done.map((r) => r.id),
+      ),
+    )
     .run();
   const what = {
     revise_shot: 'change to',

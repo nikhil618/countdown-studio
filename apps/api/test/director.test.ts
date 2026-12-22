@@ -403,6 +403,7 @@ describe('director', () => {
       role,
       content,
       shotId: null,
+      chatShotId: null,
       archived,
       createdAt: '',
     });

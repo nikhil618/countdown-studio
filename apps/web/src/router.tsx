@@ -34,7 +34,7 @@ export type BuildSearch = {
   /** With edit: start from scratch instead of the current picture. */
   scratch?: boolean;
 };
-export type DirectSearch = { shot?: string; turn?: string };
+export type DirectSearch = { shot?: string; turn?: string; chat?: 'film' | 'shot' };
 export type ChatsSearch = { show?: ChatsShow; kind?: ChatsKind; tag?: string; q?: string };
 export const CHATS_SHOW = [
   'active',
@@ -89,6 +89,7 @@ const routeTree = rootRoute.addChildren([
     validateSearch: (s: Record<string, unknown>): DirectSearch => ({
       ...(typeof s.shot === 'string' && s.shot && { shot: s.shot }),
       ...(typeof s.turn === 'string' && s.turn && { turn: s.turn }),
+      ...((s.chat === 'film' || s.chat === 'shot') && { chat: s.chat }),
     }),
   }),
   createRoute({

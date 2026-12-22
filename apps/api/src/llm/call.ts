@@ -10,6 +10,7 @@ import { modelFor, recordUsage, type ClientFactory } from './settings.js';
 
 const PURPOSE_LABEL: Partial<Record<PromptPurpose, string>> = {
   director: 'Director',
+  director_shot: 'Director',
   shot_prompt: 'Shot prompt writer',
   asset_character: 'Character builder',
   asset_scene: 'Scene builder',

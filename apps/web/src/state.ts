@@ -11,6 +11,9 @@ export const useCurrent = create<{
   setProject: (id?: string) => void;
   shotByProject: Record<string, string>;
   setShot: (projectId: string, shotId: string) => void;
+  /** Which Director chat is open in each project: the shot on screen's own, or Whole film. */
+  chatByProject: Record<string, 'film' | 'shot'>;
+  setChat: (projectId: string, chat: 'film' | 'shot') => void;
   /** Width of the Director chat on wide screens, in pixels. */
   chatWidth: number;
   setChatWidth: (w: number) => void;
@@ -22,6 +25,9 @@ export const useCurrent = create<{
       shotByProject: {},
       setShot: (projectId, shotId) =>
         set((s) => ({ shotByProject: { ...s.shotByProject, [projectId]: shotId } })),
+      chatByProject: {},
+      setChat: (projectId, chat) =>
+        set((s) => ({ chatByProject: { ...s.chatByProject, [projectId]: chat } })),
       chatWidth: CHAT_WIDTH.initial,
       setChatWidth: (w) => set({ chatWidth: clampChat(w) }),
     }),
