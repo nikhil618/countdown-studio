@@ -381,7 +381,7 @@ export function checkPrompt(
       if (new RegExp(`<Subject\\s+${i + 1}>`, 'i').test(body)) return;
       warnings.push({
         code: 'PLACE_NOT_SHOWN',
-        message: `The place ${p.name} (<Subject ${i + 1}>) is loaded, but the camera and look never put the shot there. Its picture will take over the background; name it with its tag, or take it off the shot.`,
+        message: `The place ${p.name} (<Subject ${i + 1}>) is loaded, but the camera and look never put the shot there. Its picture will take over the background. If the camera sees that place, name it with its tag; if not, take it off the shot.`,
       });
     });
   }
