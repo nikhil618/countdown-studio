@@ -16,7 +16,7 @@ export const H3_SECTIONS = [
   { key: 'camera', header: 'CAMERA', by: 'llm' },
   { key: 'look', header: 'LOOK', by: 'llm' },
   { key: 'sound', header: 'SOUND', by: 'llm' },
-  { key: 'negative', header: 'NEGATIVES', by: 'llm' },
+  { key: 'negative', header: 'MUST STAY THE SAME', by: 'llm' },
 ] as const;
 export type H3SectionKey = (typeof H3_SECTIONS)[number]['key'];
 
@@ -110,6 +110,10 @@ export function studioSections(shot: GuideShot): { refmap: string; identity: str
     map.push(`<Subject ${i + 1}> is ${KIND_WORD[p.kind] ?? 'the reference'} ${p.name}.`),
   );
   shot.voices.forEach((v, i) => map.push(`<Audio ${i + 1}> is the voice ${v.name}.`));
+  if (shot.pictures.length)
+    map.push(
+      'Use the references only for how each one looks, not for pose, framing or background.',
+    );
   const identity = shot.pictures
     .map((p, i) => (p.exact_words.trim() ? `<Subject ${i + 1}> is ${sentence(p.exact_words)}` : ''))
     .filter(Boolean)
@@ -143,6 +147,9 @@ export const REWRITE_CODES = new Set([
   'SCENERY_IN_ACTION',
   'ACTION_TWICE',
   'TIMELINE_GAPS',
+  'SHORT_BEATS',
+  'BAN_LIST',
+  'PLACE_NOT_SHOWN',
 ]);
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -342,6 +349,41 @@ export function checkPrompt(
         section: actionKey,
         message: `The time ranges don't run from 0 to ${shot.duration_s} seconds without gaps.`,
       });
+  }
+
+  // Short time ranges render as separate shots: a 6-second clip becomes a montage.
+  const short = ranges.find(([a, b]) => b - a < 2);
+  if (short)
+    warnings.push({
+      code: 'SHORT_BEATS',
+      section: actionKey,
+      excerpt: `${short[0]} to ${short[1]} seconds`,
+      message:
+        'A time range under 2 seconds. H3 renders each range as its own shot, so short ranges turn the clip into a montage of cuts. Write one continuous take; keep ranges for power effects, 2 seconds or longer.',
+    });
+
+  // A list of things to avoid can bring them in; say what should be there instead.
+  const negative = sections.negative ?? '';
+  const bans = negative.match(/\b(no|not|never|without|avoid|don't|doesn't)\b/gi) ?? [];
+  if (bans.length >= 3)
+    warnings.push({
+      code: 'BAN_LIST',
+      section: 'negative',
+      excerpt: cut(negative),
+      message: `${bans.length} "no ..." phrases. Lists of things to avoid can bring them in; say what must stay the same instead, like "the face of <Subject 1> matches the reference throughout".`,
+    });
+
+  // A place reference pulls the whole background toward its picture, so the shot must use it.
+  if (!legacy) {
+    const body = ['action', 'camera', 'look', 'sound'].map((k) => sections[k] ?? '').join(' ');
+    shot.pictures.forEach((p, i) => {
+      if (p.kind !== 'scene') return;
+      if (new RegExp(`<Subject\\s+${i + 1}>`, 'i').test(body)) return;
+      warnings.push({
+        code: 'PLACE_NOT_SHOWN',
+        message: `The place ${p.name} (<Subject ${i + 1}>) is loaded, but the camera and look never put the shot there. Its picture will take over the background; name it with its tag, or take it off the shot.`,
+      });
+    });
   }
 
   // Length rules.

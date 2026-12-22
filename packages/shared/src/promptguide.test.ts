@@ -31,7 +31,7 @@ const good = () => ({
   look: '2D donghua animation, dusk light through smoke, warm rim light, muted palette with red accents.',
   sound: 'Distant sirens, falling debris, a sharp metallic scrape as the sword lifts.',
   negative:
-    'No subtitles, no watermark, no extra characters, keep the face, hair and jacket of <Subject 1> unchanged.',
+    'The face, hair and jacket of <Subject 1> match the reference throughout. Only <Subject 1> and the sword <Subject 2> are in frame.',
 });
 
 const codes = (c: ReturnType<typeof checkPrompt>) => ({
@@ -43,7 +43,7 @@ describe('prompt guide', () => {
   it('writes the reference map and identity from the refs', () => {
     const s = studioSections({ ...shot, voices: [{ name: 'Hero voice' }] });
     expect(s.refmap).toBe(
-      'Create a 8-second 16:9 video. <Subject 1> is the character Hero. <Subject 2> is the prop Sword. <Audio 1> is the voice Hero voice.',
+      'Create a 8-second 16:9 video. <Subject 1> is the character Hero. <Subject 2> is the prop Sword. <Audio 1> is the voice Hero voice. Use the references only for how each one looks, not for pose, framing or background.',
     );
     expect(s.identity).toBe(`<Subject 1> is ${HERO}. <Subject 2> is ${SWORD}.`);
   });
@@ -128,6 +128,36 @@ describe('prompt guide', () => {
     p.action =
       '0-2 s <Subject 1> grips the sword <Subject 2>. 3-6 s <Subject 1> raises the sword <Subject 2>.';
     expect(codes(checkPrompt(p, shot)).warnings).toEqual(['TIMELINE_GAPS']);
+  });
+
+  it('warns about short time ranges, ban lists and a place that never appears', () => {
+    // Take 2 of "Rain Through the Grate": 1-second ranges rendered as five cuts.
+    const place: GuideShot = {
+      ...shot,
+      duration_s: 6,
+      pictures: [...shot.pictures, { name: 'Sewer Tunnel', kind: 'scene', exact_words: '' }],
+    };
+    const p = {
+      ...studioSections(place),
+      action:
+        'From 0 to 1 seconds <Subject 1> steps onto the grate. From 1 to 3 seconds <Subject 1> lifts the sword <Subject 2>. From 3 to 6 seconds <Subject 1> holds still.',
+      camera: 'Low angle.',
+      negative: 'No subtitles, no watermark, no logos, no extra characters.',
+    };
+    const c = checkPrompt(p, place);
+    expect(codes(c).warnings).toEqual([
+      'NO_EXACT_WORDS',
+      'SHORT_BEATS',
+      'BAN_LIST',
+      'PLACE_NOT_SHOWN',
+    ]);
+    expect(c.warnings.find((w) => w.code === 'SHORT_BEATS')!.excerpt).toBe('0 to 1 seconds');
+    expect(c.warnings.find((w) => w.code === 'BAN_LIST')!.message).toMatch(
+      /^4 "no \.\.\." phrases/,
+    );
+    // Named in the look, the place is fine.
+    p.camera = 'Low angle inside <Subject 3>.';
+    expect(codes(checkPrompt(p, place)).warnings).not.toContain('PLACE_NOT_SHOWN');
   });
 
   it('warns about long clips, long single-character shots and cuts with two characters', () => {
