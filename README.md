@@ -127,6 +127,13 @@ The studio never stores or shows the password itself, only the variable's name.
 
 The screens update live from one event stream (`GET /api/events`).
 
+When a clip comes back, the studio looks through it for **cuts to another shot** and **black
+bars** along the edges. What it finds shows under the take and on the clip in **Render** and
+**Queue**; click a time to jump to that cut. It is a guide only: a flagged take can still go in
+the cut. Slow fades between shots can slip past it. Clips you already have are checked the next
+time the studio starts. The check runs on your computer with an ffmpeg that `pnpm install`
+brings along (set `FFMPEG_PATH` in `.env` to use another).
+
 ### Run on several pods
 
 Add as many pods as you like, on **Settings → Pods** or at the bottom of **Render**. Set

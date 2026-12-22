@@ -1,4 +1,4 @@
-import type { Attachment } from '@studio/shared';
+import type { Attachment, ClipCheck } from '@studio/shared';
 import { sqliteTable, text, integer, real, primaryKey, index } from 'drizzle-orm/sqlite-core';
 
 export const projects = sqliteTable('projects', {
@@ -228,6 +228,8 @@ export const jobs = sqliteTable('jobs', {
   modelsSwitched: integer('models_switched', { mode: 'boolean' }).notNull().default(false),
   /** The ComfyUI workflow exactly as it went to the pod, with the studio's values in it. */
   sentGraph: text('sent_graph', { mode: 'json' }).$type<Record<string, unknown>>(),
+  /** Cuts and black bars found in a finished shot clip; null until it has been checked. */
+  clipCheck: text('clip_check', { mode: 'json' }).$type<ClipCheck>(),
 });
 
 /**

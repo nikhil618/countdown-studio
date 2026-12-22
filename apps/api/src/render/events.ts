@@ -1,4 +1,4 @@
-import { asc, gte, inArray, or } from 'drizzle-orm';
+import { asc, eq, gte, inArray, or } from 'drizzle-orm';
 import { ACTIVE_JOB_STATUSES, type StudioEvent } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { batches, jobs, pods, problems, projects } from '../db/schema.js';
@@ -58,6 +58,20 @@ export class EventHub {
 
   private emit(e: StudioEvent) {
     for (const fn of this.listeners) fn(e);
+  }
+
+  /** Says a job changed in a way its status doesn't show, like a clip check coming in. */
+  jobChanged(id: string) {
+    const j = this.db.select().from(jobs).where(eq(jobs.id, id)).get();
+    if (!j) return;
+    this.emit({
+      type: 'job',
+      id: j.id,
+      status: j.status,
+      project_id: j.projectId ?? null,
+      shot_id: j.shotId ?? null,
+      pod_id: j.podId ?? null,
+    });
   }
 
   /** Remembers how things are now, without sending anything. */
