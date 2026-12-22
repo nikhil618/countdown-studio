@@ -9,6 +9,7 @@ import type {
   ShotStaging,
   ShotStatus,
 } from '@studio/shared';
+import { withLibraryIdentity } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import {
   assets,
@@ -89,7 +90,13 @@ function toDto(
     description: r.description,
     duration_s: r.durationS,
     status: r.status as ShotStatus,
-    prompt_sections: r.promptSections ?? null,
+    // Identity always comes from the library as it is now, in slot order.
+    prompt_sections: withLibraryIdentity(
+      r.promptSections ?? null,
+      refs
+        .filter((x) => x.ref.role === 'picture')
+        .map((x) => ({ exact_words: x.asset.exactWords })),
+    ),
     staging: r.staging ?? null,
     refs: refs.map((x) => ({
       asset_id: x.asset.id,

@@ -114,11 +114,30 @@ export function studioSections(shot: GuideShot): { refmap: string; identity: str
     map.push(
       'Use the references only for how each one looks, not for pose, framing or background.',
     );
-  const identity = shot.pictures
+  return { refmap: map.join(' '), identity: identityFor(shot.pictures) };
+}
+
+/** The identity paragraph: each picture's exact words from the library, in slot order. */
+export function identityFor(pictures: Pick<GuideRef, 'exact_words'>[]): string {
+  return pictures
     .map((p, i) => (p.exact_words.trim() ? `<Subject ${i + 1}> is ${sentence(p.exact_words)}` : ''))
     .filter(Boolean)
     .join(' ');
-  return { refmap: map.join(' '), identity };
+}
+
+/**
+ * A guide-layout prompt with its identity paragraph rebuilt from the library as it is now.
+ * Identity belongs to the library, so exact words saved or changed after the prompt was
+ * written still reach the render. Older-layout prompts come back unchanged.
+ */
+export function withLibraryIdentity(
+  sections: Record<string, string> | null,
+  pictures: Pick<GuideRef, 'exact_words'>[],
+): Record<string, string> | null {
+  if (!sections || isLegacyPrompt(sections)) return sections;
+  if (!Object.values(sections).some((v) => v.trim())) return sections;
+  const identity = identityFor(pictures);
+  return sections.identity === identity ? sections : { ...sections, identity };
 }
 
 // ---------- Checks ----------
@@ -227,7 +246,7 @@ export function checkPrompt(
       problems.push({
         code: 'IDENTITY_MISMATCH',
         section: legacy ? 'characters' : 'identity',
-        message: `The prompt doesn't carry ${p.name}'s exact words unchanged (<Subject ${i + 1}>). Retyped looks drift; paste them from the library.`,
+        message: `The prompt doesn't carry ${p.name}'s exact words unchanged (<Subject ${i + 1}>). Retyped looks drift. Press Write it again: the new layout takes each look from the library automatically.`,
       });
     }
   });
