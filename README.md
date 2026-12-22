@@ -363,6 +363,14 @@ Repeats on one day are counted together, and clearing the bell leaves the log al
 stops or restarts is marked as known (`pod_away`). Read it at `GET /api/issues`
 (`?hide_known=true`, `?since=<time>`).
 
+**Self-repair.** A saved prompt is fitted to its shot every time it is used. If you change a
+shot's length or frame shape, rename an asset, or reorder, add or remove pictures, the opening
+line is written again, `<Subject N>` tags follow their asset to its new slot, and exact words come
+from the library. The words you or the model wrote stay as they are. What this can't settle (a prompt in
+the older layout, or one about an asset that is off the shot) is refused when you render, and
+**Takes and prompt** writes a new prompt for you to save or discard. Repairs that reach a render
+are in the issue log as `prompt_repaired`.
+
 **Time limits.** A render that runs longer than the limit in **Settings → Time limits and
 backups** (60 minutes to start with) is stopped on its pod and marked failed. Uploads to a pod
 may take 5 minutes, downloads 10, and a cloud model request 10 (retried twice if the

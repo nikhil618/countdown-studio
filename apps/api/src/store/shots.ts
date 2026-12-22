@@ -9,7 +9,7 @@ import type {
   ShotStaging,
   ShotStatus,
 } from '@studio/shared';
-import { withLibraryIdentity } from '@studio/shared';
+import { repairPrompt, type PromptRepair } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import {
   assets,
@@ -62,23 +62,51 @@ export function shotDtos(db: Db, projectId: string): Shot[] {
     )
     .orderBy(asc(shotRefs.position))
     .all();
+  const frameShape = frameShapeOf(db, projectId);
   return rows.map((r) =>
     toDto(
       r,
       codes.get(r.id)!,
+      frameShape,
       refs.filter((x) => x.ref.shotId === r.id),
     ),
   );
 }
 
+type RefRow = { ref: typeof shotRefs.$inferSelect; asset: typeof assets.$inferSelect };
+
+const fitPrompt = (r: ShotRow, frameShape: string, refs: RefRow[]) =>
+  repairPrompt(r.promptSections ?? null, {
+    duration_s: r.durationS,
+    frame_shape: frameShape,
+    pictures: refs
+      .filter((x) => x.ref.role === 'picture')
+      .map((x) => ({ name: x.asset.name, kind: x.asset.kind, exact_words: x.asset.exactWords })),
+    voices: refs.filter((x) => x.ref.role === 'voice').map((x) => ({ name: x.asset.name })),
+  });
+
+/** What was put right in a shot's saved prompt to make it fit, for the issue log. */
+export function promptRepairs(db: Db, id: string): PromptRepair[] {
+  const r = shotRow(db, id);
+  const refs = db
+    .select({ ref: shotRefs, asset: assets })
+    .from(shotRefs)
+    .innerJoin(assets, eq(assets.id, shotRefs.assetId))
+    .where(eq(shotRefs.shotId, id))
+    .orderBy(asc(shotRefs.position))
+    .all();
+  return fitPrompt(r, frameShapeOf(db, r.projectId), refs).repairs;
+}
+
+const frameShapeOf = (db: Db, projectId: string) =>
+  db.select({ f: projects.frameShape }).from(projects).where(eq(projects.id, projectId)).get()?.f ??
+  '16:9';
+
 function toDto(
   r: ShotRow,
   code: string,
-  refs: {
-    ref: typeof shotRefs.$inferSelect;
-    asset: typeof assets.$inferSelect;
-    version: typeof assetVersions.$inferSelect;
-  }[],
+  frameShape: string,
+  refs: (RefRow & { version: typeof assetVersions.$inferSelect })[],
 ): Shot {
   return {
     id: r.id,
@@ -90,13 +118,8 @@ function toDto(
     description: r.description,
     duration_s: r.durationS,
     status: r.status as ShotStatus,
-    // Identity always comes from the library as it is now, in slot order.
-    prompt_sections: withLibraryIdentity(
-      r.promptSections ?? null,
-      refs
-        .filter((x) => x.ref.role === 'picture')
-        .map((x) => ({ exact_words: x.asset.exactWords })),
-    ),
+    // Saved prompts are fitted to the shot and the library as they are now.
+    prompt_sections: fitPrompt(r, frameShape, refs).sections,
     staging: r.staging ?? null,
     refs: refs.map((x) => ({
       asset_id: x.asset.id,

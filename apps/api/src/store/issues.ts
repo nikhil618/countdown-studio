@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, isNull, lt, sql } from 'drizzle-orm';
-import type { Issue, IssueKind, IssueKnown, IssueList } from '@studio/shared';
+import type { Issue, IssueKind, IssueKnown, IssueList, PromptRepair } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { issues, shots } from '../db/schema.js';
 import { now } from '../lib/http.js';
@@ -42,7 +42,7 @@ export function recordIssue(db: Db, p: IssueInput): void {
     const fingerprint = [
       p.kind,
       p.code ?? '',
-      p.kind === 'render_blocked' ? (p.shotId ?? '') : '',
+      p.kind === 'render_blocked' || p.kind === 'prompt_repaired' ? (p.shotId ?? '') : '',
       shape(p.message),
     ].join('|');
     const latest = {
@@ -124,6 +124,28 @@ export function recordBlocked(db: Db, shotId: string, reasons: Coded[]) {
       message: r.message,
       shotId,
       projectId: shot?.projectId,
+    });
+}
+
+const REPAIRED: Record<PromptRepair, string> = {
+  OPENING_LINE: 'The opening line was written again to match the shot.',
+  TAGS_RENUMBERED: 'Subject and audio tags were renumbered to follow their assets.',
+  EXACT_WORDS: 'Exact words were filled in from the library.',
+};
+
+/** Records what was put right in a prompt that went to a render. */
+export function recordRepairs(
+  db: Db,
+  job: { jobId: string; shotId: string; projectId: string },
+  repairs: PromptRepair[],
+) {
+  for (const code of repairs)
+    recordIssue(db, {
+      kind: 'prompt_repaired',
+      code,
+      message: REPAIRED[code],
+      known: 'repaired',
+      ...job,
     });
 }
 

@@ -62,6 +62,8 @@ export const IssueKind = z.enum([
   ...ProblemKind.options,
   /** A shot was refused by the checks before a render. */
   'render_blocked',
+  /** A saved prompt no longer fit its shot, and the studio put it right before a render. */
+  'prompt_repaired',
   /** The API answered a request with an error. */
   'request_failed',
   /** The web app hit an error of its own. */
@@ -70,7 +72,7 @@ export const IssueKind = z.enum([
 export type IssueKind = z.infer<typeof IssueKind>;
 
 /** Issues that clear up by themselves and need no fix. */
-export const IssueKnown = z.enum(['pod_away']);
+export const IssueKnown = z.enum(['pod_away', 'repaired']);
 export type IssueKnown = z.infer<typeof IssueKnown>;
 
 /** One thing that went wrong on one day, with how often. */
