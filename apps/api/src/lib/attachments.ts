@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Attachment } from '@studio/shared';
 import type { BlobStore } from './blobs.js';
+import { smallPicture } from './smallpicture.js';
 
 /**
  * Chat attachments are stored as `{ type: 'attachment', sha256, name, mime }` blocks, so the
@@ -26,7 +27,7 @@ export const attachmentBlock = (a: Attachment): AttachmentBlock => ({
 
 type Block = { type: string; [k: string]: unknown };
 
-function expandOne(a: AttachmentBlock): Block[] {
+async function expandOne(a: AttachmentBlock, small: boolean): Promise<Block[]> {
   if (!store) return [{ type: 'text', text: `[Attached ${a.name}, but it could not be read.]` }];
   let data: Buffer;
   try {
@@ -34,14 +35,20 @@ function expandOne(a: AttachmentBlock): Block[] {
   } catch {
     return [{ type: 'text', text: `[Attached ${a.name}, but the file is missing.]` }];
   }
-  if (a.mime.startsWith('image/'))
+  if (a.mime.startsWith('image/')) {
+    const copy = small ? await smallPicture(store.pathOf(a.sha256)) : null;
     return [
       { type: 'text', text: `Attached picture: ${a.name}` },
       {
         type: 'image',
-        source: { type: 'base64', media_type: a.mime, data: data.toString('base64') },
+        source: {
+          type: 'base64',
+          media_type: copy ? 'image/jpeg' : a.mime,
+          data: (copy ?? data).toString('base64'),
+        },
       },
     ];
+  }
   if (a.mime === 'application/pdf')
     return [
       {
@@ -55,24 +62,26 @@ function expandOne(a: AttachmentBlock): Block[] {
   return [{ type: 'text', text: `Attached file: ${a.name}\n\n${text}` }];
 }
 
-/** The messages with every attachment block turned into what the model reads. */
-export function expandAttachments<M>(messages: M[]): M[] {
-  return expandAny(messages as { role: string; content: unknown }[]) as M[];
-}
-
-function expandAny(messages: { role: string; content: unknown }[]) {
-  if (!messages.some((m) => Array.isArray(m.content) && m.content.some(isAttachment)))
-    return messages;
-  return messages.map((m) =>
-    Array.isArray(m.content) && m.content.some(isAttachment)
-      ? {
-          ...m,
-          content: (m.content as Block[]).flatMap((b) =>
-            isAttachment(b) ? expandOne(b as AttachmentBlock) : [b],
-          ),
-        }
-      : m,
-  );
+/**
+ * The messages with every attachment block turned into what the model reads. With
+ * `smallPictures`, big pictures go as a shrunken copy; the saved file stays as it is.
+ */
+export async function expandAttachments<M>(
+  messages: M[],
+  opts: { smallPictures?: boolean } = {},
+): Promise<M[]> {
+  const small = !!opts.smallPictures;
+  const one = async (m: M): Promise<M> => {
+    const content = (m as { content?: unknown }).content;
+    if (!Array.isArray(content) || !content.some(isAttachment)) return m;
+    const blocks = await Promise.all(
+      (content as Block[]).map((b) =>
+        isAttachment(b) ? expandOne(b as AttachmentBlock, small) : [b],
+      ),
+    );
+    return { ...m, content: blocks.flat() };
+  };
+  return Promise.all(messages.map(one));
 }
 
 const isAttachment = (b: unknown) => (b as { type?: string })?.type === 'attachment';
