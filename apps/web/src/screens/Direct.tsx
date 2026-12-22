@@ -5,6 +5,7 @@ import {
   joinPromptSections,
   modelLabel,
   modelsFor,
+  neededAssets,
   wrongPlaces,
   type ChatEvent,
   type ChatStep,
@@ -252,9 +253,9 @@ function Chat({
   const modelName = llm.data && modelLabel(llm.data.provider, llm.data.model);
   // A shot with no Picture refs has nothing to lock its look, and the Director's last
   // request may still be unbuilt: in both cases, building comes before writing the prompt.
-  const unbuilt = (history.data?.turns.at(-1)?.steps ?? [])
-    .flatMap((st) => st.needs ?? [])
-    .some((n) => !have.has(n.name.trim().toLowerCase()));
+  const unbuilt = neededAssets(history.data?.turns.at(-1)?.steps ?? []).some(
+    (n) => !have.has(n.name.trim().toLowerCase()),
+  );
   const noRefs = !!shot && (unbuilt || !shot.refs.some((r) => r.role === 'picture'));
   const chips = !shot
     ? ['Break the story into shots']
@@ -505,7 +506,7 @@ function Turn({
   debug?: boolean;
   onSend?: (text: string) => void;
 }) {
-  const needs = turn.steps.flatMap((s) => s.needs ?? []);
+  const needs = neededAssets(turn.steps);
   return (
     <div
       data-turn={turn.turn_id}

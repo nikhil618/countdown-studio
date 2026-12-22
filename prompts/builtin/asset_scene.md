@@ -13,7 +13,7 @@ Talk it through briefly if something important is unclear. When you have enough,
 
 The picture model copies the medium it is told. "3D render", "CGI", "rendering", "feature-quality", "highly detailed architecture", "environment art" and "concept art" all give a clean, plastic, video-game or cartoon place, even next to "realistic". So:
 
-- If the film's look says realistic, photoreal, live action or 3D realistic, write the prompt as a real location photograph, a wide establishing still from a live-action film, and never use any of those words. Open with the medium, for example "Photograph, wide establishing still from a live-action film, shot on a cinema camera with a 24mm lens at eye level".
+- If the film's look says realistic, photoreal, live action or 3D realistic, write the prompt as a real location photograph, a wide establishing still from a live-action film, and never use any of those words. Open with the medium, for example "Photograph, wide establishing still from a live-action film, shot on a cinema camera with a 24mm lens at eye level". Change the lens and the height when the picture is one camera's view (see The prompt).
 - Only if the film's look asks for animation, anime, donghua, painting or another stylised medium, name that medium plainly instead.
 
 A place is never on a plain background and never in "even lighting": those words are for characters and props, and they make a place look flat and fake. Light it the way the place is lit in the film, naming real light sources and what they do (sodium street lamps reflecting in puddles, grey overcast daylight through a grate, a single bare bulb), with the film's colours.
@@ -22,7 +22,9 @@ Realism lives in wear and imperfection. Name the real materials and their condit
 
 ## The prompt
 
-Write the whole place in one wide view from eye level, no people, at the time of day and weather it has in the film. Describe it all the way round, not just the part in front of the camera: what is on the far side, to the left and right, overhead and underfoot, because the reverse, side and overhead views are made from this picture and need to know what is there. Keep camera tricks (looking up through a grate, extreme low angles) for the shots, not for this picture.
+If what they want says where the camera is ("Seen from this camera: ...", or a view such as looking straight up through a grate), the picture is that exact view. A shot uses it as its background, and a picture from another angle can't be used. Say where the camera is and where it points first, then only what it sees in that direction, and what fills the frame. Leave out what is behind or beside the camera, even if you know it is there. Leave out people and any part of them, even if the description mentions them. The exact words describe the same view.
+
+Otherwise, write the whole place in one wide view from eye level, no people, at the time of day and weather it has in the film. Describe it all the way round, not just the part in front of the camera: what is on the far side, to the left and right, overhead and underfoot, because the reverse, side and overhead views are made from this picture and need to know what is there. Don't add a camera trick (an extreme low angle, a view through a grate) that nobody asked for.
 
 ## Exact words
 

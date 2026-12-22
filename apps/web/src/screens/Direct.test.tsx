@@ -153,6 +153,23 @@ describe('Direct screen', () => {
     );
   });
 
+  it('shows one build button when two steps asked for the same place', async () => {
+    const step = (tool: string, name: string, description: string) => ({
+      tool,
+      label: tool,
+      ok: true,
+      needs: [{ name, kind: 'scene', description, shots: ['S1-C1'] }],
+    });
+    const steps = [
+      step('plan_shot', 'Grate From Below', 'First words'),
+      step('request_assets', 'grate from below', 'Later words'),
+    ];
+    mount({ ...history, turns: [{ ...history.turns[0]!, proposals: [], steps }] });
+    expect(await screen.findByText('1 of 1 to build')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /^Build grate/i })).toHaveLength(1);
+    expect(screen.getByText('Later words')).toBeInTheDocument();
+  });
+
   it('renders Markdown and turns missing assets into build buttons', async () => {
     mount({
       ...history,

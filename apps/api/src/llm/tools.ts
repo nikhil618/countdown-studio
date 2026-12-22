@@ -31,6 +31,8 @@ export type ToolEnv = {
   toolUseId: string;
   /** In a shot's own chat, the only shot the tools may change. */
   onlyShotId?: string | null;
+  /** Already asked for in this turn, so the filmmaker has a build button for each. */
+  asked?: AssetNeed[];
   call: Omit<CallContext, 'purpose' | 'promptVersion' | 'onText'>;
   kick: () => void;
   onProposal: (p: ReturnType<typeof createProposal>) => void;
@@ -422,7 +424,7 @@ export const TOOLS = [
               {
                 name: taken ? `${i.place_name} (${s.code} view)` : i.place_name,
                 kind: 'scene',
-                description: `${st.camera_sees} Seen from this camera: ${st.camera_in}. No people.`,
+                description: `${st.camera_sees} Seen from this camera: ${st.camera_in}. The place is empty: no people, no parts of people.`,
                 shots: [s.code],
               },
             ]
@@ -431,7 +433,7 @@ export const TOOLS = [
         result:
           `Planned ${s.code}. ${placeAdvice(planned)}` +
           (needs.length
-            ? ` The filmmaker now sees a button to build ${needs[0]!.name}. Don't write the prompt until it is built.`
+            ? ` The filmmaker now sees a button to build ${needs[0]!.name}, so don't call request_assets for it. Don't suggest refs with it or write the prompt until it is built.`
             : '') +
           (wrong.length ? ` The shot has ${wrong.join(', ')} now: suggest refs without it.` : ''),
         label: `Planned where ${s.code} happens`,
@@ -569,10 +571,17 @@ export const TOOLS = [
       const have = new Set(
         projectAssetList(env.db, env.projectId).map((a) => a.name.trim().toLowerCase()),
       );
-      const needs = i.needs.filter((n) => !have.has(n.name.trim().toLowerCase()));
-      const already = i.needs.length - needs.length;
-      if (!needs.length)
+      const missing = i.needs.filter((n) => !have.has(n.name.trim().toLowerCase()));
+      const already = i.needs.length - missing.length;
+      if (!missing.length)
         throw new ToolError('All of those are already in the project. Use them as refs.');
+      const asked = new Set(env.asked?.map((n) => n.name.trim().toLowerCase()));
+      const needs = missing.filter((n) => !asked.has(n.name.trim().toLowerCase()));
+      if (!needs.length)
+        return {
+          result: `The filmmaker already has a button to build ${missing.map((x) => x.name).join(', ')}. Wait for them.`,
+          label: 'Already asked for the build',
+        };
       const n = needs.length;
       return {
         result:

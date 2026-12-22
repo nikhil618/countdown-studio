@@ -1,6 +1,13 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
-import type { Attachment, ChatEvent, ChatHistory, ChatStep, ChatTurn } from '@studio/shared';
+import type {
+  AssetNeed,
+  Attachment,
+  ChatEvent,
+  ChatHistory,
+  ChatStep,
+  ChatTurn,
+} from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { chatMessages, llmCalls, projects } from '../db/schema.js';
 import { conflict, notFound, now } from '../lib/http.js';
@@ -209,6 +216,7 @@ async function runTurn(
   };
   const purpose = chat ? 'director_shot' : 'director';
   let steps = 0;
+  const asked: AssetNeed[] = [];
   let lastInput = 0;
   let note: string | null = null;
   try {
@@ -290,6 +298,7 @@ async function runTurn(
               turnId: run.turnId,
               toolUseId: b.id,
               onlyShotId: chat,
+              asked,
               call,
               kick: deps.kick,
               onProposal: (proposal) => emit({ type: 'proposal', proposal }),
@@ -301,6 +310,7 @@ async function runTurn(
         } catch (e) {
           r = { result: `Failed: ${describeLlmError(e)}`, label: `Tried ${b.name}`, ok: false };
         }
+        asked.push(...(r.needs ?? []));
         const step: ChatStep = {
           tool: b.name,
           label: r.label,

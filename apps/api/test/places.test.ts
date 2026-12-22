@@ -186,13 +186,35 @@ describe('places', () => {
       {
         name: 'Street Grate From Below',
         kind: 'scene',
-        description: `${VIEW} Seen from this camera: in the sewer, looking up. No people.`,
+        description: `${VIEW} Seen from this camera: in the sewer, looking up. The place is empty: no people, no parts of people.`,
         shots: ['S1-C1'],
       },
     ]);
     expect(s.last).toContain('S1-C1 still has Sewer Tunnel');
     expect(s.shot().prompt_sections).toBeNull();
     expect(s.shot().staging?.camera_sees).toBe(VIEW);
+  });
+
+  it('asks once for a place, even when the model asks for it again', async () => {
+    const need = (name: string) => ({ name, kind: 'scene', description: 'A wet grate' });
+    const s = await studio(
+      [
+        ['plan_shot', PLAN],
+        ['request_assets', { needs: [need('street grate from below ')] }],
+        ['request_assets', { needs: [need('Street Grate From Below'), need('Alley')] }],
+      ],
+      verdict(false),
+    );
+    const { all, last } = await s.chat();
+    expect(all.join()).toContain('already has a button to build street grate from below');
+    expect(last).toContain('Asked the filmmaker to build Alley.');
+    const url = `/api/projects/${s.shot().project_id}/chat/history`;
+    const h = ChatHistory.parse((await app!.inject({ method: 'GET', url })).json());
+    expect(h.turns[0]!.steps.map((x) => x.needs?.map((n) => n.name))).toEqual([
+      ['Street Grate From Below'],
+      undefined,
+      ['Alley'],
+    ]);
   });
 
   it('stops when the model stays busy', async () => {
