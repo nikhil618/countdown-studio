@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
+  NEEDS_NEW_PROMPT,
   SIZE_PRESETS,
   isLegacyPrompt,
   joinPromptSections,
@@ -10,7 +11,7 @@ import {
   type Preflight,
   type Shot,
 } from '@studio/shared';
-import { api } from '../api';
+import { ApiError, api } from '../api';
 import { useCurrent } from '../state';
 import { ClipFlag, ClipReport } from '../components/ClipCheck';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono } from '../components/ui';
@@ -62,6 +63,8 @@ function Takes({
     refetchInterval: shot.status === 'queued' || shot.status === 'running' ? 4000 : false,
   });
   const [picked, setPicked] = useState<string[]>([]);
+  /** Counts renders refused because the prompt no longer fits; each one asks for a new prompt. */
+  const [refused, setRefused] = useState(0);
   const list = takes.data ?? [];
   const shown = (picked.length ? picked : list.slice(0, 2).map((t) => t.id))
     .map((id) => list.find((t) => t.id === id))
@@ -163,8 +166,14 @@ function Takes({
       )}
 
       <div className="flex flex-wrap gap-6 border-t border-line pt-5">
-        <PromptBox shot={shot} onSaved={refresh} />
-        <NextTake shot={shot} frame={frame} takes={list} onQueued={refresh} />
+        <PromptBox shot={shot} refused={refused} onSaved={refresh} />
+        <NextTake
+          shot={shot}
+          frame={frame}
+          takes={list}
+          onQueued={refresh}
+          onStalePrompt={() => setRefused((n) => n + 1)}
+        />
       </div>
     </main>
   );
@@ -249,18 +258,39 @@ function TakePane({
   );
 }
 
-function PromptBox({ shot, onSaved }: { shot: Shot; onSaved: () => void }) {
+function PromptBox({
+  shot,
+  refused,
+  onSaved,
+}: {
+  shot: Shot;
+  refused: number;
+  onSaved: () => void;
+}) {
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
   const [ask, setAsk] = useState('');
   const write = useMutation({
-    mutationFn: () => api.writePrompt(shot.id),
+    /** 'stale' when a refused render asked for it, not a click. */
+    mutationFn: (_why: 'asked' | 'stale') => api.writePrompt(shot.id),
     onSuccess: (r) => setEdit(r.prompt_sections),
   });
+  // A render was refused because the prompt doesn't fit the shot: write a new one to look over.
+  const answered = useRef(0);
+  const replacing = write.variables === 'stale' && (write.isPending || !!edit);
+  const writeNew = write.mutate;
+  useEffect(() => {
+    if (refused <= answered.current) return;
+    answered.current = refused;
+    // Never over words being edited by hand.
+    if (edit || write.isPending) return;
+    writeNew('stale');
+  }, [refused, edit, write.isPending, writeNew]);
   const save = useMutation({
     mutationFn: (sections: Record<string, string>) =>
       api.patchShot(shot.id, { expected_revision: shot.revision, prompt_sections: sections }),
     onSuccess: () => {
       setEdit(null);
+      write.reset();
       onSaved();
     },
   });
@@ -304,13 +334,20 @@ function PromptBox({ shot, onSaved }: { shot: Shot; onSaved: () => void }) {
             type="button"
             className={btnLink}
             disabled={write.isPending}
-            onClick={() => write.mutate()}
+            onClick={() => write.mutate('asked')}
           >
             {write.isPending ? 'Writing…' : text ? 'Write it again' : 'Write it'}
           </button>
           {edit ? (
             <>
-              <button type="button" className={btnLink} onClick={() => setEdit(null)}>
+              <button
+                type="button"
+                className={btnLink}
+                onClick={() => {
+                  setEdit(null);
+                  write.reset();
+                }}
+              >
                 Discard
               </button>
               <button
@@ -356,6 +393,13 @@ function PromptBox({ shot, onSaved }: { shot: Shot; onSaved: () => void }) {
           </div>
         ))}
       </div>
+      {replacing && (
+        <p role="status" className="m-0 text-sm text-warn">
+          {edit
+            ? 'The saved prompt no longer fits this shot, so here is a new one. Save it, then render again. Discard keeps the old one.'
+            : 'The saved prompt no longer fits this shot. Writing a new one…'}
+        </p>
+      )}
       {edit && <p className="m-0 text-[13px] text-muted">Not saved until you press Save prompt.</p>}
       {!edit && text && isLegacyPrompt(shot.prompt_sections) && (
         <p className="m-0 text-[13px] text-muted">
@@ -426,11 +470,13 @@ function NextTake({
   frame,
   takes,
   onQueued,
+  onStalePrompt,
 }: {
   shot: Shot;
   frame: keyof typeof SIZE_PRESETS;
   takes: Job[];
   onQueued: () => void;
+  onStalePrompt: () => void;
 }) {
   const sizes = SIZE_PRESETS[frame];
   const [seed, setSeed] = useState<'new' | number>('new');
@@ -442,6 +488,14 @@ function NextTake({
         size: { width: sizes[size]!.width, height: sizes[size]!.height },
       }),
     onSuccess: onQueued,
+    onError: (e) => {
+      const found = (e instanceof ApiError ? e.detail : null) as {
+        problems?: { code: string }[];
+      } | null;
+      // Only when a new prompt settles everything in the way.
+      if (found?.problems?.length && found.problems.every((p) => NEEDS_NEW_PROMPT.has(p.code)))
+        onStalePrompt();
+    },
   });
   const busy = shot.status === 'queued' || shot.status === 'running';
   const radio = 'flex min-h-11 cursor-pointer items-center gap-2.5';

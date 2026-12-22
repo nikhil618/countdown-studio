@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reportPageError } from './report';
 import {
   JobDetails,
   Backup,
@@ -80,6 +81,7 @@ export class ApiError extends Error {
         ? detail
         : ((detail as { message?: string } | null)?.message ?? `Request failed (${status})`);
     super(ref ? `${text} The log has the details under ${ref}.` : text);
+    this.name = 'ApiError';
   }
   get code(): string | undefined {
     return (this.detail as { code?: string } | null)?.code;
@@ -107,7 +109,14 @@ async function call<T>(
     throw new ApiError(res.status, err.detail, err.ref);
   }
   if (res.status === 204 || !schema) return undefined as T;
-  return schema.parse(await res.json());
+  const data: unknown = await res.json();
+  try {
+    return schema.parse(data);
+  } catch (e) {
+    // An answer the web app can't read is a studio bug, even when the screen copes with it.
+    reportPageError(new Error(`${method} ${url.split('?')[0]} came back in the wrong shape: ${e}`));
+    throw e;
+  }
 }
 
 const upload = (fields: Record<string, string | undefined>, file: File) => {

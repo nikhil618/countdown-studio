@@ -5,6 +5,7 @@ import {
   joinPromptSections,
   sectionsFor,
   studioSections,
+  repairPrompt,
   withLibraryIdentity,
   type GuideShot,
 } from './promptguide.js';
@@ -74,6 +75,75 @@ describe('prompt guide', () => {
     const old = { output: '6 seconds', characters: 'Hero.' };
     expect(withLibraryIdentity(old, shot.pictures)).toBe(old);
     expect(withLibraryIdentity(null, shot.pictures)).toBeNull();
+  });
+
+  describe('repairs', () => {
+    const pic = (name: string, kind: string) => ({ name, kind, exact_words: `${name} words` });
+    const kai = pic('Kai', 'character');
+    const bag = pic('Bag', 'prop');
+    const tunnel = pic('Sewer Tunnel', 'scene');
+    const grate = pic('Grate From Below', 'scene');
+    const at = (pictures: GuideShot['pictures'], more: Partial<GuideShot> = {}): GuideShot => ({
+      duration_s: 6,
+      frame_shape: '16:9',
+      pictures,
+      voices: [],
+      ...more,
+    });
+    const written = (action: string, was = at([kai, tunnel, bag])) => ({
+      ...studioSections(was),
+      action,
+    });
+
+    it('leaves a prompt that fits alone', () => {
+      const p = written('<Subject 1> runs.');
+      expect(repairPrompt(p, at([kai, tunnel, bag]))).toEqual({ sections: p, repairs: [] });
+    });
+
+    it('moves tags with their asset when one place is taken off and another added', () => {
+      const shot = at([kai, bag, grate]);
+      const r = repairPrompt(written('<Subject 1> drops <Subject 3>.'), shot);
+      expect(r.sections!.action).toBe('<Subject 1> drops <Subject 2>.');
+      expect(r.sections!.refmap).toBe(studioSections(shot).refmap);
+      expect(r.sections!.identity).toContain('<Subject 3> is Grate From Below words.');
+      expect(checkPrompt(r.sections, shot).problems).toEqual([]);
+      // Saving the repaired prompt and reading it again changes nothing.
+      expect(repairPrompt(r.sections, shot).repairs).toEqual([]);
+    });
+
+    it('never points a tag at another asset when its own is gone', () => {
+      const shot = at([kai, bag, grate]);
+      const r = repairPrompt(written('<Subject 1> looks down <Subject 2>.'), shot);
+      expect(r.sections!.action).toBe('<Subject 1> looks down <Subject 5>.');
+      expect(checkPrompt(r.sections, shot).problems.map((p) => p.code)).toEqual([
+        'UNKNOWN_SUBJECT',
+      ]);
+    });
+
+    it('updates the length and a renamed asset, keeping its tags', () => {
+      const shot = at([{ ...kai, name: 'Kai Mercer' }, tunnel, bag], { duration_s: 8 });
+      const r = repairPrompt(written('<Subject 1> runs.'), shot);
+      expect(r.sections!.refmap).toMatch(
+        /^Create a 8-second 16:9 video\. <Subject 1> is the character Kai Mercer\./,
+      );
+      expect(r.sections!.action).toBe('<Subject 1> runs.');
+      expect(r.repairs).toEqual(['OPENING_LINE']);
+    });
+
+    it('renumbers voices', () => {
+      const was = at([kai], { voices: [{ name: 'Kai voice' }, { name: 'Mom voice' }] });
+      const shot = at([kai], { voices: [{ name: 'Mom voice' }, { name: 'Kai voice' }] });
+      const r = repairPrompt(written('<Audio 1> says hi to <Audio 2>.', was), shot);
+      expect(r.sections!.action).toBe('<Audio 2> says hi to <Audio 1>.');
+    });
+
+    it('leaves a reference map written by hand and older layouts alone', () => {
+      const mine = { ...written('<Subject 3> falls.'), refmap: 'My own words.' };
+      const r = repairPrompt(mine, at([kai, bag]));
+      expect(r.sections).toMatchObject({ refmap: 'My own words.', action: '<Subject 3> falls.' });
+      const old = { output: '6 seconds', characters: 'Kai.' };
+      expect(repairPrompt(old, at([kai])).sections).toBe(old);
+    });
   });
 
   it('blocks retyped looks and labels that do not match the refs', () => {

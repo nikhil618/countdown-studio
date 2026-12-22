@@ -140,6 +140,107 @@ export function withLibraryIdentity(
   return sections.identity === identity ? sections : { ...sections, identity };
 }
 
+// ---------- Self-repair ----------
+
+/** What the studio put right in a saved prompt so it fits the shot as it is now. */
+export type PromptRepair = 'OPENING_LINE' | 'TAGS_RENUMBERED' | 'EXACT_WORDS';
+
+type MapEntry = { kind: string; name: string };
+
+/** Reads a reference map the studio wrote. Undefined when someone wrote their own. */
+function readRefmap(refmap: string) {
+  const text = refmap.trim();
+  if (!/^Create a [\d.]+-second \S+ video\./.test(text)) return undefined;
+  const pictures = new Map<number, MapEntry>();
+  const voices = new Map<number, MapEntry>();
+  for (const part of text.split(/(?=<(?:Subject|Audio) \d+> is )|(?=Use the references only)/)) {
+    const m = /^<(Subject|Audio) (\d+)> is (the [a-z]+) (.+)\.\s*$/s.exec(part);
+    if (m) (m[1] === 'Audio' ? voices : pictures).set(Number(m[2]), { kind: m[3]!, name: m[4]! });
+  }
+  return { pictures, voices };
+}
+
+/**
+ * Where each old number points now, matched by name. A number whose asset is off the shot goes
+ * past the last slot, so the checks catch it instead of it landing on another asset. An asset
+ * renamed or swapped in place (same slot, same kind) keeps its number.
+ */
+function renumber(old: Map<number, MapEntry>, now: MapEntry[]): Map<number, number> {
+  const to = new Map<number, number>();
+  const taken = new Set<number>();
+  for (const [n, e] of old) {
+    const i = now.findIndex((x, at) => !taken.has(at) && norm(x.name) === norm(e.name));
+    if (i < 0) continue;
+    taken.add(i);
+    to.set(n, i + 1);
+  }
+  for (const [n, e] of old) {
+    if (to.has(n)) continue;
+    const inPlace = !taken.has(n - 1) && now[n - 1]?.kind === e.kind;
+    if (inPlace) taken.add(n - 1);
+    to.set(n, inPlace ? n : now.length + n);
+  }
+  return to;
+}
+
+/**
+ * Makes a saved prompt fit its shot as it is now: the opening line and reference map are written
+ * again, tags follow their asset to its new slot, and identity comes from the library. The
+ * filmmaker's and the model's own words are never changed. A prompt in the older layout, or
+ * one whose reference map was written by hand, only gets what is safe.
+ */
+export function repairPrompt(
+  sections: Record<string, string> | null,
+  shot: GuideShot,
+): { sections: Record<string, string> | null; repairs: PromptRepair[] } {
+  if (!sections || isLegacyPrompt(sections) || !Object.values(sections).some((v) => v.trim()))
+    return { sections, repairs: [] };
+  const repairs: PromptRepair[] = [];
+  const out = { ...sections };
+  const studio = studioSections(shot);
+  const old = readRefmap(sections.refmap ?? '');
+  if (old && norm(sections.refmap!) !== norm(studio.refmap)) {
+    const subject = renumber(
+      old.pictures,
+      shot.pictures.map((p) => ({ kind: KIND_WORD[p.kind] ?? 'the reference', name: p.name })),
+    );
+    const audio = renumber(
+      old.voices,
+      shot.voices.map((v) => ({ kind: 'the voice', name: v.name })),
+    );
+    for (const key of LLM_SECTIONS) {
+      const text = out[key];
+      if (!text) continue;
+      const fixed = text
+        .replace(TAG, (tag, n: string) => {
+          const to = subject.get(Number(n));
+          return to === undefined || to === Number(n) ? tag : `<Subject ${to}>`;
+        })
+        .replace(AUDIO, (tag, n: string) => {
+          const to = audio.get(Number(n));
+          return to === undefined || to === Number(n) ? tag : `<Audio ${to}>`;
+        });
+      if (fixed === text) continue;
+      out[key] = fixed;
+      if (!repairs.includes('TAGS_RENUMBERED')) repairs.push('TAGS_RENUMBERED');
+    }
+    out.refmap = studio.refmap;
+    repairs.push('OPENING_LINE');
+  }
+  const words = withLibraryIdentity(out, shot.pictures)!;
+  if (words !== out) repairs.push('EXACT_WORDS');
+  return repairs.length ? { sections: words, repairs } : { sections, repairs };
+}
+
+/** Problems a fresh prompt puts right, once the repairs above couldn't. */
+export const NEEDS_NEW_PROMPT = new Set([
+  'UNKNOWN_SUBJECT',
+  'UNKNOWN_AUDIO',
+  'UNTAGGED_REF',
+  'REF_ORDER_MISMATCH',
+  'IDENTITY_MISMATCH',
+]);
+
 // ---------- Checks ----------
 
 export type GuideIssue = {

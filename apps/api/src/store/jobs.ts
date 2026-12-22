@@ -28,6 +28,7 @@ import {
 } from '@studio/shared';
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
+import { recordRepairs } from './issues.js';
 import { recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
 import { blobs, jobs, pods, projects, shotRefs, shots, workflows } from '../db/schema.js';
@@ -43,7 +44,7 @@ import {
   waitingReasons,
 } from './jobmeta.js';
 import { fileUrl, importAsset } from './library.js';
-import { getShot } from './shots.js';
+import { getShot, promptRepairs } from './shots.js';
 import { checkShotPrompt } from './promptguide.js';
 import { globalDefaults, loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
 
@@ -331,6 +332,7 @@ export function createShotJob(
       .run();
     if (status === 'queued') setShotStatus(tx as unknown as Db, shotId, 'queued');
   });
+  recordRepairs(db, { jobId: id, shotId, projectId: plan.projectId }, promptRepairs(db, shotId));
   return getJob(db, id);
 }
 

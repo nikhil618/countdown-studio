@@ -16,6 +16,7 @@ import {
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { batches, jobs, llmCalls, projects } from '../db/schema.js';
+import { recordBlocked } from './issues.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { createShotJob, finishJob, jobDtos, jobRow, preflight, refreshShotStatus } from './jobs.js';
@@ -164,6 +165,7 @@ export function stageShots(db: Db, projectId: string, input: StageBody): StageRe
       continue;
     }
     if (!pf.ok) {
+      recordBlocked(db, id, pf.problems);
       skipped.push(pf);
       continue;
     }

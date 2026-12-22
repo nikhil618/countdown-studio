@@ -102,7 +102,7 @@ describe('Render screen', () => {
         if (path === '/api/health')
           return Response.json({
             ok: true,
-            service: 's',
+            service: 'countdown-studio',
             version: '0',
             uptime_s: 1,
             pods: { total: 2, working: 1 },
@@ -169,7 +169,7 @@ describe('Render screen', () => {
         if (path === '/api/health')
           return Response.json({
             ok: true,
-            service: 's',
+            service: 'countdown-studio',
             version: '0',
             uptime_s: 1,
             pods: { total: 0, working: 0 },
@@ -273,7 +273,7 @@ describe('Render screen', () => {
         if (path === '/api/health')
           return Response.json({
             ok: true,
-            service: 's',
+            service: 'countdown-studio',
             version: '0',
             uptime_s: 1,
             pods: { total: 1, working: 1 },

@@ -1,9 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  PageErrorBody,
   PatchSystemSettings,
   type Backup,
   type Backups,
+  type IssueList,
   type ProblemList,
   type SystemInfo,
   type SystemSettings,
@@ -12,6 +14,7 @@ import type { Config } from '../config.js';
 import type { Db } from '../db/index.js';
 import type { BackupService } from '../lib/backups.js';
 import { HttpError, notFound, parse } from '../lib/http.js';
+import { listIssues, recordIssue } from '../store/issues.js';
 import {
   deleteProblems,
   getSystemSettings,
@@ -27,6 +30,14 @@ const ProblemsQuery = z.object({
     .transform((v) => v === 'true'),
   project_id: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
+});
+const IssuesQuery = z.object({
+  since: z.iso.datetime().optional(),
+  hide_known: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+  limit: z.coerce.number().int().min(1).max(1000).optional(),
 });
 const SeenBody = z.object({ ids: z.array(z.string()).max(500).optional() });
 
@@ -64,6 +75,22 @@ export async function systemRoutes(
   app.delete('/problems/:id', async (req, reply) => {
     const { id } = parse(z.object({ id: z.string() }), req.params);
     if (!deleteProblems(db, [id])) throw notFound('Problem');
+    return reply.status(204).send();
+  });
+
+  // The issue log: problems plus blocked renders, failed requests and page errors, kept 90 days.
+  app.get('/issues', async (req): Promise<IssueList> => {
+    const q = parse(IssuesQuery, req.query);
+    return listIssues(db, { since: q.since, hideKnown: q.hide_known, limit: q.limit });
+  });
+  app.post('/issues/page', async (req, reply) => {
+    const b = parse(PageErrorBody, req.body);
+    recordIssue(db, {
+      kind: 'page_crash',
+      code: b.path,
+      message: b.message,
+      detail: b.stack,
+    });
     return reply.status(204).send();
   });
 

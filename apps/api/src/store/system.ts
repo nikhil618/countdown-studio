@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, lt } from 'drizzle-orm';
 import {
   SystemSettings,
+  type IssueKnown,
   type PatchSystemSettings,
   type Problem,
   type ProblemKind,
@@ -10,6 +11,7 @@ import type { Db } from '../db/index.js';
 import { problems, settings } from '../db/schema.js';
 import { shotCodes } from './codes.js';
 import { newId } from '../lib/ids.js';
+import { recordIssue } from './issues.js';
 import { now } from '../lib/http.js';
 
 const KEY = 'system';
@@ -38,10 +40,13 @@ type ProblemInput = {
   podId?: string | null;
   projectId?: string | null;
   shotId?: string | null;
+  /** Set when it clears up by itself, so the issue log can leave it out. */
+  known?: IssueKnown;
 };
 
-/** Records a background failure for the app's problems list. Never throws. */
+/** Records a background failure for the app's problems list and the issue log. Never throws. */
 export function recordProblem(db: Db, p: ProblemInput): void {
+  recordIssue(db, p);
   try {
     db.insert(problems)
       .values({

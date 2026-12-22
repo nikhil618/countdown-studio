@@ -7,6 +7,7 @@ import {
   Batch,
   Costs,
   ImportResult,
+  IssueList,
   Job,
   Preflight,
   ProjectBatches,
@@ -219,15 +220,32 @@ describe('batches', () => {
     const sent = db.select().from(jobs).where(eq(jobs.id, job.id)).get()!;
     expect(sent.inputs.pictures.map((p) => p.filename)).toEqual(['Bag', 'Kai']);
 
-    // The refs are swapped after the prompt was written: slot 1 now sends Kai.
+    // The refs are swapped after the prompt was written: the tags follow their assets.
     await refs([kai.id, bag.id]);
-    const bad = Preflight.parse(
-      (await inject('GET', `/api/shots/${shots[0]!.id}/preflight`)).json(),
+    expect((await cur()).prompt_sections).toEqual({
+      refmap:
+        'Create a 6-second 16:9 video. <Subject 1> is the character Kai. <Subject 2> is the prop Bag. Use the references only for how each one looks, not for pose, framing or background.',
+      identity: '<Subject 1> is a lean boy. <Subject 2> is a paper bag.',
+      action: '<Subject 1> grabs the bag <Subject 2>.',
+    });
+    const again = await inject('POST', `/api/shots/${shots[0]!.id}/submit`, {});
+    expect(again.statusCode).toBe(202);
+    const log = IssueList.parse((await inject('GET', '/api/issues')).json()).items;
+    expect(log.filter((i) => i.job_id === Job.parse(again.json()).id).map((i) => i.code)).toEqual(
+      expect.arrayContaining(['TAGS_RENUMBERED', 'OPENING_LINE', 'EXACT_WORDS']),
     );
-    expect(bad.problems.map((p) => p.code)).toEqual(['REF_ORDER_MISMATCH', 'REF_ORDER_MISMATCH']);
-    expect(bad.problems[0]!.message).toContain('<Subject 1> is Bag, but picture slot 1 sends Kai');
-    const r = await inject('POST', `/api/shots/${shots[0]!.id}/submit`, {});
-    expect(r.json().detail.code).toBe('REF_ORDER_MISMATCH');
+
+    // A reference map written by hand is left alone, so a wrong tag still stops the render.
+    await inject('PATCH', `/api/shots/${shots[0]!.id}`, {
+      expected_revision: (await cur()).revision,
+      prompt_sections: {
+        refmap: 'My film. <Subject 1> is Bag. <Subject 2> is Kai.',
+        action: '<Subject 2> grabs the bag <Subject 1>.',
+      },
+    });
+    const bad = await inject('POST', `/api/shots/${shots[0]!.id}/submit`, {});
+    expect(bad.json().detail.code).toBe('REF_ORDER_MISMATCH');
+    expect(bad.json().detail.message).toContain('<Subject 1> is Bag, but picture slot 1 sends Kai');
   });
 
   it('stages and sends a whole storyboard in two calls, with live events and a cost table', async () => {

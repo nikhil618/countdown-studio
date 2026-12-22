@@ -228,6 +228,7 @@ export class Dispatcher {
     if (before !== 'lost') {
       recordProblem(this.db, {
         kind: 'job_lost',
+        known: 'pod_away',
         message: error,
         jobId: id,
         podId: r.podId,
