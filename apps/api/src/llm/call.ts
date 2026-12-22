@@ -59,10 +59,14 @@ export async function callModel(
   const client = ctx.llm(ctx.settings);
   // Server-side fallbacks are an Anthropic API feature; OpenRouter does not take them.
   const fallback = ctx.settings.provider === 'anthropic' && FALLBACK_MODELS.has(model);
+  // Free models behind OpenRouter may limit how big a picture sent inline can be.
+  const messages = await expandAttachments(params.messages, {
+    smallPictures: ctx.settings.provider === 'openrouter',
+  });
   const stream = client.beta.messages.stream(
     {
       ...params,
-      messages: expandAttachments(params.messages),
+      messages,
       model,
       thinking: params.thinking ?? { type: 'adaptive' },
       output_config: { effort: ctx.settings.effort, ...params.output_config },
