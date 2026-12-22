@@ -49,6 +49,8 @@ export const currentRun = (projectId: string, chat: ChatId) => {
   return r?.chat === chat ? r : undefined;
 };
 export const isRunning = (projectId: string, chat: ChatId) => !!currentRun(projectId, chat);
+/** Is the Director answering in any of the project's chats? */
+export const isAnswering = (projectId: string) => runs.has(projectId);
 
 function save(
   db: Db,

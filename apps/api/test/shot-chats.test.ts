@@ -53,6 +53,39 @@ async function studio(reply: (last: string) => Reply | Promise<Reply>) {
 }
 
 describe('shot chats', () => {
+  it('deletes a shot with its own chat only, once the Director is done answering', async () => {
+    let answer = () => {};
+    let hold = false;
+    const s = await studio(async () => {
+      if (hold) await new Promise<void>((r) => (answer = r));
+      return say('Noted.');
+    });
+    const [rain, claw] = s.shots as [Shot, Shot];
+    const remove = (x: Shot) =>
+      inject('DELETE', `/api/shots/${x.id}`, { expected_revision: x.revision });
+    await s.tell('FILM-TALK', rain, 'film');
+    await s.tell('RAIN-TALK', rain);
+    await s.tell('CLAW-TALK', claw);
+
+    hold = true;
+    const film = s.tell('FILM-TALK again', rain, 'film');
+    while (s.fake.requests.length < 4) await new Promise((r) => setTimeout(r, 5));
+    const busy = await remove(rain);
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json().detail.code).toBe('CHAT_BUSY');
+    answer();
+    await film;
+
+    expect((await remove(rain)).statusCode).toBe(204);
+    expect((await s.history(claw)).turns.map((t) => t.user)).toEqual(['CLAW-TALK']);
+    expect((await s.history()).turns.map((t) => t.user)).toEqual(['FILM-TALK', 'FILM-TALK again']);
+    const list = (await inject('GET', `/api/projects/${s.id}/conversations`)).json();
+    expect(list.conversations.map((c: { title: string }) => c.title).sort()).toEqual([
+      'S1-C1 Claw',
+      'Whole film',
+    ]);
+  });
+
   it('sends a shot chat only its own messages, its shot and the shots beside it', async () => {
     const s = await studio(() => say('Noted.'));
     await s.tell('FILM-TALK about everything');

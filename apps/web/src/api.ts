@@ -301,6 +301,9 @@ export const api = {
 
   shot: (id: string) => call('GET', `/api/shots/${id}`, Shot),
   patchShot: (id: string, body: PatchShotBody) => call('PATCH', `/api/shots/${id}`, Shot, body),
+  /** Deletes a shot for good, with its takes and its chat. */
+  deleteShot: (id: string, expected_revision: number) =>
+    call('DELETE', `/api/shots/${id}`, null, { expected_revision }),
   setMaterials: (id: string, body: ShotMaterialsBody) =>
     call('PUT', `/api/shots/${id}/materials`, Shot, body),
   takes: (shotId: string) => call('GET', `/api/shots/${shotId}/takes`, z.array(Job)),
