@@ -76,6 +76,7 @@ describe('director', () => {
               action_in: 'the street',
               camera_in: 'the street, at eye level',
               camera_sees: 'wet road and shop fronts',
+              place_name: 'Shop Street',
             }),
             toolUse('t3', 'write_prompt', { shot: 'S1-C1' }),
           ],

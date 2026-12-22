@@ -128,6 +128,7 @@ const fake = fakeLlm(async (p) => {
             action_in: 'on the street, above the grate',
             camera_in: 'in the sewer, looking up',
             camera_sees: 'the grate from below, with the night sky above',
+            place_name: 'Street Grate From Below',
           }),
           tu(`t${++n}`, 'write_prompt', { shot: 'S1-C1' }),
         ],
