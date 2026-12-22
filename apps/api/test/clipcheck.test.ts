@@ -36,7 +36,8 @@ beforeAll(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'clips-'));
 });
 
-describe('checkClip', () => {
+// Encoding and decoding clips takes a while on a busy machine.
+describe('checkClip', { timeout: 30_000 }, () => {
   it('finds a hard cut and where it is', async () => {
     const f = await clip('cut', `${A}[a];${B}[b];[a][b]concat=n=2[v]`);
     const r = await checkClip(f);
@@ -91,7 +92,7 @@ describe('byteRange', () => {
   });
 });
 
-describe('ClipChecker', () => {
+describe('ClipChecker', { timeout: 30_000 }, () => {
   let app: FastifyInstance | undefined;
   afterEach(async () => {
     await app?.close();

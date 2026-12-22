@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import {
   joinPromptSections,
   modelLabel,
   modelsFor,
+  wrongPlaces,
   type ChatEvent,
   type ChatStep,
   type AssetNeed,
@@ -611,6 +612,37 @@ function ProposalCard({ p, pid }: { p: Proposal; pid: string }) {
 
 // ---------- Shot pane ----------
 
+/** Warns about a place picture that doesn't show what the shot's camera sees. */
+export function PlaceWarning({ shot }: { shot: Shot }) {
+  return wrongPlaces(shot).map((p) => (
+    <p key={p.asset_id} className="m-0 text-sm text-warn">
+      The {p.name} picture doesn’t show what this camera sees. {p.why}
+    </p>
+  ));
+}
+
+/** Where the Director put the action and the camera. */
+function Staging({ shot }: { shot: Shot }) {
+  const st = shot.staging;
+  if (!st) return null;
+  return (
+    <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+      {(
+        [
+          ['Action', st.action_in],
+          ['Camera', st.camera_in],
+          ['In view', st.camera_sees],
+        ] as const
+      ).map(([k, v]) => (
+        <Fragment key={k}>
+          <dt className="text-muted">{k}</dt>
+          <dd className="m-0">{v}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
 function ShotPane({
   detail,
   shot,
@@ -738,6 +770,7 @@ function ShotPane({
           />
           <ErrorText error={save.error} />
         </div>
+        <Staging shot={shot} />
       </div>
 
       <aside
@@ -819,6 +852,7 @@ function ShotPane({
                 <span className="ml-auto text-faint">Voice {n + 1}</span>
               </div>
             ))}
+            <PlaceWarning shot={shot} />
             <div className="flex flex-col gap-2 border-t border-line pt-3.5">
               <h2 className="m-0 text-[15px] font-medium">Before it renders</h2>
               {checks.map(([ok, text]) => (

@@ -1,5 +1,11 @@
 import { eq, inArray } from 'drizzle-orm';
-import { checkPrompt, type GuideCheck, type GuideShot, type Shot } from '@studio/shared';
+import {
+  checkPrompt,
+  wrongPlaces,
+  type GuideCheck,
+  type GuideShot,
+  type Shot,
+} from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { assets, projects } from '../db/schema.js';
 
@@ -46,5 +52,10 @@ export function checkShotPrompt(
     g.pictures = g.pictures.slice(0, slots.pictures);
     g.voices = g.voices.slice(0, slots.audios);
   }
-  return checkPrompt(sections, g);
+  const check = checkPrompt(sections, g);
+  const wrong = wrongPlaces(shot).map((p) => ({
+    code: 'PLACE_MISMATCH',
+    message: `The picture of ${p.name} doesn't show what this shot's camera sees. ${p.why} It will pull the background toward itself; swap it or take it off the shot.`,
+  }));
+  return { ...check, warnings: [...wrong, ...check.warnings] };
 }

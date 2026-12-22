@@ -6,6 +6,7 @@ import {
   describeIssues,
   joinPromptSections,
   studioSections,
+  wrongPlaces,
   type AssetNeed,
   type GuideCheck,
   type Shot,
@@ -16,8 +17,10 @@ import { projectAssetList } from '../store/projects.js';
 import { createShots, getShot, patchShot, setMaterials, shotDtos } from '../store/shots.js';
 import { stageShots } from '../store/batches.js';
 import { systemPrompt } from '../store/prompts.js';
+import { projectPlaces } from '../store/places.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
+import { planShot } from './places.js';
 import { createProposal, type NewProposal } from './proposals.js';
 
 /** What a tool needs from the turn it runs in. */
@@ -94,10 +97,33 @@ function describeShot(s: Shot) {
   return [
     `${s.code} ${s.title} (${s.duration_s}s, ${s.status})${s.part ? ` part: ${s.part}` : ''}`,
     `Description: ${s.description || '(none)'}`,
+    s.staging
+      ? `Plan: action in ${s.staging.action_in}; camera in ${s.staging.camera_in}; the camera sees ${s.staging.camera_sees}`
+      : 'Plan: none yet, call plan_shot',
     `Pictures: ${r.pictures.join(', ') || '(none)'}`,
     `Voices: ${r.voices.join(', ') || '(none)'}`,
     `Prompt: ${s.prompt_sections ? joinPromptSections(s.prompt_sections) : '(not written)'}`,
   ].join('\n');
+}
+
+const needsPlan = (s: Shot) =>
+  new ToolError(
+    `Call plan_shot for ${s.code} first: say where the action is, where the camera is and what the camera sees.`,
+  );
+
+/** What to do about the place, once the shot is planned. */
+function placeAdvice(s: Shot): string {
+  const st = s.staging!;
+  if (!st.places)
+    return 'The place pictures could not be compared with the shot. Pick one only if it shows what the camera sees.';
+  const fit = st.places.filter((p) => p.fits).map((p) => p.name);
+  const not = st.places.filter((p) => !p.fits).map((p) => `${p.name} does not fit. ${p.why}`);
+  return [
+    fit.length
+      ? `Use this place: ${fit.join(' or ')}.`
+      : `No place in the project shows what the camera sees. Leave the place out and call request_assets for a new one, under its own name, that shows: ${st.camera_sees}`,
+    ...not,
+  ].join(' ');
 }
 
 const propose = (env: ToolEnv, p: Omit<NewProposal, 'projectId' | 'turnId'>) => {
@@ -226,7 +252,7 @@ export const TOOLS = [
   tool({
     name: 'add_shots',
     description:
-      'Adds new shots to the storyboard, applied straight away. Each shot is 4 to 15 whole seconds with one clear action beat. Pictures and voices are asset names from the project, in the order they should load.',
+      'Adds new shots to the storyboard, applied straight away. Each shot is 4 to 15 whole seconds with one clear action beat. Pictures and voices are asset names from the project, in the order they should load. Leave places out: each shot gets its place with plan_shot and set_refs.',
     input: z.object({
       after: ShotCode.optional().describe('Insert after this shot; leave out to add at the end'),
       shots: z
@@ -245,7 +271,15 @@ export const TOOLS = [
     }),
     run: async (env, i) => {
       const after = i.after ? findShot(env.db, env.projectId, i.after).id : undefined;
-      const refs = i.shots.map((s) => resolveRefs(env.db, env.projectId, s.pictures, s.voices));
+      // Which place fits depends on where the camera is, so places wait for plan_shot.
+      const places = new Set(projectPlaces(env.db, env.projectId).map((p) => p.asset_id));
+      let left = false;
+      const refs = i.shots.map((s) =>
+        resolveRefs(env.db, env.projectId, s.pictures, s.voices).filter((r) => {
+          left ||= places.has(r.asset_id);
+          return !places.has(r.asset_id);
+        }),
+      );
       const { shots } = createShots(env.db, env.projectId, {
         request_id: `${env.turnId}:${env.toolUseId}`,
         after_shot_id: after,
@@ -265,7 +299,7 @@ export const TOOLS = [
         .filter((s) => shots.some((x) => x.id === s.id))
         .map((s) => s.code);
       return {
-        result: `Added ${codes.join(', ')}.`,
+        result: `Added ${codes.join(', ')}.${left ? ' Places were left off: call plan_shot for each shot, then set_refs.' : ''}`,
         label: `Added ${shots.length} ${shots.length === 1 ? 'shot' : 'shots'}`,
       };
     },
@@ -308,18 +342,77 @@ export const TOOLS = [
     },
   }),
   tool({
+    name: 'plan_shot',
+    description:
+      'Call this for a shot before set_refs or write_prompt, and again if its description changes. The action and the camera can be in different places: someone can walk on a street while the camera looks up from the sewer below. Saves the plan and tells you which place picture shows what the camera sees, or that a new one has to be built.',
+    input: z.object({
+      shot: ShotCode,
+      action_in: z
+        .string()
+        .trim()
+        .min(1)
+        .max(300)
+        .describe('The place the characters are in, like "on the street, above the grate"'),
+      camera_in: z
+        .string()
+        .trim()
+        .min(1)
+        .max(300)
+        .describe('Where the camera is and where it points, like "in the sewer, looking up"'),
+      camera_sees: z
+        .string()
+        .trim()
+        .min(1)
+        .max(600)
+        .describe(
+          'The surroundings in the frame, without the characters, like "the grate from below, with the night sky and a street lamp above"',
+        ),
+    }),
+    run: async (env, i) => {
+      const s = findShot(env.db, env.projectId, i.shot);
+      const { action_in, camera_in, camera_sees } = i;
+      const planned = await planShot(env, s, { action_in, camera_in, camera_sees });
+      env.onShotsChanged();
+      const wrong = wrongPlaces(planned).map((p) => p.name);
+      return {
+        result:
+          `Planned ${s.code}. ${placeAdvice(planned)}` +
+          (wrong.length ? ` The shot has ${wrong.join(', ')} now: suggest refs without it.` : ''),
+        label: `Planned where ${s.code} happens`,
+      };
+    },
+  }),
+  tool({
     name: 'set_refs',
     description:
-      'Suggests the Picture refs (up to 9, in load order) and voices (up to 3) for an existing shot, by asset name. The filmmaker accepts or keeps theirs.',
+      'Suggests the Picture refs (up to 9, in load order) and voices (up to 3) for an existing shot, by asset name. The filmmaker accepts or keeps theirs. Needs plan_shot first. Use a place only if its picture shows what the camera sees.',
     input: z.object({
       shot: ShotCode,
       pictures: Names,
       voices: Names.default([]),
+      keep_place: z
+        .boolean()
+        .default(false)
+        .describe('Only when the filmmaker asked for a place picture that does not fit'),
       reason: z.string().max(500),
     }),
     run: async (env, i) => {
       const s = findShot(env.db, env.projectId, i.shot);
       const refs = resolveRefs(env.db, env.projectId, i.pictures, i.voices);
+      if (!s.staging) throw needsPlan(s);
+      const places = projectPlaces(env.db, env.projectId).filter((x) =>
+        refs.some((r) => r.asset_id === x.asset_id),
+      );
+      for (const x of s.staging.places && !i.keep_place ? places : []) {
+        const seen = s.staging.places?.find(
+          (y) => y.asset_id === x.asset_id && y.version === x.version,
+        );
+        if (!seen)
+          throw new ToolError(
+            `${x.name} is new since ${s.code} was planned. Call plan_shot again.`,
+          );
+        if (!seen.fits) throw new ToolError(placeAdvice(s));
+      }
       const p = propose(env, {
         shotId: s.id,
         kind: 'set_refs',
@@ -328,19 +421,23 @@ export const TOOLS = [
         after: { pictures: i.pictures, voices: i.voices, refs },
         baseRevision: s.revision,
       });
-      return { result: `Proposed ${p.id} for ${s.code}.`, label: `Suggested refs for ${s.code}` };
+      return {
+        result: `Proposed ${p.id} for ${s.code}.${places.length ? '' : ` It has no place picture. ${placeAdvice(s)}`}`,
+        label: `Suggested refs for ${s.code}`,
+      };
     },
   }),
   tool({
     name: 'write_prompt',
     description:
-      'Writes the structured H3 prompt for a shot from its description and refs. A first prompt is saved straight away; replacing one the shot already has becomes a suggestion.',
+      'Writes the structured H3 prompt for a shot from its description, plan and refs. Needs plan_shot first. A first prompt is saved straight away; replacing one the shot already has becomes a suggestion.',
     input: z.object({
       shot: ShotCode,
       notes: z.string().max(4000).default('').describe('Anything the writer should stress'),
     }),
     run: async (env, i) => {
       const s = findShot(env.db, env.projectId, i.shot);
+      if (!s.staging) throw needsPlan(s);
       const written = await writePromptSections(env, s, i.notes);
       const sections = written.sections;
       const chars = joinPromptSections(sections).length;
@@ -388,7 +485,7 @@ export const TOOLS = [
               .string()
               .max(2000)
               .describe(
-                'What it looks like, for the asset builder: age, build, clothes, materials, light',
+                'What it looks like, for the asset builder: age, build, clothes, materials, light. For a place: what the camera sees, and from where',
               ),
             shots: z.array(ShotCode).max(500).default([]),
           }),

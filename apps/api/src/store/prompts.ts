@@ -13,6 +13,7 @@ import { assets, llmCalls, projects, promptActive, promptVersions } from '../db/
 import { badRequest, notFound, now } from '../lib/http.js';
 import { getProject } from './projects.js';
 import { getShot } from './shots.js';
+import { projectPlaces } from './places.js';
 import { guideShot } from './promptguide.js';
 
 type VarDef = { about: string };
@@ -301,6 +302,9 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
             .map((a) => [a.id, a])
         : [],
     );
+    const seen = new Map(
+      projectPlaces(db, ctx.projectId).map((p) => [`${p.asset_id}:${p.version}`, p.shows]),
+    );
     v['project.name'] = d.project.name;
     v['project.direction'] = d.project.direction || '(none given)';
     v['project.frame_shape'] = d.project.frame_shape;
@@ -311,7 +315,8 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
           const i = info.get(a.asset_id);
           const notes = i?.notes.replace(/\s+/g, ' ').trim() ?? '';
           const about = notes.length > 240 ? `${notes.slice(0, 239)}…` : notes;
-          return `- ${a.name} (${a.kind})${i?.words ? `: ${i.words}` : ''}${about ? ` [${about}]` : ''}`;
+          const shows = seen.get(`${a.asset_id}:${a.version}`);
+          return `- ${a.name} (${a.kind})${i?.words ? `: ${i.words}` : ''}${about ? ` [${about}]` : ''}${shows ? ` [the picture shows: ${shows}]` : ''}`;
         })
         .join('\n') || '(nothing brought in yet)';
     v['shots.list'] =
@@ -328,7 +333,11 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
     v['shot.id'] = s.code;
     v['shot.title'] = s.title;
     v['shot.seconds'] = String(s.duration_s);
-    v['shot.description'] = s.description || '(no description yet)';
+    v['shot.description'] =
+      (s.description || '(no description yet)') +
+      (s.staging
+        ? `\nThe action happens in: ${s.staging.action_in}. The camera is in: ${s.staging.camera_in}. The camera sees: ${s.staging.camera_sees}`
+        : '');
     v['shot.pictures'] =
       g.pictures
         .map(

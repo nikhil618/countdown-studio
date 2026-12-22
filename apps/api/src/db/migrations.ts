@@ -316,4 +316,8 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE jobs ADD COLUMN clip_check TEXT;
   `,
+  `
+  ALTER TABLE shots ADD COLUMN staging TEXT;
+  ALTER TABLE asset_versions ADD COLUMN shows TEXT;
+  `,
 ];

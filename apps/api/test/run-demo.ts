@@ -121,7 +121,17 @@ const fake = fakeLlm(async (p) => {
     };
   if (last.includes('tool_result')) {
     if (last.includes('Added'))
-      return { content: [tu(`t${++n}`, 'write_prompt', { shot: 'S1-C1' })] };
+      return {
+        content: [
+          tu(`t${++n}`, 'plan_shot', {
+            shot: 'S1-C1',
+            action_in: 'on the street, above the grate',
+            camera_in: 'in the sewer, looking up',
+            camera_sees: 'the grate from below, with the night sky above',
+          }),
+          tu(`t${++n}`, 'write_prompt', { shot: 'S1-C1' }),
+        ],
+      };
     if (last.includes('Proposed'))
       return {
         content: [
