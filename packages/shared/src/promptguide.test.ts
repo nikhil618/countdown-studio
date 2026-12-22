@@ -5,6 +5,7 @@ import {
   joinPromptSections,
   sectionsFor,
   studioSections,
+  withLibraryIdentity,
   type GuideShot,
 } from './promptguide.js';
 
@@ -62,6 +63,17 @@ describe('prompt guide', () => {
     expect(joinPromptSections(old)).toBe(
       '[OUTPUT SPECIFICATION]\n6 seconds\n\n[TIMELINE AND REFERENCE MAPPING]\n0.0s–6.0s Kai runs',
     );
+  });
+
+  it('rebuilds identity from the library as it is now', () => {
+    const p = { ...good(), identity: '<Subject 1> is an old description.' };
+    const fresh = withLibraryIdentity(p, shot.pictures)!;
+    expect(fresh.identity).toBe(`<Subject 1> is ${HERO}. <Subject 2> is ${SWORD}.`);
+    expect(codes(checkPrompt(fresh, shot)).problems).toEqual([]);
+    // Older-layout prompts and empty ones are left alone.
+    const old = { output: '6 seconds', characters: 'Hero.' };
+    expect(withLibraryIdentity(old, shot.pictures)).toBe(old);
+    expect(withLibraryIdentity(null, shot.pictures)).toBeNull();
   });
 
   it('blocks retyped looks and labels that do not match the refs', () => {

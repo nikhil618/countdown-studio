@@ -125,8 +125,10 @@ describe('batches', () => {
       expect(r.statusCode).toBe(200);
     };
     await set(shots[0]!, prompt(`<Subject 1> is ${words}.`, '<Subject 1> runs. He trips.'));
+    // A hand-retyped identity is replaced by the library's words, so it stages.
     await set(shots[1]!, prompt('<Subject 1> is a boy in a blue hoodie.', '<Subject 1> runs.'));
-    await set(shots[2]!, { action: 'Kai runs.' });
+    // An older-layout prompt keeps its retyped look and is held back.
+    await set(shots[2]!, { characters: 'Kai, a boy in a blue hoodie.', timeline: 'Kai runs.' });
 
     const pf = Preflight.parse(
       (await inject('GET', `/api/shots/${shots[0]!.id}/preflight`)).json(),
@@ -137,18 +139,42 @@ describe('batches', () => {
     const staged = StageResult.parse(
       (await inject('POST', `/api/projects/${project.id}/batch/stage`, {})).json(),
     );
-    expect(staged.batch.jobs.map((j) => j.shot_id)).toEqual([shots[0]!.id]);
+    expect(staged.batch.jobs.map((j) => j.shot_id)).toEqual([shots[0]!.id, shots[1]!.id]);
     expect(
       Object.fromEntries(staged.skipped.map((p) => [p.code, p.problems.map((x) => x.code)])),
     ).toEqual({
-      [shots[1]!.code]: ['IDENTITY_MISMATCH'],
       [shots[2]!.code]: ['IDENTITY_MISMATCH', 'UNTAGGED_REF'],
     });
 
     // Submitting straight to the queue runs the same checks.
-    const r = await inject('POST', `/api/shots/${shots[1]!.id}/submit`, {});
+    const r = await inject('POST', `/api/shots/${shots[2]!.id}/submit`, {});
     expect(r.statusCode).toBe(400);
     expect(r.json().detail.code).toBe('IDENTITY_MISMATCH');
+  });
+
+  it('sends exact words saved after the prompt was written', async () => {
+    const { shots, kai } = await setup({ shots: 1 });
+    const id = shots[0]!.id;
+    const cur = async () => Shot.parse((await inject('GET', `/api/shots/${id}`)).json());
+    // Written while Kai had no exact words, so the identity paragraph was empty.
+    await inject('PATCH', `/api/shots/${id}`, {
+      expected_revision: (await cur()).revision,
+      prompt_sections: {
+        refmap: 'Create a 6-second 16:9 video. <Subject 1> is the character Kai.',
+        identity: '',
+        action: '<Subject 1> runs.',
+      },
+    });
+    await inject('PATCH', `/api/library/character/${kai.id}`, { exact_words: 'a lean boy' });
+    expect((await cur()).prompt_sections!.identity).toBe('<Subject 1> is a lean boy.');
+    const pf = Preflight.parse((await inject('GET', `/api/shots/${id}/preflight`)).json());
+    expect(pf.problems).toEqual([]);
+    // Changed again later: the render still gets the library's words.
+    await inject('PATCH', `/api/library/character/${kai.id}`, {
+      exact_words: 'a lean boy, soaked',
+    });
+    const job = Job.parse((await inject('POST', `/api/shots/${id}/submit`, {})).json());
+    expect(job.prompt).toContain('<Subject 1> is a lean boy, soaked.');
   });
 
   it('checks every <Subject N> against the picture the job sends in slot N', async () => {
