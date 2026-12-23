@@ -32,7 +32,15 @@ export async function makeClip(o: {
   await run(ffmpegPath(), [
     ...['-v', 'error', '-y', '-f', 'lavfi', '-i', picture],
     ...(o.sound === false ? [] : [...sound, '-c:a', 'aac', '-ac', '2']),
-    ...['-pix_fmt', 'yuv420p', '-preset', 'ultrafast', path.join(dir, 'c.mp4')],
+    ...[
+      '-frames:v',
+      `${o.frames}`,
+      '-pix_fmt',
+      'yuv420p',
+      '-preset',
+      'ultrafast',
+      path.join(dir, 'c.mp4'),
+    ],
   ]);
   return readFile(path.join(dir, 'c.mp4'));
 }

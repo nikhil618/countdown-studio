@@ -73,3 +73,27 @@ export const Film = z.object({
   record: TakeRecord,
 });
 export type Film = z.infer<typeof Film>;
+
+export const ExportStatus = z.enum(['queued', 'running', 'done', 'failed']);
+export type ExportStatus = z.infer<typeof ExportStatus>;
+
+/** The film saved as one MP4, as it was when the export was asked for. */
+export const FilmExport = z.object({
+  id: z.string(),
+  project_id: z.string(),
+  /** The file's name in the exports folder. */
+  name: z.string(),
+  status: ExportStatus,
+  /** 0 to 1. */
+  progress: z.number(),
+  length_s: z.number(),
+  shots: z.number().int(),
+  /** Shots that are title cards in it. */
+  cards: z.number().int(),
+  bytes: z.number().int().nullable(),
+  error: z.string().nullable(),
+  created_at: z.string(),
+  /** null until it is done, or if the file is no longer in the folder. */
+  url: z.string().nullable(),
+});
+export type FilmExport = z.infer<typeof FilmExport>;

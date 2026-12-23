@@ -228,6 +228,11 @@ title card for its planned length, so you can judge the pace before everything i
   seconds to cut. Each take keeps its own trim, and the clip file is never changed.
 - The take record at the bottom counts every take ever finished here, deleted ones too, so you can
   see how many takes a shot needs. When you delete a take you can say what was wrong with it.
+- **Export to MP4** saves the film as one file: H.264 at 24 frames a second, at the project's
+  normal render size, with each clip's own sound evened out in loudness and silence under title
+  cards. It runs in the background, so you can keep working. Finished films are listed on the page
+  and saved in `exports` inside `DATA_DIR`. Deleting one from the list deletes its file; deleting the
+  project leaves its films in the folder.
 
 ### Build an asset
 

@@ -24,6 +24,7 @@ import { defaultClientFactory, type ClientFactory } from './llm/settings.js';
 import { setBuiltinPromptsDir } from './store/prompts.js';
 import { Dispatcher, type DispatcherOptions } from './render/dispatcher.js';
 import { ClipChecker } from './render/clipchecker.js';
+import { FilmExporter } from './render/exporter.js';
 import { EventHub } from './render/events.js';
 import { podCounts } from './store/pods.js';
 import { syncBuiltins } from './store/workflows.js';
@@ -67,6 +68,9 @@ export async function buildApp(
   const clipChecker = new ClipChecker(db, blobs, app.log, (id) => events.jobChanged(id));
   if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => clipChecker.start());
   app.decorate('clipChecker', clipChecker);
+  const exporter = new FilmExporter(db, blobs, path.join(config.dataDir, 'exports'), app.log);
+  if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => exporter.start());
+  app.decorate('exporter', exporter);
   const backups = new BackupService(
     db.$client,
     backupDir(dbFile),
@@ -78,6 +82,7 @@ export async function buildApp(
   app.decorate('backups', backups);
   app.addHook('onClose', async () => {
     backups.stop();
+    await exporter.stop();
     await clipChecker.stop();
     await dispatcher.stop();
     if (!deps.db) db.$client.close();
@@ -125,7 +130,7 @@ export async function buildApp(
       await api.register(libraryRoutes, { db, blobs });
       await api.register(fileRoutes, { db, blobs });
       await api.register(renderRoutes, { db, dispatcher, events });
-      await api.register(filmRoutes, { db, blobs });
+      await api.register(filmRoutes, { db, blobs, exporter });
       await api.register(systemRoutes, { db, backups, config, version: VERSION });
       await api.register(llmRoutes, { db, llm, kick: () => void dispatcher.tick() });
     },
@@ -152,6 +157,7 @@ declare module 'fastify' {
     dispatcher: Dispatcher;
     events: EventHub;
     clipChecker: ClipChecker;
+    exporter: FilmExporter;
     backups: BackupService;
   }
 }

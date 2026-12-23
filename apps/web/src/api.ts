@@ -31,6 +31,7 @@ import {
   ProjectAsset,
   ProjectDetail,
   Film,
+  FilmExport,
   Trim,
   type TakeReason,
   Job,
@@ -317,6 +318,11 @@ export const api = {
   film: (projectId: string) => call('GET', `/api/projects/${projectId}/film`, Film),
   /** What the film leaves out at each end of a take. The clip file never changes. */
   trimTake: (jobId: string, trim: Trim) => call('PUT', `/api/jobs/${jobId}/trim`, Trim, trim),
+  exports: (projectId: string) =>
+    call('GET', `/api/projects/${projectId}/exports`, z.array(FilmExport)),
+  exportFilm: (projectId: string) => call('POST', `/api/projects/${projectId}/exports`, FilmExport),
+  /** Stops an export, or deletes a finished one and its file. */
+  deleteExport: (id: string) => call('DELETE', `/api/exports/${id}`, z.unknown()),
   assistShot: (id: string, request: string) =>
     call('POST', `/api/shots/${id}/assist`, z.object({ description: z.string() }), { request }),
   writePrompt: (id: string, notes = '') =>

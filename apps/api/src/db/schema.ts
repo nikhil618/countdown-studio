@@ -1,4 +1,11 @@
-import type { Attachment, ClipCheck, ShotStaging, TakeReason } from '@studio/shared';
+import type {
+  Attachment,
+  ClipCheck,
+  ExportStatus,
+  FrameShape,
+  ShotStaging,
+  TakeReason,
+} from '@studio/shared';
 import { sqliteTable, text, integer, real, primaryKey, index } from 'drizzle-orm/sqlite-core';
 
 export const projects = sqliteTable('projects', {
@@ -482,3 +489,33 @@ export const conversationMarks = sqliteTable('conversation_marks', {
   archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
   updatedAt: text('updated_at').notNull(),
 });
+
+/** One shot in an exported film: part of a clip, or a title card. Counted in whole frames. */
+export type FilmPiece = {
+  code: string;
+  title: string;
+  description: string;
+  sha256: string | null;
+  from: number;
+  frames: number;
+};
+
+/** Films saved as one MP4 in the exports folder. */
+export const exports = sqliteTable(
+  'exports',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    frameShape: text('frame_shape').notNull().$type<FrameShape>(),
+    pieces: text('pieces', { mode: 'json' }).notNull().$type<FilmPiece[]>(),
+    status: text('status').notNull().default('queued').$type<ExportStatus>(),
+    progress: real('progress').notNull().default(0),
+    bytes: integer('bytes'),
+    error: text('error'),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [index('exports_project').on(t.projectId, t.createdAt)],
+);

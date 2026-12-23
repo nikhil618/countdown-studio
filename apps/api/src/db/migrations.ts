@@ -389,4 +389,20 @@ export const MIGRATIONS: string[] = [
     UPDATE take_log SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE job_id = OLD.id;
   END;
   `,
+  // Films saved as one MP4. `pieces` is the film as it was when the export was asked for.
+  `
+  CREATE TABLE exports (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    frame_shape TEXT NOT NULL,
+    pieces TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    progress REAL NOT NULL DEFAULT 0,
+    bytes INTEGER,
+    error TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX exports_project ON exports(project_id, created_at);
+  `,
 ];
