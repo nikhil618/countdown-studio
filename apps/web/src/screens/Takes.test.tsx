@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { makeRouter } from '../router';
 
@@ -115,6 +115,30 @@ it('writes a new prompt to look over when the saved one no longer fits', async (
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   expect(await screen.findByText('Old words <Subject 4>.')).toBeInTheDocument();
   expect(screen.queryByText(/no longer fits this shot/)).toBeNull();
+});
+
+it('drops the replacement once the prompt is fixed somewhere else', async () => {
+  mount(['UNKNOWN_SUBJECT']);
+  fireEvent.click(await screen.findByRole('button', { name: 'Render take 1' }));
+  expect(await screen.findByDisplayValue('Fresh words.')).toBeInTheDocument();
+  // The prompt is fixed and saved in the shot's chat.
+  const was = { prompt_sections: shot.prompt_sections, revision: shot.revision };
+  Object.assign(shot, {
+    prompt_sections: { refmap: 'Create a 6-second 16:9 video.', action: 'Chat words.' },
+    revision: 4,
+  });
+  try {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    expect(await screen.findByText('Chat words.')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Fresh words.')).toBeNull();
+    expect(screen.queryByText(/no longer fits this shot/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(await screen.findByDisplayValue('Chat words.')).toBeInTheDocument();
+  } finally {
+    Object.assign(shot, was);
+    focusManager.setFocused(undefined);
+  }
 });
 
 it('does not write one when something else is also in the way', async () => {

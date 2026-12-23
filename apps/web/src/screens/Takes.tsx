@@ -333,24 +333,28 @@ function PromptBox({
   refused: number;
   onSaved: () => void;
 }) {
-  const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  const [draft, setEdit] = useState<Record<string, string> | null>(null);
   const [ask, setAsk] = useState('');
   const write = useMutation({
-    /** 'stale' when a refused render asked for it, not a click. */
-    mutationFn: (_why: 'asked' | 'stale') => api.writePrompt(shot.id),
+    /** The shot's revision when a refused render asked for it; 'asked' for a click. */
+    mutationFn: (_why: 'asked' | number) => api.writePrompt(shot.id),
     onSuccess: (r) => setEdit(r.prompt_sections),
   });
   // A render was refused because the prompt doesn't fit the shot: write a new one to look over.
   const answered = useRef(0);
-  const replacing = write.variables === 'stale' && (write.isPending || !!edit);
+  const stale = typeof write.variables === 'number';
+  // A replacement is out of date once the saved prompt changes somewhere else, like the chat.
+  const outdated = stale && !write.isPending && write.variables !== shot.revision;
+  const edit = outdated ? null : draft;
+  const replacing = stale && !outdated && (write.isPending || !!edit);
   const writeNew = write.mutate;
   useEffect(() => {
     if (refused <= answered.current) return;
     answered.current = refused;
     // Never over words being edited by hand.
     if (edit || write.isPending) return;
-    writeNew('stale');
-  }, [refused, edit, write.isPending, writeNew]);
+    writeNew(shot.revision);
+  }, [refused, edit, write.isPending, writeNew, shot.revision]);
   const save = useMutation({
     mutationFn: (sections: Record<string, string>) =>
       api.patchShot(shot.id, { expected_revision: shot.revision, prompt_sections: sections }),
@@ -428,7 +432,14 @@ function PromptBox({
               </button>
             </>
           ) : (
-            <button type="button" className={btnLink} onClick={() => setEdit({ ...sections })}>
+            <button
+              type="button"
+              className={btnLink}
+              onClick={() => {
+                write.reset();
+                setEdit({ ...sections });
+              }}
+            >
               Edit
             </button>
           )}
