@@ -157,6 +157,26 @@ describe('Direct screen', () => {
     );
   });
 
+  it('offers to render an accepted suggestion only once the shot has a prompt', async () => {
+    const accepted = {
+      ...history,
+      turns: [{ ...history.turns[0]!, proposals: [{ ...proposal, status: 'accepted' }] }],
+    };
+    const calls = mount(accepted);
+    fireEvent.click(await screen.findByRole('button', { name: 'Write the prompt' }));
+    await waitFor(() => expect(calls.some((c) => /^POST .*\/chat/.test(c))).toBe(true));
+    expect(screen.queryByRole('button', { name: 'Render S1-C1' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Render this shot' })).toBeDisabled();
+    expect(calls.some((c) => c.endsWith('/submit'))).toBe(false);
+
+    cleanup();
+    const written = { ...shot, prompt_sections: { action: 'Kai runs.' } };
+    mount(accepted, undefined, { ...detail, shots: [written] } as unknown as typeof detail);
+    expect(await screen.findByRole('button', { name: 'Render S1-C1' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Render this shot' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Write the prompt' })).toBeNull();
+  });
+
   it('shows one build button when two steps asked for the same place', async () => {
     const step = (tool: string, name: string, description: string) => ({
       tool,

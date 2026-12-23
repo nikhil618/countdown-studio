@@ -377,6 +377,7 @@ function Chat({
             <Turn
               turn={t}
               pid={pid}
+              shots={detail.shots}
               have={have}
               debug={!!llm.data?.debug}
               onSend={live || busyIn ? undefined : send}
@@ -394,6 +395,7 @@ function Chat({
         {live && (
           <Turn
             pid={pid}
+            shots={detail.shots}
             have={have}
             live
             turn={{
@@ -495,6 +497,7 @@ function Chat({
 function Turn({
   turn,
   pid,
+  shots,
   live,
   have,
   debug,
@@ -502,6 +505,7 @@ function Turn({
 }: {
   turn: ChatTurn;
   pid: string;
+  shots: Shot[];
   live?: boolean;
   have: Set<string>;
   debug?: boolean;
@@ -537,7 +541,13 @@ function Turn({
       {debug && !live && <DebugPrompts turnId={turn.turn_id} />}
       {needs.length > 0 && <NeedsCard needs={needs} have={have} onSend={onSend} />}
       {turn.proposals.map((p) => (
-        <ProposalCard key={p.id} p={p} pid={pid} />
+        <ProposalCard
+          key={p.id}
+          p={p}
+          pid={pid}
+          shot={shots.find((s) => s.id === p.shot_id)}
+          onSend={onSend}
+        />
       ))}
       {turn.note && <p className="m-0 text-sm text-warn">{turn.note}</p>}
     </div>
@@ -656,8 +666,20 @@ function show(p: Proposal, side: 'before' | 'after'): string {
     .join('\n');
 }
 
-function ProposalCard({ p, pid }: { p: Proposal; pid: string }) {
+function ProposalCard({
+  p,
+  pid,
+  shot,
+  onSend,
+}: {
+  p: Proposal;
+  pid: string;
+  /** The shot as it is now; missing once it is deleted. */
+  shot?: Shot;
+  onSend?: (text: string) => void;
+}) {
   const qc = useQueryClient();
+  const written = !!joinPromptSections(shot?.prompt_sections ?? null);
   const decide = useMutation({
     mutationFn: (accept: boolean) => api.decideProposal(pid, p.id, accept),
     onSettled: () => {
@@ -712,7 +734,22 @@ function ProposalCard({ p, pid }: { p: Proposal; pid: string }) {
           </button>
         </div>
       )}
-      {p.status === 'accepted' && (
+      {p.status === 'accepted' && shot && !written && (
+        <div className="flex flex-col items-start gap-2">
+          <p className="m-0 text-[13px] text-muted">
+            {shot.code} has no H3 prompt yet, so it can’t render.
+          </p>
+          <button
+            type="button"
+            className={btnQuiet}
+            disabled={!onSend}
+            onClick={() => onSend?.(`Write the prompt for ${shot.code}`)}
+          >
+            Write the prompt
+          </button>
+        </div>
+      )}
+      {p.status === 'accepted' && written && (
         <div>
           <button
             type="button"
@@ -814,7 +851,7 @@ function ShotPane({
       !!prompt,
       prompt
         ? `Prompt written, ${prompt.length.toLocaleString()} characters`
-        : 'No prompt yet, the description is sent',
+        : 'No prompt yet. Write it before rendering',
     ],
     [prompt.length <= 7000, 'Under H3’s 7,000 characters'],
   ] as const;
@@ -1009,7 +1046,7 @@ function ShotPane({
           <button
             type="button"
             className={btnPrimary}
-            disabled={busy || submit.isPending}
+            disabled={busy || !prompt || submit.isPending}
             onClick={() => submit.mutate()}
           >
             {busy
@@ -1067,6 +1104,9 @@ function Strip({
     mutationFn: () => api.stage(detail.project.id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['batch', detail.project.id] }),
   });
+  const unwritten = (stage.data?.skipped ?? []).filter((s) =>
+    s.problems.some((p) => p.code === 'NO_PROMPT'),
+  ).length;
   return (
     <div className="flex shrink-0 flex-col gap-2.5 border-t border-line bg-[#1b1d2c] pt-3 pb-3.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-6">
@@ -1081,7 +1121,8 @@ function Strip({
           {stage.data && (
             <span role="status" className="text-[13px] text-[#cfd3e5]">
               Batch {stage.data.batch.number}: {stage.data.batch.counts.staged} staged
-              {stage.data.skipped.length ? `, ${stage.data.skipped.length} left out` : ''}.{' '}
+              {stage.data.skipped.length ? `, ${stage.data.skipped.length} left out` : ''}
+              {unwritten ? ` (${unwritten} without a prompt)` : ''}.{' '}
               <Link to="/render">Send it from Render</Link>
             </span>
           )}

@@ -16,7 +16,7 @@ import {
   StageResult,
   type StudioEvent,
 } from '@studio/shared';
-import { makeApp, multipart, png } from './helpers.js';
+import { makeApp, multipart, png, writePrompt } from './helpers.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { jobs, llmCalls } from '../src/db/schema.js';
 import { eq } from 'drizzle-orm';
@@ -94,6 +94,7 @@ async function setup(opts: { pods?: number; shots?: number; graph?: object } = {
       expected_revision: s.revision,
       refs: [{ asset_id: kai.id, role: 'picture' }],
     });
+    await writePrompt(app, s.id, '<Subject 1> runs.');
   }
   return { project: d.project, shots, kai };
 }
@@ -369,10 +370,14 @@ describe('batches', () => {
   it('runs preflight before staging and reports what it left out', async () => {
     const { project, shots } = await setup({ shots: 3 });
     await inject('PATCH', `/api/shots/${shots[1]!.id}`, {
-      expected_revision: 2,
+      expected_revision: 3,
       duration_s: 30,
     });
-    await inject('PATCH', `/api/shots/${shots[2]!.id}`, { expected_revision: 2, description: '' });
+    // A description alone is not enough to render.
+    await inject('PATCH', `/api/shots/${shots[2]!.id}`, {
+      expected_revision: 3,
+      prompt_sections: { action: '' },
+    });
     const pf = Preflight.parse(
       (await inject('GET', `/api/shots/${shots[1]!.id}/preflight`)).json(),
     );
@@ -382,7 +387,6 @@ describe('batches', () => {
       (await inject('GET', `/api/shots/${shots[0]!.id}/preflight`)).json(),
     );
     expect(ok).toMatchObject({ ok: true, problems: [] });
-    expect(ok.warnings.map((w) => w.code)).toContain('NO_H3_PROMPT');
 
     const r = StageResult.parse(
       (await inject('POST', `/api/projects/${project.id}/batch/stage`, {})).json(),
@@ -405,6 +409,15 @@ describe('batches', () => {
     // Submitting runs the same check.
     const sub = await inject('POST', `/api/shots/${shots[1]!.id}/submit`, {});
     expect(sub.json().detail.code).toBe('BAD_DURATION');
+    const bare = await inject('POST', `/api/shots/${shots[2]!.id}/submit`, {});
+    expect(bare.statusCode).toBe(400);
+    expect(bare.json().detail).toMatchObject({
+      code: 'NO_PROMPT',
+      problems: [{ code: 'NO_PROMPT' }],
+    });
+    // Shots passed over because they have no prompt yet stay out of the issue log.
+    const log = IssueList.parse((await inject('GET', '/api/issues')).json()).items;
+    expect(log.filter((i) => i.code === 'NO_PROMPT').map((i) => i.count)).toEqual([1]);
 
     // Take it out of the batch again.
     const jobId = r.batch.jobs[0]!.id;
@@ -454,7 +467,7 @@ describe('batches', () => {
 
   it('lets the Director stage shots but not send them', async () => {
     const { project, shots } = await setup({ shots: 2 });
-    await inject('PATCH', `/api/shots/${shots[1]!.id}`, { expected_revision: 2, duration_s: 2 });
+    await inject('PATCH', `/api/shots/${shots[1]!.id}`, { expected_revision: 3, duration_s: 2 });
     let changed = 0;
     const env = {
       db,

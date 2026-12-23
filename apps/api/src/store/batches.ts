@@ -165,7 +165,9 @@ export function stageShots(db: Db, projectId: string, input: StageBody): StageRe
       continue;
     }
     if (!pf.ok) {
-      recordBlocked(db, id, pf.problems);
+      // Staging a whole storyboard passes over shots still waiting for a prompt; not an issue.
+      const issues = pf.problems.filter((p) => p.code !== 'NO_PROMPT');
+      recordBlocked(db, id, issues);
       skipped.push(pf);
       continue;
     }

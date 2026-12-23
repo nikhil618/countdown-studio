@@ -321,7 +321,7 @@ function whoIs(text: string, pictures: GuideRef[]): number | undefined {
 
 /**
  * Checks a shot prompt against the guide. Problems stop a render; warnings show but let it
- * run. A shot with no prompt sections gets no prompt checks (preflight warns about that).
+ * run. A shot with no prompt sections gets no prompt checks (preflight refuses to render it).
  */
 export function checkPrompt(
   sections: Record<string, string> | null | undefined,
