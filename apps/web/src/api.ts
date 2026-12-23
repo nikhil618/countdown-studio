@@ -372,6 +372,12 @@ export const api = {
       z.object({ compacted: z.number() }),
       {},
     ),
+  restorePrompt: (projectId: string, id: string) =>
+    call(
+      'POST',
+      `/api/projects/${projectId}/chat/proposals/${id}/restore`,
+      z.object({ proposal: Proposal, shot: Shot.nullable() }),
+    ),
   decideProposal: (
     projectId: string,
     id: string,

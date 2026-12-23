@@ -180,6 +180,11 @@ describe('director', () => {
     expect(Shot.parse(ok.json().shot).prompt_sections).toEqual(mine);
     expect(ok.json().proposal.after).toEqual({ prompt_sections: mine, edited: true });
     expect(await refusal()).toBeUndefined();
+    // The other suggestion was made for a shot without a prompt, so it no longer waits.
+    const left = ChatHistory.parse(
+      (await inject('GET', `/api/projects/${id}/chat/history`)).json(),
+    ).turns[0]!.proposals.find((p) => p.id === prompt!.id)!;
+    expect(left.status).toBe('stale');
     const acc = await inject('POST', `/api/projects/${id}/chat/proposals/${revise!.id}/accept`);
     expect(acc.statusCode).toBe(200);
     expect(Shot.parse(acc.json().shot).description).toBe('Kai sprints through the rain.');
@@ -200,6 +205,82 @@ describe('director', () => {
     expect(said).toContain('[On screen: S1-C1]');
     // History stays valid: user and assistant alternate.
     expect(req.messages.map((m) => m.role).join(',')).toMatch(/^user(,assistant,user)*$/);
+  });
+
+  it('saves a new prompt over the old one, and can go back', async () => {
+    const written = { ...WRITTEN, description: 'Kai sprints.' };
+    const fake = fakeLlm((p) => {
+      if (p.output_config?.format)
+        return { content: [{ type: 'text', text: JSON.stringify(written) }] };
+      const last = lastUserText(p);
+      if (last.includes('tool_result')) return { content: [{ type: 'text', text: 'Done.' }] };
+      if (!last.includes('Write it again')) return { content: [{ type: 'text', text: 'Noted.' }] };
+      return {
+        content: [
+          toolUse('p1', 'plan_shot', {
+            shot: 'S1-C1',
+            action_in: 'the street',
+            camera_in: 'the street, at eye level',
+            camera_sees: 'wet road and shop fronts',
+            place_name: 'Shop Street',
+          }),
+          toolUse('p2', 'write_prompt', { shot: 'S1-C1' }),
+        ],
+      };
+    });
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const made = Shot.parse(
+      (
+        await inject('POST', `/api/projects/${id}/shots`, {
+          request_id: 'x',
+          shots: [{ title: 'Kai runs', description: 'Kai runs.', duration_s: 6 }],
+        })
+      ).json().shots[0],
+    );
+    const old = { ...WRITTEN, description: 'Kai jogs.' };
+    await inject('PATCH', `/api/shots/${made.id}`, {
+      expected_revision: made.revision,
+      prompt_sections: old,
+    });
+    const chat = `/api/projects/${id}/chat`;
+    const write = async () => {
+      await inject('POST', `${chat}/stream`, { text: 'Write it again' });
+      const h = ChatHistory.parse((await inject('GET', `${chat}/history`)).json());
+      return h.turns.at(-1)!;
+    };
+    const prompt = async () =>
+      Shot.parse((await inject('GET', `/api/shots/${made.id}`)).json()).prompt_sections!
+        .description;
+
+    const turn = await write();
+    expect(turn.steps.at(-1)!.label).toContain('Saved a new prompt for S1-C1');
+    expect(turn.proposals[0]).toMatchObject({ status: 'accepted', after: { auto: true } });
+    expect(await prompt()).toBe('Kai sprints.');
+
+    const restore = () => inject('POST', `${chat}/proposals/${turn.proposals[0]!.id}/restore`);
+    const back = await restore();
+    expect(back.statusCode).toBe(200);
+    expect(back.json().proposal.status).toBe('declined');
+    expect(await prompt()).toBe('Kai jogs.');
+    expect((await restore()).json().detail.code).toBe('NO_OLD_PROMPT');
+
+    // The Director hears that it was undone, but not that its own save was accepted.
+    await inject('POST', `${chat}/stream`, { text: 'Thanks' });
+    const said = lastUserText(fake.requests.at(-1)!);
+    expect(said).toContain('kept their own over your prompt for S1-C1');
+    expect(said).not.toContain('accepted your prompt');
+
+    // Words changed by hand afterwards are never thrown away.
+    const again = await write();
+    const now = Shot.parse((await inject('GET', `/api/shots/${made.id}`)).json());
+    await inject('PATCH', `/api/shots/${made.id}`, {
+      expected_revision: now.revision,
+      prompt_sections: { ...now.prompt_sections, description: 'Mine.' },
+    });
+    const late = await inject('POST', `${chat}/proposals/${again.proposals[0]!.id}/restore`);
+    expect(late.json().detail.code).toBe('SHOT_CHANGED');
+    expect(await prompt()).toBe('Mine.');
   });
 
   it('asks the filmmaker to build what a shot needs', async () => {

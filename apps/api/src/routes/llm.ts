@@ -65,7 +65,7 @@ import {
 } from '../llm/builder.js';
 import { analyzeStory, assistShot, writeShotPrompt } from '../llm/jobs.js';
 import { clearDebugCalls, listDebugCalls } from '../llm/call.js';
-import { acceptProposal, declineProposal } from '../llm/proposals.js';
+import { acceptProposal, declineProposal, restorePrompt } from '../llm/proposals.js';
 import { badRequest, conflict } from '../lib/http.js';
 import {
   activatePrompt,
@@ -244,6 +244,11 @@ export async function llmRoutes(
   app.post('/projects/:id/chat/proposals/:pid/decline', async (req) => {
     const p = parse(ProposalId, req.params);
     return declineProposal(db, p.id, p.pid);
+  });
+  /** Goes back to the prompt the shot had before this one was saved. */
+  app.post('/projects/:id/chat/proposals/:pid/restore', async (req) => {
+    const p = parse(ProposalId, req.params);
+    return restorePrompt(db, p.id, p.pid);
   });
 
   // ---------- One-off jobs ----------

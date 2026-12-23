@@ -25,7 +25,7 @@ import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
 import { joinBrief } from './joinbrief.js';
 import { PlacesBusy, planShot } from './places.js';
-import { createProposal, type NewProposal } from './proposals.js';
+import { createProposal, savePrompt, type NewProposal } from './proposals.js';
 
 /** What a tool needs from the turn it runs in. */
 export type ToolEnv = {
@@ -566,7 +566,7 @@ export const TOOLS = [
   tool({
     name: 'write_prompt',
     description:
-      'Writes the structured H3 prompt for a shot from its description, plan and refs. Needs plan_shot first. The prompt is a suggestion: the shot cannot render or be staged with it until the filmmaker accepts it.',
+      'Writes the structured H3 prompt for a shot from its description, plan and refs. Needs plan_shot first. A first prompt is a suggestion: the shot cannot render or be staged until the filmmaker accepts it. A new prompt for a shot that already has one is saved right away and is what renders next; the filmmaker can go back to the old one.',
     input: z.object({
       shot: ShotCode,
       notes: z
@@ -599,23 +599,33 @@ export const TOOLS = [
         (chars > 7000 ? ` It is ${chars} characters, over H3's 7,000.` : '') +
         noRefs +
         guideNote(written);
-      const has = s.prompt_sections && Object.values(s.prompt_sections).some((v) => v.trim());
+      const has = !!joinPromptSections(s.prompt_sections);
       // Writing takes a while; don't suggest words for refs or a description that moved on.
       if (getShot(env.db, s.id).revision !== s.revision)
         throw new ToolError(
           `${s.code} changed while its prompt was being written. Read it again with get_shot, then write the prompt again.`,
         );
-      const p = propose(env, {
+      const next = {
         shotId: s.id,
-        kind: 'set_prompt',
+        kind: 'set_prompt' as const,
         reason: i.notes || (has ? 'A new prompt' : 'The first prompt'),
         before: { prompt_sections: s.prompt_sections },
         after: { prompt_sections: sections },
         baseRevision: s.revision,
-      });
+      };
+      if (has) {
+        const p = savePrompt(env.db, { ...next, projectId: env.projectId, turnId: env.turnId });
+        env.onProposal(p);
+        env.onShotsChanged();
+        return {
+          result: `Saved ${p.id}: a new prompt for ${s.code} (${chars} characters). It is what the next render uses; the filmmaker can go back to the old one.${warn}`,
+          label: `Saved a new prompt for ${s.code}${guideLabel(written)}`,
+        };
+      }
+      const p = propose(env, next);
       return {
-        result: `Proposed ${p.id}: a ${has ? 'new' : 'first'} prompt for ${s.code} (${chars} characters). It is used once the filmmaker accepts it${has ? '' : `, and ${s.code} can't be staged before that`}.${warn}`,
-        label: `Suggested a ${has ? 'new' : 'first'} prompt for ${s.code}${guideLabel(written)}`,
+        result: `Proposed ${p.id}: a first prompt for ${s.code} (${chars} characters). It is used once the filmmaker accepts it, and ${s.code} can't be staged before that.${warn}`,
+        label: `Suggested a first prompt for ${s.code}${guideLabel(written)}`,
       };
     },
   }),
