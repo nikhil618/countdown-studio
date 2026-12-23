@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
@@ -98,7 +98,7 @@ const llm = {
   key_set: true,
 };
 
-function mount(hist: unknown = history, film?: unknown, project = detail) {
+function mount(hist: unknown = history, film?: unknown, project = detail, view?: unknown) {
   const calls: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -125,6 +125,8 @@ function mount(hist: unknown = history, film?: unknown, project = detail) {
         '/api/projects/prj_1/chat/fresh': { cleared: 1 },
         '/api/director/model': llm,
         '/api/shots/shot_1/takes': [],
+        ...(view ? { '/api/shots/shot_1/render': view } : {}),
+        '/api/shots/shot_1/cut': shot,
         '/api/projects/prj_1/shots': { shots: [{ ...shot, id: 'shot_9', title: 'Then' }] },
         '/api/shots/shot_1/join': shot,
         '/api/shots/shot_1': project.shots[0],
@@ -218,26 +220,92 @@ describe('Direct screen', () => {
     );
   });
 
+  const take = (job_id: string, number = 1) => ({
+    ...{ job_id, number, in_cut: true, has_data: true },
+    picture_url: `/api/jobs/${job_id}/frame?n=0`,
+  });
+  const seam = {
+    ...{ shot_id: 'shot_2', code: 'S1-C2', title: 'The grab', take: take('job_2', 4) },
+    ...{ state: 'cut', theirs: false, note: 'It ends with a cut.', fits: null, clip_url: null },
+  };
+  const steps = ['Waiting for a pod', 'Sending', 'Rendering', 'Saving the take', 'Checking'];
+  const page = (over: object) => ({
+    ...{ shot_id: 'shot_1', take: null, before: null, after: seam, handoff: null, job: null },
+    plan: { starts: 'With a cut', ends: 'With a cut', size: null, workflow: 'H3, v7', seed: null },
+    ...over,
+  });
+
   it('sets the open shot’s own end, and only shows what the shot beside it set', async () => {
-    const free = {
-      ...two,
-      shots: two.shots.map((s) => ({ ...s, join: null, cut_job_id: 'job_1' })),
-    } as unknown as typeof detail;
-    const calls = mount(history, undefined, free);
-    fireEvent.change(await screen.findByLabelText('End'), { target: { value: 'one' } });
+    const calls = mount(history, undefined, two, page({}));
+    const ends = await screen.findByRole('group', { name: 'How S1-C1 ends' });
+    expect(screen.getByRole('img', { name: 'S1-C1 to S1-C2: Cut' })).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'How S1-C1 starts' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Play across the join' })).toBeDisabled();
+    fireEvent.click(within(ends).getByRole('button', { name: 'End on S1-C2' }));
     await waitFor(() => expect(calls).toContain('PUT /api/shots/shot_1/join'));
     expect(body()).toEqual({ end: true });
-    expect(screen.queryByLabelText('Start')).toBeNull();
-    expect(screen.getByRole('img', { name: 'S1-C1 to S1-C2: Cut' })).toBeVisible();
 
     cleanup();
-    mount(history, undefined, two);
+    mount(history, undefined, two, page({ after: { ...seam, take: null } }));
+    expect(await screen.findByRole('button', { name: 'End on S1-C2' })).toBeDisabled();
+
+    cleanup();
+    const theirs = { ...seam, theirs: true, state: 'ready', note: 'Render S1-C2.' };
+    mount(history, undefined, two, page({ after: theirs }));
     expect(await screen.findByText(/S1-C2 carries on from this shot/)).toBeVisible();
-    expect(screen.queryByLabelText('End')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'How S1-C1 ends' })).toBeNull();
     expect(screen.getByRole('img', { name: 'S1-C1 to S1-C2: To render' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Open S1-C2' }));
-    expect(await screen.findByLabelText('Start')).toHaveValue('one');
-    expect(screen.getByText(/it starts on the last frames of S1-C1/)).toBeVisible();
+    expect(await screen.findByLabelText('About S1-C2, The grab')).toBeInTheDocument();
+  });
+
+  it('plays across a join, and puts a take that fits in the cut', async () => {
+    const joined = { ...seam, state: 'joined', clip_url: '/api/jobs/job_1/into/job_2' };
+    mount(history, undefined, two, page({ after: joined, take: take('job_1') }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Play across the join' }));
+    const player = screen.getByLabelText('The join between two takes');
+    expect(player).toHaveAttribute('src', '/api/jobs/job_1/into/job_2');
+    fireEvent.ended(player);
+    expect(screen.queryByLabelText('The join between two takes')).toBeNull();
+
+    cleanup();
+    const fits = { ...seam, state: 'ready', fits: { job_id: 'job_9', number: 2 } };
+    const calls = mount(history, undefined, two, page({ after: fits }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Put take 2 in the cut' }));
+    await waitFor(() => expect(calls).toContain('PUT /api/shots/shot_1/cut'));
+    expect(body()).toEqual({ job_id: 'job_9' });
+  });
+
+  it('follows a render step by step, and can stop it', async () => {
+    const busy = {
+      ...two,
+      shots: [{ ...shot, status: 'running', prompt_sections: { action: 'x' } }, two.shots[1]!],
+    } as unknown as typeof detail;
+    const job = {
+      ...{ id: 'job_5', busy: true, estimate: { seconds: 214, renders: 5 } },
+      render_started_at: new Date(Date.now() - 91_000).toISOString(),
+      steps: steps.map((name, i) => ({
+        ...{ name, detail: `${name} detail` },
+        state: i < 2 ? 'done' : i === 2 ? 'now' : 'todo',
+      })),
+    };
+    const calls = mount(history, undefined, busy, page({ job }));
+    expect(
+      await screen.findByText(/1 min 3\d s of about 3 min 34 s, from the last 5 renders/),
+    ).toBeVisible();
+    // In the chat and beside the shot.
+    for (const b of screen.getAllByRole('button', { name: 'Rendering' })) expect(b).toBeDisabled();
+    for (const b of within(screen.getByRole('group', { name: /ends/ })).getAllByRole('button'))
+      expect(b).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop this render' }));
+    await waitFor(() => expect(calls).toContain('POST /api/jobs/job_5/cancel'));
+  });
+
+  it('waits for the neighbour’s last frames before it can render', async () => {
+    const waiting = { ...seam, state: 'waiting', take: { ...take('job_2', 3), has_data: false } };
+    mount(history, undefined, withPrompt('Kai runs.'), page({ after: waiting }));
+    expect(await screen.findByRole('button', { name: 'Waiting on S1-C2' })).toBeDisabled();
+    expect(screen.getByText('S1-C2’s take 3 has no last frames saved')).toBeVisible();
   });
 
   const refs = {

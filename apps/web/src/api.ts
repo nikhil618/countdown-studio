@@ -12,6 +12,7 @@ import {
   Batch,
   Costs,
   Preflight,
+  ShotRender,
   PreflightProblem,
   ProjectBatches,
   StageResult,
@@ -317,6 +318,8 @@ export const api = {
     call('POST', `/api/projects/${projectId}/shots`, z.object({ shots: z.array(Shot) }), body),
   setMaterials: (id: string, body: ShotMaterialsBody) =>
     call('PUT', `/api/shots/${id}/materials`, Shot, body),
+  /** How a shot meets the ones beside it, and how far its render is. */
+  shotRender: (id: string) => call('GET', `/api/shots/${id}/render`, ShotRender),
   takes: (shotId: string) => call('GET', `/api/shots/${shotId}/takes`, z.array(Job)),
   /** Deletes finished takes for good; the shot stays. */
   deleteTakes: (shotId: string, job_ids: string[], reason?: TakeReason) =>

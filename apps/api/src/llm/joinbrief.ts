@@ -8,7 +8,7 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { jobs } from '../db/schema.js';
 import { attachmentBlock, attachmentStore } from '../lib/attachments.js';
-import { clipSeconds, ffmpeg } from '../render/ffmpeg.js';
+import { saveFrame } from '../render/ffmpeg.js';
 import { heldTakes, joinedSides } from '../store/joins.js';
 
 type Picture = ReturnType<typeof attachmentBlock>;
@@ -85,15 +85,10 @@ async function frames(db: Db, jobId: string, at: number[], names: string[]): Pro
   const out: Picture[] = [];
   try {
     const file = store.pathOf(clip.sha256);
-    const count = Math.round((await clipSeconds(file)) * FILM_FPS);
     for (const [i, n] of at.entries()) {
-      const frame = Math.min(count - 1, Math.max(0, n < 0 ? count + n : n));
       const to = path.join(os.tmpdir(), `studio-frame-${randomBytes(6).toString('hex')}.jpg`);
       try {
-        const pick = `select=eq(n\\,${frame}),scale=960:-2`;
-        await ffmpeg(['-y', '-i', file, '-vf', pick, '-frames:v', '1', '-q:v', '3', to], {
-          timeoutMs: 60_000,
-        });
+        await saveFrame(file, n, to, 960);
         const { sha256 } = await store.put(Readable.from([await readFile(to)]));
         out.push(attachmentBlock({ sha256, name: names[i]!, mime: 'image/jpeg' }));
       } finally {

@@ -39,13 +39,29 @@ export function ffmpeg(
 export const framesIn = (log: string) =>
   Number([...log.matchAll(/frame=\s*(\d+)/g)].at(-1)?.[1] ?? 0);
 
-/** How long a clip's picture lasts, in seconds: its frames counted without decoding them. */
-export async function clipSeconds(file: string): Promise<number> {
+/** A clip's frames, counted without decoding them, and how many play a second. */
+export async function pictureOf(file: string) {
   const log = await ffmpeg(['-i', file, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'], {
     timeoutMs: 60_000,
   });
   const frames = framesIn(log);
   const fps = Number(/Video:.*?([\d.]+) fps/.exec(log)?.[1]);
   if (!frames || !fps) throw new Error('The clip has no picture.');
+  return { frames, fps };
+}
+
+/** How long a clip's picture lasts, in seconds. */
+export async function clipSeconds(file: string): Promise<number> {
+  const { frames, fps } = await pictureOf(file);
   return frames / fps;
+}
+
+/** Saves one frame of a clip as a JPEG. Negative numbers count from the clip's end. */
+export async function saveFrame(file: string, n: number, to: string, width: number) {
+  const { frames } = await pictureOf(file);
+  const frame = Math.min(frames - 1, Math.max(0, n < 0 ? frames + n : n));
+  const pick = `select=eq(n\\,${frame}),scale=${width}:-2`;
+  await ffmpeg(['-y', '-i', file, '-vf', pick, '-frames:v', '1', '-q:v', '3', to], {
+    timeoutMs: 60_000,
+  });
 }

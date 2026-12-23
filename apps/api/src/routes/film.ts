@@ -1,11 +1,10 @@
-import { createReadStream } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { Trim } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { parse } from '../lib/http.js';
-import { byteRange } from './files.js';
+import { sendClip } from './files.js';
 import type { FilmExporter } from '../render/exporter.js';
 import { getFilm, setTrim } from '../store/film.js';
 
@@ -34,22 +33,12 @@ export async function filmRoutes(
   app.get('/exports/:id/file', async (req, reply) => {
     const { download } = parse(z.object({ download: z.string().optional() }), req.query);
     const { file, name, bytes } = await exporter.file(parse(Id, req.params).id);
-    reply.header('content-type', 'video/mp4').header('accept-ranges', 'bytes');
     if (download !== undefined) {
       reply.header(
         'content-disposition',
         `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
       );
     }
-    const range = byteRange(req.headers.range, bytes);
-    if (range === 'outside')
-      return reply.status(416).header('content-range', `bytes */${bytes}`).send();
-    if (range)
-      return reply
-        .status(206)
-        .header('content-range', `bytes ${range.start}-${range.end}/${bytes}`)
-        .header('content-length', range.end - range.start + 1)
-        .send(createReadStream(file, range));
-    return reply.header('content-length', bytes).send(createReadStream(file));
+    return sendClip(req, reply, file, bytes);
   });
 }

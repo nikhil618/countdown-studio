@@ -332,6 +332,8 @@ export const ClipCheck = z.object({
   /** Seconds into the clip where the picture cuts to another shot. */
   cuts: z.array(z.number()),
   bars: z.array(ClipBar),
+  /** Whether the frames it shares with the takes beside it still match them. null: not compared. */
+  joins: z.object({ after: z.boolean().nullable(), before: z.boolean().nullable() }).optional(),
   /** Why the clip couldn't be checked, or null. */
   error: z.string().nullable(),
 });

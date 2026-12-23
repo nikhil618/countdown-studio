@@ -124,7 +124,7 @@ function trimJoins(film: FilmShot[], joins: (JobRow['inputs']['joins'] | undefin
 }
 
 /** Clip files never change, so a length is measured once and kept. null: it can't be read. */
-async function lengthOf(db: Db, blobs: BlobStore, take: JobRow, sha256: string) {
+export async function lengthOf(db: Db, blobs: BlobStore, take: JobRow, sha256: string) {
   if (take.clipS) return take.clipS;
   try {
     const clipS = await clipSeconds(blobs.pathOf(sha256));

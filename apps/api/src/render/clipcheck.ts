@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
-import type { ClipBar } from '@studio/shared';
+import { JOIN_FRAMES, type ClipBar } from '@studio/shared';
 
 /**
  * Looks at a finished clip for two things that spoil a take: cuts to another shot inside it, and
@@ -53,6 +53,36 @@ function decode(file: string): Promise<{ frames: Frames; fps: number }> {
       } else resolve({ frames: { data, count }, fps });
     });
   });
+}
+
+// ---------- Joins ----------
+
+/** Saving a clip changes held frames a little. More than this and they show something else. */
+const HELD = { change: 6, alike: 0.9 };
+
+/** The take a clip was made onto: its file, and where in it the shared frames start. */
+export type JoinedTo = { file: string; from: (count: number) => number };
+
+/** Whether the frames a clip shares with another take, at its start or its end, still match it. */
+export async function joinHolds(clip: string, end: 'start' | 'end', other: JoinedTo) {
+  const [a, b] = [(await decode(clip)).frames, (await decode(other.file)).frames];
+  return sameFrames(a, end === 'start' ? 0 : a.count - JOIN_FRAMES, b, other.from(b.count));
+}
+
+export function sameFrames(a: Frames, fromA: number, b: Frames, fromB: number): boolean {
+  if (Math.min(fromA, fromB) < 0) return false;
+  if (fromA + JOIN_FRAMES > a.count || fromB + JOIN_FRAMES > b.count) return false;
+  let change = 0;
+  let alike = 0;
+  for (let i = 0; i < JOIN_FRAMES; i++) {
+    const x = a.data.subarray((fromA + i) * SIZE, (fromA + i + 1) * SIZE);
+    const y = b.data.subarray((fromB + i) * SIZE, (fromB + i + 1) * SIZE);
+    const d = difference(x, y);
+    change += d / JOIN_FRAMES;
+    // Two plain frames have no shapes to compare.
+    alike += (d < 1 ? 1 : likeness(x, y)) / JOIN_FRAMES;
+  }
+  return change <= HELD.change && alike >= HELD.alike;
 }
 
 // ---------- Cuts ----------
