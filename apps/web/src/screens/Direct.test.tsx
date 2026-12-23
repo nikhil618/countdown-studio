@@ -383,6 +383,26 @@ describe('Direct screen', () => {
     );
   });
 
+  it('treats a new prompt as the one that renders, and can go back to the old one', async () => {
+    const saved = {
+      ...proposal,
+      kind: 'set_prompt',
+      status: 'accepted',
+      before: { prompt_sections: { action: 'Kai jogs.' } },
+      after: { prompt_sections: { action: 'Kai sprints.' }, auto: true },
+    };
+    const calls = mount(talk([saved]), undefined, withPrompt('Kai sprints.'));
+    const card = await screen.findByRole('region', { name: 'Prompt for S1-C1' });
+    expect(card).toHaveTextContent('Kai sprints.');
+    expect(screen.getByRole('button', { name: 'Render S1-C1' })).toBeEnabled();
+    expect(screen.queryByText(/This is the old prompt/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Accept prompt' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Go back to the old prompt' }));
+    await waitFor(() =>
+      expect(calls.some((c) => /^POST .*\/proposals\/.*\/restore$/.test(c))).toBe(true),
+    );
+  });
+
   it('sends Whole film to the shot’s chat to read the prompt before rendering', async () => {
     mount(talk([]), talk([refs]), withPrompt('Kai runs.'));
     fireEvent.click(await screen.findByRole('button', { name: 'Whole film' }));

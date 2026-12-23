@@ -24,6 +24,21 @@ export type H3SectionKey = (typeof H3_SECTIONS)[number]['key'];
 /** The sections the LLM fills. */
 export const LLM_SECTIONS = H3_SECTIONS.filter((s) => s.by === 'llm').map((s) => s.key);
 
+/** Sections the studio rewrites from the library whenever a shot is read, in any layout. */
+const STUDIO_KEYS = ['subjects', 'refmap', 'identity'];
+
+/** Whether two prompts say the same, apart from the parts the studio keeps up to date itself. */
+export function samePrompt(
+  a: Record<string, string> | null | undefined,
+  b: Record<string, string> | null | undefined,
+): boolean {
+  const words = (p: typeof a) =>
+    Object.entries(p ?? {})
+      .filter(([k, v]) => !STUDIO_KEYS.includes(k) && v.trim())
+      .sort(([x], [y]) => (x < y ? -1 : 1));
+  return JSON.stringify(words(a)) === JSON.stringify(words(b));
+}
+
 /** The plain-paragraph layout used before the official one. Kept so its prompts still work. */
 export const PARAGRAPH_SECTIONS = [
   { key: 'refmap', header: 'REFERENCES', by: 'studio' },
