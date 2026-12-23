@@ -56,3 +56,16 @@ export function png(seed = 0): Buffer {
   );
   return Buffer.concat([base, Buffer.from([seed])]);
 }
+
+/** Saves a short H3 prompt on a shot, which a render needs. Tag every picture the shot loads. */
+export async function writePrompt(app: FastifyInstance, shotId: string, action: string) {
+  const url = `/api/shots/${shotId}`;
+  const { revision } = (await app.inject({ method: 'GET', url })).json() as { revision: number };
+  const r = await app.inject({
+    method: 'PATCH',
+    url,
+    payload: { expected_revision: revision, prompt_sections: { identity: '', action } },
+  });
+  if (r.statusCode !== 200) throw new Error(r.body);
+  return r.json() as unknown;
+}

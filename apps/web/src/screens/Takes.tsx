@@ -352,7 +352,7 @@ function PromptBox({
   const text = joinPromptSections(sections);
   const missing = list.filter((s) => !sections[s.key]?.trim()).map((s) => s.header.toLowerCase());
   const status = !text
-    ? 'Not written yet. Renders send the description until it is.'
+    ? 'Not written yet. The shot can’t render until it is.'
     : missing.length
       ? `Missing: ${missing.join(', ')}.`
       : `All ${list.length} sections are there. ${text.length.toLocaleString()} of 7,000 characters.`;
@@ -535,6 +535,7 @@ function NextTake({
     },
   });
   const busy = shot.status === 'queued' || shot.status === 'running';
+  const written = !!joinPromptSections(shot.prompt_sections);
   const radio = 'flex min-h-11 cursor-pointer items-center gap-2.5';
   return (
     <section aria-label="Next take" className="flex min-w-0 flex-[1_1_300px] flex-col gap-3.5">
@@ -582,12 +583,16 @@ function NextTake({
       <button
         type="button"
         className={btnPrimary}
-        disabled={busy || go.isPending}
+        disabled={busy || !written || go.isPending}
         onClick={() => go.mutate()}
       >
         {busy ? 'Rendering' : `Render take ${takes.length + 1}`}
       </button>
-      <p className="m-0 text-[13px] text-muted">The takes you have stay as they are.</p>
+      <p className="m-0 text-[13px] text-muted">
+        {written
+          ? 'The takes you have stay as they are.'
+          : 'Write and save the H3 prompt first, then render.'}
+      </p>
       <ErrorText error={go.error} />
     </section>
   );

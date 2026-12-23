@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { ImportResult, Job, Pod, ProblemList, ProjectDetail, Shot } from '@studio/shared';
-import { makeApp, multipart, png } from './helpers.js';
+import { makeApp, multipart, png, writePrompt } from './helpers.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 
 let app: FastifyInstance;
@@ -78,6 +78,7 @@ async function shots(n: number) {
       expected_revision: s.revision,
       refs: [{ asset_id: kai.id, role: 'picture' }],
     });
+    await writePrompt(app, s.id, '<Subject 1> runs.');
   }
   return { project: d.project, shots: made as Shot[] };
 }

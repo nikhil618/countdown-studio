@@ -311,9 +311,13 @@ if (process.env.DEMO_POOL) {
     })),
   });
   for (const s of made.shots as { id: string; revision: number }[]) {
-    await call('PUT', `/shots/${s.id}/materials`, {
+    const saved = await call('PUT', `/shots/${s.id}/materials`, {
       expected_revision: s.revision,
       refs: [{ asset_id: kai[0]!.id, role: 'picture' }],
+    });
+    await call('PATCH', `/shots/${s.id}`, {
+      expected_revision: saved.revision,
+      prompt_sections: { action: '<Subject 1> walks through the rain-soaked city.' },
     });
   }
   // The whole storyboard in two calls.

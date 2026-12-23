@@ -14,7 +14,7 @@ import {
 import type { Db } from '../db/index.js';
 import { HttpError } from '../lib/http.js';
 import { getProject, projectAssetList } from '../store/projects.js';
-import { createShots, getShot, patchShot, setMaterials, shotDtos } from '../store/shots.js';
+import { createShots, getShot, setMaterials, shotDtos } from '../store/shots.js';
 import { stageShots } from '../store/batches.js';
 import { systemPrompt } from '../store/prompts.js';
 import { projectPlaces } from '../store/places.js';
@@ -489,7 +489,7 @@ export const TOOLS = [
   tool({
     name: 'write_prompt',
     description:
-      'Writes the structured H3 prompt for a shot from its description, plan and refs. Needs plan_shot first. A first prompt is saved straight away; replacing one the shot already has becomes a suggestion.',
+      'Writes the structured H3 prompt for a shot from its description, plan and refs. Needs plan_shot first. The prompt is a suggestion: the shot cannot render or be staged with it until the filmmaker accepts it.',
     input: z.object({
       shot: ShotCode,
       notes: z
@@ -523,25 +523,22 @@ export const TOOLS = [
         noRefs +
         guideNote(written);
       const has = s.prompt_sections && Object.values(s.prompt_sections).some((v) => v.trim());
-      if (!has) {
-        patchShot(env.db, s.id, { expected_revision: s.revision, prompt_sections: sections });
-        env.onShotsChanged();
-        return {
-          result: `Saved the prompt for ${s.code} (${chars} characters).${warn}`,
-          label: `Wrote the prompt for ${s.code}${guideLabel(written)}`,
-        };
-      }
+      // Writing takes a while; don't suggest words for refs or a description that moved on.
+      if (getShot(env.db, s.id).revision !== s.revision)
+        throw new ToolError(
+          `${s.code} changed while its prompt was being written. Read it again with get_shot, then write the prompt again.`,
+        );
       const p = propose(env, {
         shotId: s.id,
         kind: 'set_prompt',
-        reason: i.notes || 'A new prompt',
+        reason: i.notes || (has ? 'A new prompt' : 'The first prompt'),
         before: { prompt_sections: s.prompt_sections },
         after: { prompt_sections: sections },
         baseRevision: s.revision,
       });
       return {
-        result: `Proposed ${p.id}: a new prompt for ${s.code} (${chars} characters).${warn}`,
-        label: `Suggested a new prompt for ${s.code}${guideLabel(written)}`,
+        result: `Proposed ${p.id}: a ${has ? 'new' : 'first'} prompt for ${s.code} (${chars} characters). It is used once the filmmaker accepts it${has ? '' : `, and ${s.code} can't be staged before that`}.${warn}`,
+        label: `Suggested a ${has ? 'new' : 'first'} prompt for ${s.code}${guideLabel(written)}`,
       };
     },
   }),

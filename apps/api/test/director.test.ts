@@ -114,7 +114,7 @@ describe('director', () => {
       .map((e) => e.step as { label: string; ok: boolean });
     expect(steps.map((s) => s.ok)).toEqual([false, true, true, true, true, true]);
     expect(steps[1]!.label).toBe('Added 2 shots');
-    expect(events.filter((e) => e.type === 'proposal')).toHaveLength(2);
+    expect(events.filter((e) => e.type === 'proposal')).toHaveLength(3);
     expect(events.at(-1)).toEqual({ type: 'done', note: null });
 
     // Director requests: thinking, effort, caching, fallbacks and tools.
@@ -130,7 +130,8 @@ describe('director', () => {
     const detail = ProjectDetail.parse((await inject('GET', `/api/projects/${id}`)).json());
     expect(detail.shots.map((s) => s.code)).toEqual(['S1-C1', 'S1-C2']);
     const s1 = detail.shots[0]!;
-    expect(s1.prompt_sections).toEqual(WRITTEN);
+    // Even a first prompt waits for the filmmaker.
+    expect(s1.prompt_sections).toBeNull();
     expect(s1.description).toBe('Kai runs.');
 
     const h = ChatHistory.parse((await inject('GET', `/api/projects/${id}/chat/history`)).json());
@@ -142,14 +143,22 @@ describe('director', () => {
       'Tried add_shots',
       'Added 2 shots',
       'Planned where S1-C1 happens',
-      'Wrote the prompt for S1-C1',
+      'Suggested a first prompt for S1-C1',
       'Suggested a change to S1-C1',
-      'Suggested a new prompt for S1-C1',
+      'Suggested a first prompt for S1-C1',
     ]);
-    expect(turn.proposals.map((p) => p.kind)).toEqual(['revise_shot', 'set_prompt']);
+    expect(turn.proposals.map((p) => p.kind)).toEqual(['set_prompt', 'revise_shot', 'set_prompt']);
     expect(h.tokens.input).toBeGreaterThan(0);
 
-    const [revise, prompt] = turn.proposals;
+    const [first1, revise, prompt] = turn.proposals;
+    const refusal = async () =>
+      (await inject('GET', `/api/shots/${s1.id}/preflight`))
+        .json()
+        .problems.find((p: { code: string }) => p.code === 'NO_PROMPT')?.message;
+    expect(await refusal()).toContain('waiting for your approval');
+    const ok = await inject('POST', `/api/projects/${id}/chat/proposals/${first1!.id}/accept`);
+    expect(Shot.parse(ok.json().shot).prompt_sections).toEqual(WRITTEN);
+    expect(await refusal()).toBeUndefined();
     const acc = await inject('POST', `/api/projects/${id}/chat/proposals/${revise!.id}/accept`);
     expect(acc.statusCode).toBe(200);
     expect(Shot.parse(acc.json().shot).description).toBe('Kai sprints through the rain.');

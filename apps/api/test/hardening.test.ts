@@ -15,7 +15,7 @@ import {
   Shot,
   SystemSettings,
 } from '@studio/shared';
-import { makeApp } from './helpers.js';
+import { makeApp, writePrompt } from './helpers.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { openDb } from '../src/db/index.js';
 import { backupName, listBackups, parseBackupName, pruneBackups } from '../src/lib/backups.js';
@@ -59,7 +59,7 @@ async function setup(dispatcher: Record<string, unknown> = {}) {
   const d = ProjectDetail.parse(
     (await inject('POST', '/api/projects', { name: 'Countdown', frame_shape: '16:9' })).json(),
   );
-  const shot = Shot.parse(
+  const made = Shot.parse(
     (
       await inject('POST', `/api/projects/${d.project.id}/shots`, {
         request_id: 'r1',
@@ -67,6 +67,7 @@ async function setup(dispatcher: Record<string, unknown> = {}) {
       })
     ).json().shots[0],
   );
+  const shot = Shot.parse(await writePrompt(app, made.id, 'A boy runs.'));
   return { pod, project: d.project, shot };
 }
 
@@ -236,6 +237,7 @@ describe('problems', () => {
         })
       ).json().shots[0],
     );
+    await writePrompt(app, other.id, 'A boy hides.');
     const render = async (id: string) =>
       Job.parse((await inject('POST', `/api/shots/${id}/submit`, {})).json());
     const remove = () =>

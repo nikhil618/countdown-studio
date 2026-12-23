@@ -12,7 +12,7 @@ import {
   WorkflowDetail,
   WorkflowFamily,
 } from '@studio/shared';
-import { makeApp, multipart, png } from './helpers.js';
+import { makeApp, multipart, png, writePrompt } from './helpers.js';
 import { CLIP, SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 
 let app: FastifyInstance;
@@ -90,6 +90,7 @@ async function shotWithPicture() {
     expected_revision: 1,
     refs: [{ asset_id: kai.id, role: 'picture' }],
   });
+  await writePrompt(app, shot.id, '<Subject 1> runs through the tunnel.');
   return { project: d.project, shot };
 }
 
@@ -256,7 +257,7 @@ describe('shot renders', () => {
       width: 1536,
       height: 640,
       frames: 120,
-      prompt: 'Kai runs through the tunnel.',
+      prompt: '<Subject 1> runs through the tunnel.',
     });
 
     await addPod();
@@ -277,7 +278,7 @@ describe('shot renders', () => {
 
     // The graph sent to the pod has the studio's values.
     const sent = pod!.prompts[0]!.graph;
-    expect(sent['2']!.inputs.text).toBe('Kai runs through the tunnel.');
+    expect(sent['2']!.inputs.text).toBe('<Subject 1> runs through the tunnel.');
     expect(sent['4']!.inputs).toMatchObject({ width: 1536, height: 640, length: 120 });
     expect(sent['5']!.inputs.seed).toBe(42);
     expect(pod!.uploads).toHaveLength(1);
@@ -298,7 +299,8 @@ describe('shot renders', () => {
   it('removes unused picture slots and reports pod errors', async () => {
     await withBuiltin();
     const { shot } = await shotWithPicture();
-    await inject('PUT', `/api/shots/${shot.id}/materials`, { expected_revision: 2, refs: [] });
+    await inject('PUT', `/api/shots/${shot.id}/materials`, { expected_revision: 3, refs: [] });
+    await writePrompt(app, shot.id, 'A boy runs through the tunnel.');
     await addPod();
     pod!.failNext = true;
     const job = Job.parse((await inject('POST', `/api/shots/${shot.id}/submit`, {})).json());

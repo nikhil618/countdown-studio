@@ -31,7 +31,16 @@ import type { ComfyGraph } from '../comfy/graph.js';
 import { recordRepairs } from './issues.js';
 import { recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
-import { blobs, jobs, pods, projects, shotRefs, shots, workflows } from '../db/schema.js';
+import {
+  blobs,
+  jobs,
+  pods,
+  projects,
+  proposals,
+  shotRefs,
+  shots,
+  workflows,
+} from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { shotCodes } from './codes.js';
@@ -213,7 +222,10 @@ export function deleteTakes(db: Db, shotId: string, jobIds: string[]): Shot {
   return getShot(db, shotId);
 }
 
-/** The text sent as the prompt: the written prompt sections, or the shot description. */
+/**
+ * The written prompt sections, or the shot description. Only a preview falls back to the
+ * description: preflight refuses to render a shot without a written prompt.
+ */
 export function promptText(sections: Record<string, string> | null, description: string): string {
   return (joinPromptSections(sections) || description).trim();
 }
@@ -375,7 +387,8 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
   } catch (e) {
     const d = (e as { detail?: { code?: string; message?: string } }).detail;
     if (!d?.code) throw e;
-    problems.push({ code: d.code, message: d.message ?? d.code });
+    // Said below, for shots with a description too.
+    if (d.code !== 'NO_PROMPT') problems.push({ code: d.code, message: d.message ?? d.code });
   }
   if (shot.duration_s < H3.minS || shot.duration_s > H3.maxS) {
     problems.push({
@@ -407,17 +420,31 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
       code: 'VOICE_WITHOUT_PICTURE',
       message: 'A voice needs at least one picture.',
     });
-  const text = promptText(shot.prompt_sections, shot.description);
+  const text = joinPromptSections(shot.prompt_sections);
   if (text.length > H3.maxChars)
     problems.push({
       code: 'PROMPT_TOO_LONG',
       message: `The prompt is ${text.length.toLocaleString('en-US')} characters; H3 takes ${H3.maxChars.toLocaleString('en-US')}.`,
     });
-  if (!joinPromptSections(shot.prompt_sections) && text)
-    warnings.push({
-      code: 'NO_H3_PROMPT',
-      message: 'No H3 prompt is written yet, so the description is sent instead.',
+  if (!text) {
+    const suggested = db
+      .select({ id: proposals.id })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.shotId, shotId),
+          eq(proposals.kind, 'set_prompt'),
+          eq(proposals.status, 'pending'),
+        ),
+      )
+      .get();
+    problems.push({
+      code: 'NO_PROMPT',
+      message: suggested
+        ? 'The Director’s prompt is waiting for your approval. Accept it in the chat before rendering.'
+        : 'No H3 prompt is written yet. Write it before rendering.',
     });
+  }
   // The prompt guide: identity, reference labels and the action-slot rules.
   // Tags are checked against the files the job sends, slot by slot.
   const guide = checkShotPrompt(

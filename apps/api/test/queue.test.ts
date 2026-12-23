@@ -13,7 +13,7 @@ import {
   Shot,
   WorkflowFamily,
 } from '@studio/shared';
-import { makeApp } from './helpers.js';
+import { makeApp, writePrompt } from './helpers.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 
 let app: FastifyInstance;
@@ -42,7 +42,7 @@ async function setup() {
   const d = ProjectDetail.parse(
     (await inject('POST', '/api/projects', { name: 'Countdown', frame_shape: '16:9' })).json(),
   );
-  const shot = Shot.parse(
+  const made = Shot.parse(
     (
       await inject('POST', `/api/projects/${d.project.id}/shots`, {
         request_id: 'r1',
@@ -50,6 +50,7 @@ async function setup() {
       })
     ).json().shots[0],
   );
+  const shot = Shot.parse(await writePrompt(app, made.id, 'A boy runs.'));
   const fam = WorkflowFamily.parse((await inject('GET', '/api/workflows')).json()[0]);
   return { shot, workflowId: fam.versions.at(-1)!.id };
 }
