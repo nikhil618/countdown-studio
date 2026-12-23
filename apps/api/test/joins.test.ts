@@ -17,6 +17,10 @@ import {
 import { STUDIO_NODES, wireTakes } from '../src/comfy/joins.js';
 import { jobs } from '../src/db/schema.js';
 import { joinBrief } from '../src/llm/joinbrief.js';
+import { getLlmSettings } from '../src/llm/settings.js';
+import { writePromptSections } from '../src/llm/tools.js';
+import { getShot } from '../src/store/shots.js';
+import { fakeLlm } from './fake-llm.js';
 import { filmApp, makeClip } from './film-helpers.js';
 import { makeApp, multipart, png, writePrompt } from './helpers.js';
 import { H3_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
@@ -342,5 +346,39 @@ describe('joined takes in the film', () => {
     expect(brief.pictures).toHaveLength(2);
     expect(brief.text).toContain('It carries on from S1-C1, One: One happens.');
     expect(await joinBrief(s.db, { ...two, join: null })).toBeUndefined();
+  });
+
+  it('rewrites a prompt made for a cut instead of keeping its opening view', async () => {
+    s = await filmApp(['One', 'Two'], 5);
+    app = s.app;
+    const id = s.shots[1]!.id;
+    const words = {
+      ...{ summary: 'A wide view.', retention: 'None.', soundscape: 'Rain.', music: 'N/A' },
+      description: '[Shot 1] A wide shot of the brick arch.',
+    };
+    const fake = fakeLlm(() => ({ content: [{ type: 'text', text: JSON.stringify(words) }] }));
+    const save = async () =>
+      s.inject('PATCH', `/shots/${id}`, {
+        ...{ expected_revision: getShot(s.db, id).revision, prompt_sections: words },
+      });
+    const asked = async () => {
+      const from = fake.requests.length;
+      const call = { db: s.db, llm: () => fake.client, settings: getLlmSettings(s.db) };
+      const env = { db: s.db, projectId: s.project.id, call };
+      await writePromptSections(env, getShot(s.db, id), 'Take the place picture off.');
+      return JSON.stringify(fake.requests[from]!.messages);
+    };
+    await save();
+    expect(await asked()).toContain('Keep every other part word for word.');
+
+    await s.inject('PUT', `/shots/${id}/join`, { start: true });
+    const first = await asked();
+    expect(first).toContain('written before this shot joined another');
+    expect(first).not.toContain('word for word');
+    expect(first).toContain('Take the place picture off.');
+
+    // Once it has been written for the join, a change keeps the rest again.
+    await save();
+    expect(await asked()).toContain('unless it breaks the rules below');
   });
 });

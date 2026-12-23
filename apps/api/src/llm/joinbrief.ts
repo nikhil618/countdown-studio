@@ -51,6 +51,8 @@ export async function joinBrief(
 
 - Its first second is the end of ${after.code}, already filmed and locked. Open [Shot 1] on exactly that view: the same shot size, angle, lens, place in the frame and light${h ? ', as in the pictures' : ''}. Say how the camera was moving there and that it keeps moving the same way.
 - For the first two seconds only small things move, like rain, breath or cloth. Then this shot's own action begins, seen by the same camera.
+- That view is where ${after.code} stops, not where it began. ${h ? 'Name only parts of the place that the pictures show: H3 cuts to a new view to show anything else you name.' : 'Leave out parts of the place its words name for the start.'}
+- The whole shot stays in that framing. New people and things come into it; the camera never goes looking for them.
 - Never open on a new or wider view, and never introduce the place again. The sounds of ${after.code} keep going from the start.`,
     );
   }
