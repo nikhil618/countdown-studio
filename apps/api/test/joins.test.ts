@@ -148,6 +148,13 @@ describe('joining shots', () => {
     expect(stop.body).toContain('JOIN_PROMPT');
     await writePrompt(app, b.id, 'The same rain. Kai walks in.');
     expect(codeOf(await submit(b, { size: { width: 1280, height: 720 } }))).toBe('JOIN_SIZE');
+    // 848 isn't a multiple of 32; the joined shot keeps the size, and says why.
+    const check = (await app.inject({ method: 'GET', url: `/api/shots/${b.id}/preflight` })).json();
+    expect(check.warnings.find((w: { code: string }) => w.code === 'SIZE_NOT_32').message).toBe(
+      `848×480 isn't in multiples of 32, which H3 expects. ${b.code} keeps it because it joins a take of that size; render that take again at a size like 1344×768 to change both.`,
+    );
+    const free = (await app.inject({ method: 'GET', url: `/api/shots/${a.id}/preflight` })).json();
+    expect(free.warnings.map((w: { code: string }) => w.code)).not.toContain('SIZE_NOT_32');
 
     const { job, graph } = await render(b);
     expect(job).toMatchObject({

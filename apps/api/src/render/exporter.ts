@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
-import { FILM_FPS, SIZE_PRESETS, type FilmExport } from '@studio/shared';
+import { EXPORT_SIZES, FILM_FPS, type FilmExport } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { exports, type FilmPiece } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
@@ -199,8 +199,16 @@ export class FilmExporter {
     signal: AbortSignal,
   ) {
     if (!existsSync(file)) throw new Error(`The clip file for ${p.code} is missing.`);
-    const { width: w, height: h } = SIZE_PRESETS[r.frameShape][0]!;
-    const fit = `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`;
+    const { width: w, height: h } = EXPORT_SIZES[r.frameShape];
+    // With no output ffmpeg only lists what is in the file, and calls that an error.
+    const info = await ffmpeg(['-i', file], { signal, okCodes: [0, 1] });
+    const shape = /Video:.*?\b(\d{2,5})x(\d{2,5})\b/.exec(info);
+    // A clip a hair off the film's shape (H3's 1344×768 in a 16:9 film) is cropped to fill it;
+    // anything further off keeps all its picture, with bars.
+    const near = !!shape && Math.abs(Number(shape[1]) / Number(shape[2]) / (w / h) - 1) < 0.03;
+    const fit = near
+      ? `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`
+      : `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`;
     const part = `trim=start_frame=${p.from}:end_frame=${p.from + p.frames},setpts=PTS-STARTPTS`;
     const args = ['-y', '-i', file, '-map', '0:v:0'];
     args.push('-vf', `fps=${FILM_FPS},${part},${fit},setsar=1,format=yuv420p`, ...PICTURE, name);
@@ -212,8 +220,7 @@ export class FilmExporter {
     if (!frames) throw new Error(`The clip for ${p.code} can’t be read.`);
 
     const sound = Buffer.alloc(frames * FRAME_BYTES);
-    // With no output ffmpeg only lists what is in the file, and calls that an error.
-    if (/Stream #.*Audio:/.test(await ffmpeg(['-i', file], { signal, okCodes: [0, 1] }))) {
+    if (/Stream #.*Audio:/.test(info)) {
       const out = ['-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0'];
       out.push('-ar', `${RATE}`, '-ac', '2', '-f', 's16le', 'clip.pcm');
       await ffmpeg(['-y', '-i', file, ...out], { cwd, signal });
@@ -224,7 +231,7 @@ export class FilmExporter {
   }
 
   private async card(p: FilmPiece, name: string, r: Row, cwd: string, signal: AbortSignal) {
-    const size = SIZE_PRESETS[r.frameShape][0]!;
+    const size = EXPORT_SIZES[r.frameShape];
     const blank = `color=c=0x14161c:s=${size.width}x${size.height}:r=${FILM_FPS}`;
     const args = ['-y', '-f', 'lavfi', '-i', blank, '-vf', await titleCard(cwd, size, p)];
     args.push('-frames:v', `${p.frames}`, ...PICTURE, name);
