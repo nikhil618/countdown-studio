@@ -234,6 +234,8 @@ export const Shot = z.object({
   cut_job_id: z.string().nullable(),
   /** Set when it plays as one take with the shot before it; null for a cut. */
   join: ShotJoin.nullable(),
+  /** Its joined renders keep the look of the first take in the chain. */
+  hold_look: z.boolean(),
   revision: z.number().int(),
   created_at: z.string(),
   updated_at: z.string(),

@@ -6,7 +6,7 @@ import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { badRequest, notFound, parse } from '../lib/http.js';
 import type { Stills } from '../render/stills.js';
-import { videoOf } from '../store/film.js';
+import { framesOf, lengthOf, videoOf } from '../store/film.js';
 import { jobRow } from '../store/jobs.js';
 import { getShotRender, joinParts } from '../store/shotrender.js';
 import { sendClip } from './files.js';
@@ -46,11 +46,16 @@ export async function shotRenderRoutes(
   /** A few seconds across the join of two takes, as the film plays it. */
   app.get('/jobs/:id/into/:next', async (req, reply) => {
     const p = parse(Id.extend({ next: z.string() }), req.params);
-    const parts = joinParts(jobRow(db, p.id), jobRow(db, p.next));
+    const first = jobRow(db, p.id);
+    const long = await lengthOf(db, blobs, first, clip(p.id).sha256);
+    const parts = joinParts(first, jobRow(db, p.next), framesOf(long ?? 0));
     if (!parts)
       throw badRequest({ code: 'NOT_JOINED', message: 'These two takes were not made to join.' });
     const file = await made(
-      stills.join({ ...clip(p.id), drop: parts.drop }, { ...clip(p.next), skip: parts.skip }),
+      stills.join(
+        { ...clip(p.id), drop: parts.drop },
+        { ...clip(p.next), skip: parts.skip, shift: parts.shift },
+      ),
     );
     reply.header('cache-control', KEEP);
     return sendClip(req, reply, file, (await stat(file)).size);

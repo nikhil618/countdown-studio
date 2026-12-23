@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Shot, ShotRender, ShotSeam, TakeCard } from '@studio/shared';
+import type { SetJoinBody, Shot, ShotRender, ShotSeam, TakeCard } from '@studio/shared';
 import { api } from '../api';
 import { JoinMark } from './JoinMark';
 import { ErrorText, btnLink } from './ui';
@@ -55,7 +55,7 @@ export function ShotSeams({
       void qc.invalidateQueries({ queryKey: [k] });
   };
   const join = useMutation({
-    mutationFn: (body: { start?: boolean; end?: boolean }) => api.setJoin(shot.id, body),
+    mutationFn: (body: SetJoinBody) => api.setJoin(shot.id, body),
     onSettled: refresh,
   });
   const cut = useMutation({
@@ -94,7 +94,7 @@ export function ShotSeams({
           className={`text-[13px] leading-snug ${s.state === 'waiting' && !s.theirs ? 'text-warn' : 'text-[#cfd3e5]'}`}
         >
           Take {s.take.number} in the cut
-          {s.take.has_data ? '' : ', no last frames saved'}
+          {s.take.has_data ? '' : ', joined by its video'}
         </span>
       ) : (
         <span className="text-[13px] leading-snug text-muted">No take in the cut yet</span>
@@ -244,6 +244,25 @@ export function ShotSeams({
       <div aria-live="polite" className="flex flex-col gap-1">
         {notes}
       </div>
+      {[before, after].some((s) => s && s.state !== 'cut' && !s.theirs) && (
+        <label className="flex min-h-11 cursor-pointer items-start gap-2.5 text-sm">
+          <input
+            type="checkbox"
+            checked={shot.hold_look}
+            disabled={busy || join.isPending}
+            onChange={(e) => join.mutate({ hold_look: e.target.checked })}
+            className="mt-0.5 h-[18px] w-[18px] flex-none accent-accent"
+          />
+          <span>
+            Hold the look (experiment)
+            <br />
+            <span className="text-[13px] text-muted">
+              Pulls {shot.code}’s brightness, color and texture back toward the first take of the
+              chain. To compare, render once with it off and once with it on, using the same seed.
+            </span>
+          </span>
+        </label>
+      )}
       <ErrorText error={join.error ?? cut.error} />
     </div>
   );

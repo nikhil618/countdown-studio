@@ -224,6 +224,7 @@ describe('pods', () => {
         missing_nodes: ['StartFrameEncode'],
         missing_models: ['model.safetensors'],
         studio_nodes: false,
+        studio_extras: false,
       },
     ]);
     const health = (await inject('GET', '/api/health')).json();

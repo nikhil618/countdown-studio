@@ -1,6 +1,6 @@
 import type { JobDetails, JobSentFile } from '@studio/shared';
 import { nodeTitle, type ComfyGraph } from '../comfy/graph.js';
-import { wireTakes } from '../comfy/joins.js';
+import { namedTakes, wireTakes } from '../comfy/joins.js';
 import { applyMapping, needsBlank, placements, runInputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
 import { BLANK_SHA } from '../render/dispatcher.js';
@@ -16,7 +16,7 @@ type File = { sha256: string; filename: string; mime: string };
  * the workflow, and the workflow itself. Jobs sent since the studio began keeping it show the exact
  * workflow; older or unsent ones show it made again from the job's saved values.
  */
-export function jobDetails(db: Db, id: string): JobDetails {
+export async function jobDetails(db: Db, id: string): Promise<JobDetails> {
   const r = jobRow(db, id);
   const w = loadWorkflow(db, r.workflowId);
   // The name a file has, or will have, on the pod: what the dispatcher uploads it as.
@@ -42,11 +42,7 @@ export function jobDetails(db: Db, id: string): JobDetails {
       pod_filename: names[i] ?? null,
       node_title: slots[i] ? title(slots[i].node_id) : null,
     }));
-  const { after, before } = r.inputs.joins ?? {};
-  const held = {
-    ...(after && { start: { name: podName(after.file), drop: after.drop, sound: after.sound } }),
-    ...(before && { end: { name: podName(before.file), skip: before.skip } }),
-  };
+  const held = await namedTakes(r.inputs.joins, podName);
   const graph: ComfyGraph =
     (r.sentGraph as ComfyGraph | null) ??
     wireTakes(applyMapping(w.graph, w.mapping, values), {
@@ -59,8 +55,9 @@ export function jobDetails(db: Db, id: string): JobDetails {
     pictures: sent(r.inputs.pictures, pictures, w.mapping.pictures),
     audios: sent(r.inputs.audios, audios, w.mapping.audios),
     takes: [
-      ...(held.start ? [{ end: 'start' as const, pod_filename: held.start.name }] : []),
-      ...(held.end ? [{ end: 'end' as const, pod_filename: held.end.name }] : []),
+      ...(['start', 'end', 'look'] as const).flatMap((end) =>
+        held[end] ? [{ end, pod_filename: held[end].name }] : [],
+      ),
     ],
     music: r.inputs.music
       ? {

@@ -158,6 +158,7 @@ function toDto(
     })),
     cut_job_id: r.cutJobId ?? null,
     join,
+    hold_look: r.holdLook,
     revision: r.revision,
     created_at: r.createdAt,
     updated_at: r.updatedAt,

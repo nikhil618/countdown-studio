@@ -77,9 +77,9 @@ describe('the shot page’s joins', () => {
     const old = await s.take(0, clip);
     await cut(0, old);
     let v = await view(1);
-    expect(v.before).toMatchObject({ state: 'waiting', take: { number: 1, has_data: false } });
-    expect(v.before!.note).toContain('S1-C1’s take 1 in the cut has no last frames saved');
-    expect(v.handoff).toBeNull();
+    expect(v.before).toMatchObject({ state: 'ready', take: { number: 1, has_data: false } });
+    expect(v.before!.note).toContain('they are read from its video');
+    expect(v.handoff).toMatchObject({ number: 1, picture_url: `/api/jobs/${old}/frame?n=-18` });
 
     const second = await kept(0, clip);
     v = await view(1);

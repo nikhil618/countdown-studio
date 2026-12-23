@@ -24,6 +24,28 @@ const PIECES_SHARE = 0.6;
 const WORK = '.working';
 
 /**
+ * Copies 16-bit stereo from byte `from` on, starting `shift` samples off and easing back to none
+ * by the end. The ear can't hear so slow a slide, and the clip's ends both meet their neighbours.
+ */
+export function easeSound(all: Buffer, out: Buffer, from: number, shift: number) {
+  const n = out.length / 4;
+  const last = all.length / 4 - 1;
+  for (let i = 0; i < n; i++) {
+    const at = from / 4 + i + shift * (1 - i / n);
+    const k = Math.floor(at);
+    if (k > last) break;
+    const x = at - k;
+    for (const ch of [0, 2]) {
+      const v = (d: number) => all.readInt16LE(Math.min(last, Math.max(0, k + d)) * 4 + ch);
+      // A curve through the four samples around the place keeps the high notes.
+      const [a, b, c, d] = [v(-1), v(0), v(1), v(2)];
+      const y = b + 0.5 * x * (c - a + x * (2 * a - 5 * b + 4 * c - d + x * (3 * (b - c) + d - a)));
+      out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(y))), i * 4 + ch);
+    }
+  }
+}
+
+/**
  * Makes MP4s of films in the background, one at a time. Each shot becomes a picture-only piece of
  * the same kind, so the pieces join without another encode. Sound goes in one long track, cut or
  * filled with silence to each piece's exact number of frames, so it can't drift from the picture.
@@ -81,6 +103,7 @@ export class FilmExporter {
         sha256: clip?.url.split('/').at(-1) ?? null,
         from: Math.round((clip?.trim_start_s ?? 0) * FILM_FPS),
         frames: Math.max(1, Math.round(s.length_s * FILM_FPS)),
+        ...(clip?.sound_shift_s && { shift: clip.sound_shift_s }),
       };
     });
     const id = newId('exp');
@@ -224,7 +247,9 @@ export class FilmExporter {
       const out = ['-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0'];
       out.push('-ar', `${RATE}`, '-ac', '2', '-f', 's16le', 'clip.pcm');
       await ffmpeg(['-y', '-i', file, ...out], { cwd, signal });
-      (await readFile(path.join(cwd, 'clip.pcm'))).copy(sound, 0, p.from * FRAME_BYTES);
+      const all = await readFile(path.join(cwd, 'clip.pcm'));
+      if (p.shift) easeSound(all, sound, p.from * FRAME_BYTES, p.shift * RATE);
+      else all.copy(sound, 0, p.from * FRAME_BYTES);
     }
     await appendFile(path.join(cwd, 'sound.pcm'), sound);
     return frames;

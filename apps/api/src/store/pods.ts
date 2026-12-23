@@ -11,6 +11,7 @@ import {
 } from '@studio/shared';
 import { ComfyClient, ComfyError, type PodAuth } from '../comfy/client.js';
 import { checkWorkflowOnPod } from '../comfy/check.js';
+import { needsExtras } from '../comfy/joins.js';
 import { readSecret } from '../config.js';
 import { recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
@@ -353,9 +354,12 @@ export async function checkPod(db: Db, id: string, workflowIds?: string[]): Prom
   return getPod(db, id);
 }
 
+const checkOf = (p: PodRow, workflowId: string) =>
+  ((p.checks as WorkflowCheck[] | null) ?? []).find((x) => x.workflow_id === workflowId);
+
 /** Did the pod's last check find everything the workflow needs? undefined: not checked. */
 export function podFitsWorkflow(p: PodRow, workflowId: string): boolean | undefined {
-  const c = ((p.checks as WorkflowCheck[] | null) ?? []).find((x) => x.workflow_id === workflowId);
+  const c = checkOf(p, workflowId);
   // Checks made before the studio had nodes of its own don't say whether the pod has them.
   if (!c || c.studio_nodes === undefined) return undefined;
   return c.missing_nodes.length === 0 && c.missing_models.length === 0;
@@ -363,17 +367,29 @@ export function podFitsWorkflow(p: PodRow, workflowId: string): boolean | undefi
 
 /** Did the pod's last check find the nodes that save take data and join shots? */
 export const hasStudioNodes = (p: PodRow, workflowId: string) =>
-  !!((p.checks as WorkflowCheck[] | null) ?? []).find((x) => x.workflow_id === workflowId)
-    ?.studio_nodes;
+  !!checkOf(p, workflowId)?.studio_nodes;
+
+/** Does the pod have the studio's nodes that this job needs, if it needs any? */
+export function hasNodesFor(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>) {
+  if (!j.inputs.joins) return true;
+  const c = checkOf(p, j.workflowId);
+  return !!c?.studio_nodes && (!needsExtras(j.inputs.joins) || !!c.studio_extras);
+}
 
 /** Can the pod run this job? undefined: its workflow isn't checked there yet. */
 export function podFitsJob(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>) {
   const fits = podFitsWorkflow(p, j.workflowId);
-  return fits && j.inputs.joins ? hasStudioNodes(p, j.workflowId) : fits;
+  return fits && hasNodesFor(p, j);
 }
 
-export const NO_STUDIO_NODES =
+const NO_STUDIO_NODES =
   'No pod has the Countdown Studio nodes, which join shots. Copy the pod/countdown_continuity folder into ComfyUI/custom_nodes on the pod and restart ComfyUI.';
+const OLD_STUDIO_NODES =
+  'The Countdown Studio nodes on your pods are too old for this render. Copy the pod/countdown_continuity folder into ComfyUI/custom_nodes again, over the old one, and restart ComfyUI.';
+
+/** Why pods that fit the job's workflow still can't take it. */
+export const nodesMissing = (all: PodRow[], j: Pick<JobRow, 'workflowId'>) =>
+  all.some((p) => hasStudioNodes(p, j.workflowId)) ? OLD_STUDIO_NODES : NO_STUDIO_NODES;
 
 /** Pods that can take another job now, least busy first. */
 export function podsWithRoom(db: Db): PodRow[] {

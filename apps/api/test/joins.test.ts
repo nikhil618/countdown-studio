@@ -14,7 +14,7 @@ import {
   type CreateShotsBody,
   type Shot,
 } from '@studio/shared';
-import { STUDIO_NODES, wireTakes } from '../src/comfy/joins.js';
+import { EXTRA_NODES, STUDIO_NODES, wireTakes } from '../src/comfy/joins.js';
 import { jobs } from '../src/db/schema.js';
 import { cutBrief } from '../src/llm/cutbrief.js';
 import { joinBrief } from '../src/llm/joinbrief.js';
@@ -164,7 +164,7 @@ describe('joining shots', () => {
     const { job, graph } = await render(b);
     expect(job).toMatchObject({
       ...{ width: 848, height: 480, frames: 141, has_data: true },
-      joins: { after: { job_id: first.job.id, shot_id: a.id }, before: null },
+      joins: { after: { job_id: first.job.id, shot_id: a.id }, before: null, look: null },
     });
     const name = graph.studio_hold!.inputs.start_take as string;
     expect(name).toMatch(/^studio\/[0-9a-f]+\.safetensors$/);
@@ -196,7 +196,10 @@ describe('joining shots', () => {
     expect(all[1]!.join).toMatchObject({ kind: 'led_into', state: 'ready' });
     await writePrompt(app, all[0]!.id, 'Clouds, then the grate.');
     const { job, graph } = await render(all[0]!);
-    expect(job.joins).toEqual({ after: null, before: { job_id: later.job.id, shot_id: a.id } });
+    expect(job.joins).toEqual({
+      ...{ after: null, look: null },
+      before: { job_id: later.job.id, shot_id: a.id },
+    });
     expect(graph.studio_hold!.inputs).toMatchObject({ end_skip: 0 });
     expect(graph.studio_hold!.inputs.start_take).toBeUndefined();
     expect((await shots())[1]!.join!.state).toBe('joined');
@@ -272,18 +275,86 @@ describe('joining shots', () => {
     expect(codeOf(await join(b, { end: true }))).toBe('NO_SHOT_BESIDE');
   });
 
-  it('asks for a new take when the neighbour has no take data, or none can be joined', async () => {
+  it('joins a take without saved data from its video, on a pod with the newer nodes', async () => {
     const [a, b] = (await studio({ nodes: false })) as [Shot, Shot];
     await writePrompt(app, a.id, 'Rain falls.');
     await join(b, { start: true });
     await writePrompt(app, b.id, 'Kai walks.');
     await render(a);
-    expect(codeOf(await submit(b))).toBe('JOIN_NO_DATA');
-    const check = Preflight.parse((await inject('GET', `/shots/${b.id}/preflight`)).json());
-    expect(check.problems.map((p) => p.code)).toContain('JOIN_NO_DATA');
+    expect((await shots())[1]!.join!.state).toBe('ready');
 
-    // With data but on a pod without the nodes, the render waits and says why.
     pod.classes.push(...STUDIO_NODES);
+    const r = await submit(b);
+    expect(r.statusCode, r.body).toBe(202);
+    const j = await settle(r.json().id);
+    expect(j.status).toBe('queued');
+    expect(j.waiting_reason).toContain('too old');
+    pod.classes.push(...EXTRA_NODES);
+    expect((await settle(j.id)).status).toBe('succeeded');
+
+    const { graph } = pod.prompts.at(-1)!;
+    const clip = graph.studio_read_start!.inputs.clip as string;
+    expect(clip).toMatch(/\.mp4$/);
+    expect(pod.uploads).toContain(clip);
+    expect(graph.studio_read_start!.inputs).toEqual({
+      ...{ clip, vae: ['1', 2], audio_vae: ['1', 3], start: -39, frames: 39 },
+    });
+    expect(graph.studio_hold!.inputs).toEqual({
+      ...{ latent: ['4', 1], start_latent: ['studio_read_start', 0] },
+      ...{ start_drop: 17, start_sound: 17 },
+    });
+  });
+
+  it('can’t read a video with a workflow that has no H3 VAE', async () => {
+    const graph = structuredClone(H3_GRAPH) as Record<string, { inputs: object }>;
+    for (const id of ['4', '7']) {
+      const { vae: _, audio_vae: __, ...rest } = graph[id]!.inputs as Record<string, unknown>;
+      graph[id]!.inputs = rest;
+    }
+    const [a, b] = (await studio({ nodes: false, graph })) as [Shot, Shot];
+    await writePrompt(app, a.id, 'Rain falls.');
+    await join(b, { start: true });
+    await writePrompt(app, b.id, 'Kai walks.');
+    await render(a);
+    expect(codeOf(await submit(b))).toBe('JOIN_WORKFLOW');
+    const check = Preflight.parse((await inject('GET', `/shots/${b.id}/preflight`)).json());
+    expect(check.problems.map((p) => p.code)).toContain('JOIN_WORKFLOW');
+  });
+
+  it('holds the look of the first take of a chain, only while switched on', async () => {
+    const [a, b] = (await studio()) as [Shot, Shot];
+    pod.classes.push(...EXTRA_NODES);
+    const all = await add({ shots: [{ title: 'Street', description: 'A street.' }] });
+    const c = all[2]!;
+    for (const s of [b, c]) await join(s, { start: true });
+    for (const s of [a, b, c]) await writePrompt(app, s.id, 'Rain falls.');
+    const first = await render(a);
+    expect((await render(b)).graph.studio_look).toBeUndefined();
+    expect((await join(c, { hold_look: true })).json()).toMatchObject({
+      ...{ hold_look: true, join: { kind: 'continues' } },
+    });
+    expect((await shots()).map((s) => s.hold_look)).toEqual([false, false, true]);
+
+    const { job, graph } = await render(c);
+    expect(job.joins!.look).toEqual({ job_id: first.job.id, shot_id: a.id });
+    const look = graph.studio_look!.inputs;
+    expect(look).toEqual({
+      ...{ latent: ['5', 0], held_start: true, held_end: false, look_take: look.look_take },
+    });
+    expect(look.look_take).not.toBe(graph.studio_hold!.inputs.start_take);
+    // The picture and the saved data are both the corrected ones.
+    expect(graph['7']!.inputs.samples).toEqual(['studio_look', 0]);
+    expect(graph.studio_save!.inputs.latent).toEqual(['studio_look', 0]);
+    const d = JobDetails.parse((await inject('GET', `/jobs/${job.id}/details`)).json());
+    expect(d.takes.map((t) => t.end)).toEqual(['start', 'look']);
+  });
+
+  it('waits for a pod that can join', async () => {
+    const [a, b] = (await studio()) as [Shot, Shot];
+    await writePrompt(app, a.id, 'Rain falls.');
+    await join(b, { start: true });
+    await writePrompt(app, b.id, 'Kai walks.');
+    // With data but on a pod without the nodes, the render waits and says why.
     await render(a);
     pod.classes = pod.classes.filter((c) => !STUDIO_NODES.includes(c));
     const [p] = (await inject('GET', '/pods')).json();
@@ -332,6 +403,8 @@ describe('joined takes in the film', () => {
       ['joined', 'joined'],
       ['joined', null],
     ]);
+    // Frames 68 and 85 fall a third of a sound step after and before the nearest one.
+    expect(f.map((x) => Math.round(x.clip!.sound_shift_s * 1e5))).toEqual([0, 833, -833]);
     expect(f[1]!.clip!.own_trim).toEqual({ trim_start_s: 0.5, trim_end_s: 0 });
 
     // Another take of the first shot no longer fits, and gets its own ending back.
@@ -353,6 +426,8 @@ describe('joined takes in the film', () => {
     const brief = (await joinBrief(s.db, two))!;
     expect(brief.pictures).toHaveLength(2);
     expect(brief.text).toContain('It carries on from S1-C1, One: One happens.');
+    expect(brief.text).toContain('5.9 seconds long');
+    expect(brief.text).toContain('at most 15 words');
     expect(await joinBrief(s.db, { ...two, join: null })).toBeUndefined();
   });
 

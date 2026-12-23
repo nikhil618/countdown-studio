@@ -41,6 +41,7 @@ const shot = {
   staging: null,
   cut_job_id: null,
   join: null,
+  hold_look: false,
   revision: 1,
   created_at: t,
   updated_at: t,
@@ -241,7 +242,14 @@ describe('Direct screen', () => {
   const steps = ['Waiting for a pod', 'Sending', 'Rendering', 'Saving the take', 'Checking'];
   const page = (over: object) => ({
     ...{ shot_id: 'shot_1', take: null, before: null, after: seam, handoff: null, job: null },
-    plan: { starts: 'With a cut', ends: 'With a cut', size: null, workflow: 'H3, v7', seed: null },
+    plan: {
+      starts: 'With a cut',
+      ends: 'With a cut',
+      size: null,
+      workflow: 'H3, v7',
+      seed: null,
+      look: null,
+    },
     ...over,
   });
 
@@ -311,11 +319,23 @@ describe('Direct screen', () => {
     await waitFor(() => expect(calls).toContain('POST /api/jobs/job_5/cancel'));
   });
 
-  it('waits for the neighbour’s last frames before it can render', async () => {
-    const waiting = { ...seam, state: 'waiting', take: { ...take('job_2', 3), has_data: false } };
+  it('switches holding the look for this shot, once it has a join of its own', async () => {
+    mount(history, undefined, two, page({}));
+    await screen.findByRole('group', { name: 'How S1-C1 ends' });
+    expect(screen.queryByLabelText(/Hold the look/)).toBeNull();
+
+    cleanup();
+    const ready = { ...seam, state: 'ready', take: { ...take('job_2', 3), has_data: false } };
+    mount(history, undefined, withPrompt('Kai runs.'), page({ after: ready }));
+    fireEvent.click(await screen.findByLabelText(/Hold the look/));
+    await waitFor(() => expect(body()).toEqual({ hold_look: true }));
+    expect(screen.getByText(/S1-C2’s take 3 is read from its video/)).toBeVisible();
+  });
+
+  it('waits for the neighbour’s take before it can render', async () => {
+    const waiting = { ...seam, state: 'waiting', take: null };
     mount(history, undefined, withPrompt('Kai runs.'), page({ after: waiting }));
     expect(await screen.findByRole('button', { name: 'Waiting on S1-C2' })).toBeDisabled();
-    expect(screen.getByText('S1-C2’s take 3 has no last frames saved')).toBeVisible();
   });
 
   const refs = {

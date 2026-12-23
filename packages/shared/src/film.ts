@@ -1,8 +1,7 @@
 import { z } from 'zod';
+import { FILM_FPS } from './fps.js';
 import { FrameShape } from './models.js';
 
-/** Films play and export at this rate; trims land on whole frames. */
-export const FILM_FPS = 24;
 /** The shortest a trimmed clip may be, in seconds. */
 export const MIN_CLIP_S = 0.25;
 
@@ -26,6 +25,8 @@ export const FilmClip = Trim.extend({
   clip_s: z.number(),
   /** The trims as you set them. A joined end is trimmed to the join instead. */
   own_trim: Trim,
+  /** Seconds its sound skips at a join so it runs on unbroken; exports ease it back to nothing. */
+  sound_shift_s: z.number(),
   /** What the start and end meet: one take with the neighbour, or a join that no longer fits. */
   join_start: z.enum(['joined', 'stale']).nullable(),
   join_end: z.enum(['joined', 'stale']).nullable(),

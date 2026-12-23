@@ -34,7 +34,7 @@ import {
 } from '@studio/shared';
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
-import { canHold, h3Sampler } from '../comfy/joins.js';
+import { canHold, h3Sampler, h3Vaes } from '../comfy/joins.js';
 import { recordRepairs } from './issues.js';
 import { recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
@@ -308,6 +308,12 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
       throw badRequest({
         code: 'JOIN_WORKFLOW',
         message: `${workflow.name} can’t join shots. That takes a MiniMax H3 workflow with one sampler, and frames in steps of 17 plus 5 in its mapping.`,
+      });
+    const { after, before, look } = held.joins;
+    if ([after, before, look].some((t) => t?.clip) && !h3Vaes(workflow.graph))
+      throw badRequest({
+        code: 'JOIN_WORKFLOW',
+        message: `${shot.code} joins a take with no saved data, so the pod reads its video. ${workflow.name} has no H3 video and audio VAE to read it with. Render that take again with the same seed instead.`,
       });
     if (frames > MAX_FRAMES)
       throw badRequest({

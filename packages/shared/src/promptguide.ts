@@ -139,6 +139,8 @@ export type GuideShot = {
   pictures: GuideRef[];
   /** Voice refs in load order: the first is <Audio 1>. */
   voices: { name: string }[];
+  /** Seconds at each end that are another take's, already filmed; the clip is that much longer. */
+  held?: { start_s: number; end_s: number };
 };
 
 const KIND_WORD: Record<string, string> = {
@@ -427,6 +429,8 @@ export const REWRITE_CODES = new Set([
   'SUMMARY_TYPE',
   'CAMERA_MOVE',
   'DESCRIPTION_LENGTH',
+  'HELD_TIME',
+  'LONG_LINES',
 ]);
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -466,6 +470,22 @@ const plainText = (s: string) =>
     .replace(/\d{1,2}:\d{2}(?:\.\d+)?/g, '');
 const TIME_RANGE =
   /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?\s*(?:to|–|—|-)\s*(\d+(?:\.\d+)?)\s*(?:s\b|sec|secs|seconds)/gi;
+
+/** One moment: "at 0.5 seconds", "after 2 s". */
+const MOMENT =
+  /\b(?:at|after|by|from)\s+(?:about\s+|around\s+)?(\d+(?:\.\d+)?)\s*(?:s\b|sec|seconds?)/gi;
+/** The most words a second that still sound natural. */
+export const WORDS_A_SECOND = 3;
+const tenths = (n: number) => `${Math.round(n * 10) / 10}`;
+
+/** Words in the prompt's spoken lines. */
+const spokenWords = (text: string) =>
+  [...text.matchAll(/<d>([\s\S]*?)<\/d>/g)]
+    // Not the language tag, as in [English].
+    .map(
+      (m) => m[1]!.replace(/\[[^\]]*\]/g, '').match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0,
+    )
+    .reduce((a, b) => a + b, 0);
 
 /**
  * Which picture a "<Subject N> is ..." statement describes, by name ("the character Kai") or by
@@ -635,6 +655,32 @@ export function checkPrompt(
         'The action is written twice (timeline and a strict order list). Two versions of one action compete; keep one.',
     });
 
+  const held = shot.held ?? { start_s: 0, end_s: 0 };
+  /** The clip H3 makes, with the frames it shares with other takes. */
+  const length = shot.duration_s + held.start_s + held.end_s;
+  if (held.start_s || held.end_s) {
+    const from = held.start_s;
+    const to = length - held.end_s;
+    const early = [...action.matchAll(MOMENT)].find((m) => {
+      const t = Number(m[1]);
+      return t > 0 && (t < from || t > to);
+    });
+    if (early)
+      warnings.push({
+        code: 'HELD_TIME',
+        section: actionKey,
+        excerpt: early[0],
+        message: `That moment is in the part that is already filmed, so nothing new can happen there. Times count from the start of the clip; this shot's own part runs from ${tenths(from)} to ${tenths(to)} seconds.`,
+      });
+    const words = spokenWords(full);
+    const most = Math.floor(shot.duration_s * WORDS_A_SECOND);
+    if (words > most)
+      warnings.push({
+        code: 'LONG_LINES',
+        message: `${words} spoken words in ${tenths(shot.duration_s)} new seconds. About ${most} fit, and the shared frames can't hold any. Shorten the line, or make the shot longer.`,
+      });
+  }
+
   // Time ranges, when the prompt uses them, cover the whole shot.
   const ranges = [...action.matchAll(TIME_RANGE)].map((m) => [Number(m[1]), Number(m[2])] as const);
   if (ranges.length >= 2) {
@@ -642,12 +688,12 @@ export function checkPrompt(
     for (let i = 1; i < ranges.length; i++) {
       if (Math.abs(ranges[i]![0] - ranges[i - 1]![1]) > 0.25) gap = true;
     }
-    if (Math.abs(ranges[ranges.length - 1]![1] - shot.duration_s) > 0.5) gap = true;
+    if (Math.abs(ranges[ranges.length - 1]![1] - length) > 0.5) gap = true;
     if (gap)
       warnings.push({
         code: 'TIMELINE_GAPS',
         section: actionKey,
-        message: `The time ranges don't run from 0 to ${shot.duration_s} seconds without gaps.`,
+        message: `The time ranges don't run from 0 to ${tenths(length)} seconds without gaps.`,
       });
   }
 

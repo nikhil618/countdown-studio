@@ -2,7 +2,7 @@ import { and, eq, inArray, notInArray, type SQL } from 'drizzle-orm';
 import type { JobType } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { assetBuilds, batches, jobs, pods, shots, workflows } from '../db/schema.js';
-import { NO_STUDIO_NODES, podFitsJob, podFitsWorkflow, podsWithRoom } from './pods.js';
+import { nodesMissing, podFitsJob, podFitsWorkflow, podsWithRoom } from './pods.js';
 
 type JobRow = typeof jobs.$inferSelect;
 type PodRow = typeof pods.$inferSelect;
@@ -187,7 +187,7 @@ function reason(
   const unchecked = fits.filter((f) => f.fit === undefined).map((f) => f.p);
   if (unchecked.length)
     return `Waiting for ${list(unchecked.map((p) => p.name))} to pass Check for ${wf}.`;
-  if (answering.some((p) => podFitsWorkflow(p, r.workflowId))) return NO_STUDIO_NODES;
+  if (answering.some((p) => podFitsWorkflow(p, r.workflowId))) return nodesMissing(answering, r);
   return r.error ?? `No pod has everything ${wf} needs. Add it to a pod, then check the pod again.`;
 }
 

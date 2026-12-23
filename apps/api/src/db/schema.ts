@@ -21,7 +21,8 @@ export const projects = sqliteTable('projects', {
 
 export type SavedJoin = { prev: string; kind: 'continues' | 'led_into'; prompted: boolean };
 export type TakeFile = { sha256: string; filename: string; mime: string };
-type HeldTake = { job_id: string; shot_id: string; file: TakeFile };
+/** `clip`: the take has no saved data, so `file` is its video. */
+export type HeldTake = { job_id: string; shot_id: string; file: TakeFile; clip?: true };
 /** `drop`: frames left off the take's end first. `sound`: frames its sound runs on for. */
 export type StartTake = HeldTake & { drop: number; sound: number };
 /** `skip`: frames left off the take's start first. */
@@ -54,6 +55,8 @@ export const shots = sqliteTable(
      * `prompted`: the joined shot's prompt was written with the join in mind.
      */
     join: text('join_prev', { mode: 'json' }).$type<SavedJoin | null>(),
+    /** Its joined renders are pulled toward the look of the first take in their chain. */
+    holdLook: integer('hold_look', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -230,7 +233,7 @@ export const jobs = sqliteTable('jobs', {
     /** Only these named outputs of the workflow (one view of a character sheet). */
     only?: string[];
     /** Takes the clip starts or ends on. */
-    joins?: { after?: StartTake; before?: EndTake };
+    joins?: { after?: StartTake; before?: EndTake; look?: HeldTake };
   }>(),
   comfyPromptId: text('comfy_prompt_id'),
   error: text('error'),
@@ -519,6 +522,8 @@ export type FilmPiece = {
   sha256: string | null;
   from: number;
   frames: number;
+  /** Seconds the sound skips at its start, eased back to nothing by its end. */
+  shift?: number;
 };
 
 /** Films saved as one MP4 in the exports folder. */

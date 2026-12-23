@@ -57,7 +57,7 @@ export function JobDetailsPanel({ jobId }: { jobId: string }) {
     ['Size', `${j.width} × ${j.height}`],
     ['Frames', j.frames !== null ? String(j.frames) : null],
     ...d.takes.map((t): [string, string] => [
-      t.end === 'start' ? 'Carries on from take data' : 'Ends on take data',
+      { start: 'Carries on from take', end: 'Ends on take', look: 'Look held to take' }[t.end],
       t.pod_filename,
     ]),
     ['Take data', j.has_data ? 'Saved' : null],

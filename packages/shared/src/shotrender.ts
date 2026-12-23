@@ -6,7 +6,7 @@ export const TakeCard = z.object({
   job_id: z.string(),
   number: z.number().int(),
   in_cut: z.boolean(),
-  /** Its last frames are saved, so another shot can be joined onto it. */
+  /** Its data is saved. Without it, a shot is joined onto the finished video instead. */
   has_data: z.boolean(),
   /** The frame nearest the open shot; for the open shot itself, one from the middle. */
   picture_url: z.string().nullable(),
@@ -55,6 +55,8 @@ export const ShotRender = z.object({
   plan: z.object({
     starts: z.string(),
     ends: z.string(),
+    /** Whose look the clip is pulled toward; null when that is off. */
+    look: z.string().nullable(),
     size: z.string().nullable(),
     workflow: z.string().nullable(),
     /** null: a new one is picked. */

@@ -5,6 +5,8 @@ nodes to a shot's workflow by itself; nothing has to be wired by hand.
 
 CountdownSaveTake  saves a take's latent (picture and sound) so other shots can join onto it.
 CountdownHoldEnds  starts a clip on the end of one take, ends it on the start of another, or both.
+CountdownReadClip  makes that latent from a finished video, for takes that have none saved.
+CountdownHoldLook  pulls a finished clip's color and texture back toward an earlier take.
 
 H3's picture latent has one step per 1, 4, 4, 4, 4 frames, and a clip is always 17n + 5 frames.
 A held run is 22 frames, 7 steps, and has to begin where that cycle begins, both in the take it
@@ -17,6 +19,8 @@ import comfy.nested_tensor
 import folder_paths
 import torch
 from safetensors.torch import load_file, save_file
+
+from .look import hold_look
 
 CYCLE = (1, 4, 4, 4, 4)
 CYCLE_FRAMES = sum(CYCLE)
@@ -58,6 +62,20 @@ def load_take(name):
     if "video" not in tensors or "audio" not in tensors:
         raise ValueError(f"Countdown Studio: {name} is not a take saved by Save Take Data")
     return tensors["video"], tensors["audio"]
+
+
+def pick(name, latent):
+    """A take given as a saved file or as a latent."""
+    if latent is not None:
+        return streams(latent)
+    return load_take(name) if name else None
+
+
+def missing(*names):
+    for name in names:
+        if name and not folder_paths.exists_annotated_filepath(name):
+            return f"{name} is not in the input folder"
+    return True
 
 
 def fits(take, clip, what):
@@ -148,15 +166,14 @@ class CountdownHoldEnds:
                     "INT",
                     {**frames, "step": 17, "tooltip": "Frames left off that take's start first."},
                 ),
+                "start_latent": ("LATENT", {"tooltip": "In place of start_take."}),
+                "end_latent": ("LATENT", {"tooltip": "In place of end_take."}),
             },
         }
 
     @classmethod
     def VALIDATE_INPUTS(cls, start_take="", end_take=""):
-        for name in (start_take, end_take):
-            if name and not folder_paths.exists_annotated_filepath(name):
-                return f"The take {name} is not in the input folder"
-        return True
+        return missing(start_take, end_take)
 
     def hold(
         self,
@@ -167,19 +184,22 @@ class CountdownHoldEnds:
         sound_release=12,
         end_take="",
         end_skip=0,
+        start_latent=None,
+        end_latent=None,
     ):
+        start, end = pick(start_take, start_latent), pick(end_take, end_latent)
         video, audio = (t.clone() for t in streams(latent))
         steps, sounds = video.shape[2], audio.shape[-1]
         if steps % 5 != 2:
             raise ValueError("Countdown Studio: a held clip must be 17n + 5 frames long")
-        held = HOLD_STEPS * (bool(start_take) + bool(end_take))
+        held = HOLD_STEPS * (bool(start) + bool(end))
         if steps - held < HOLD_STEPS:
             raise ValueError("Countdown Studio: the clip is too short for the frames it holds")
         video_mask, audio_mask = torch.ones(video.shape), torch.ones(audio.shape)
         free_from = 0
 
-        if start_take:
-            take, sound = load_take(start_take)
+        if start:
+            take, sound = start
             fits(take, video, "earlier")
             first = take.shape[2] - cycle_steps(start_drop, "start_drop") - HOLD_STEPS
             if first < 0 or first % 5:
@@ -195,8 +215,8 @@ class CountdownHoldEnds:
             ramp = torch.arange(1, release + 1) / (release + 1)
             audio_mask[..., free_from - release : free_from] = ramp
 
-        if end_take:
-            take, sound = load_take(end_take)
+        if end:
+            take, sound = end
             fits(take, video, "later")
             first = cycle_steps(end_skip, "end_skip")
             if first + HOLD_STEPS > take.shape[2]:
@@ -216,11 +236,141 @@ class CountdownHoldEnds:
         return (out,)
 
 
+def resample(wave, rate, to):
+    if rate == to:
+        return wave
+    try:
+        from comfy.audio import resample as change
+    except ImportError:  # Older ComfyUI.
+        from torchaudio.functional import resample as change
+    return change(wave, rate, to)
+
+
+class CountdownReadClip:
+    CATEGORY = "Countdown Studio"
+    DESCRIPTION = (
+        "Makes an H3 latent from part of a finished 24 fps video, so a take without saved data can "
+        "be joined too. A little softer than the data itself."
+    )
+    RETURN_TYPES = ("LATENT",)
+    FUNCTION = "read"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "clip": ("STRING", {"default": "", "tooltip": "A video in the input folder."}),
+                "vae": ("VAE", {"tooltip": "H3's video VAE."}),
+                "audio_vae": ("VAE", {"tooltip": "H3's audio VAE."}),
+                "start": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": -3400,
+                        "max": 3400,
+                        "tooltip": "First frame. Negative numbers count from the end.",
+                    },
+                ),
+                "frames": (
+                    "INT",
+                    {
+                        "default": 39,
+                        "min": HOLD_FRAMES,
+                        "max": 362,
+                        "tooltip": "Frames to read. Cut to 17n + 5, and to what the video has.",
+                    },
+                ),
+            }
+        }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, clip=""):
+        return missing(clip)
+
+    def read(self, clip, vae, audio_vae, start, frames):
+        from comfy_api.input_impl import VideoFromFile
+
+        video = VideoFromFile(folder_paths.get_annotated_filepath(clip)).get_components()
+        if abs(float(video.frame_rate) - 24) > 0.01:
+            raise ValueError(f"Countdown Studio: {clip} is not 24 frames a second")
+        count = len(video.images)
+        first = max(0, start + count if start < 0 else start)
+        frames = min(frames, count - first)
+        if frames < HOLD_FRAMES:
+            raise ValueError(f"Countdown Studio: {clip} is too short to join")
+        frames -= (frames - 5) % CYCLE_FRAMES
+        # H3 encodes 17 frames at a time, each on its own, so a part comes out as it would in a
+        # whole clip that starts on it.
+        picture = vae.encode(video.images[first : first + frames, :, :, :3])
+        sound = self.sound(video, audio_vae, first, frames)
+        return ({"samples": comfy.nested_tensor.NestedTensor((picture, sound))},)
+
+    @staticmethod
+    def sound(video, vae, first, frames):
+        rate, step, spare = 32000, 800, 40
+        steps = sound_at(frames)
+        # The part itself with a second either side, so its edges sound like the middle.
+        begin = round(first / 24 * rate) - spare * step
+        wave = torch.zeros(1, 2, (steps + 2 * spare) * step)
+        if video.audio is not None:
+            heard = resample(video.audio["waveform"][:1].float().cpu(), video.audio["sample_rate"], rate)
+            heard = heard[:, :2] if heard.shape[1] > 1 else heard.expand(1, 2, -1)
+            part = heard[..., max(0, begin) : max(0, begin + wave.shape[-1])]
+            at = max(0, -begin)
+            wave[..., at : at + part.shape[-1]] = part
+        return vae.encode(wave.movedim(1, -1))[..., spare : spare + steps]
+
+
+class CountdownHoldLook:
+    CATEGORY = "Countdown Studio"
+    DESCRIPTION = (
+        "Goes right after the sampler. Pulls the clip's color, brightness and texture back toward "
+        "an earlier take, so a chain of joined clips doesn't drift. Held frames stay as they are."
+    )
+    RETURN_TYPES = ("LATENT",)
+    FUNCTION = "apply"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "latent": ("LATENT",),
+                "held_start": ("BOOLEAN", {"default": False}),
+                "held_end": ("BOOLEAN", {"default": False}),
+            },
+            "optional": {
+                "look_take": (
+                    "STRING",
+                    {"default": "", "tooltip": "Take with the look, in ComfyUI's input folder."},
+                ),
+                "look_latent": ("LATENT", {"tooltip": "In place of look_take."}),
+            },
+        }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, look_take=""):
+        return missing(look_take)
+
+    def apply(self, latent, held_start, held_end, look_take="", look_latent=None):
+        take = pick(look_take, look_latent)
+        if take is None:
+            return (latent,)
+        video, audio = streams(latent)
+        video = hold_look(video, take[0], HOLD_STEPS * held_start, HOLD_STEPS * held_end)
+        out = dict(latent)
+        out["samples"] = comfy.nested_tensor.NestedTensor((video, audio))
+        return (out,)
+
+
 NODE_CLASS_MAPPINGS = {
     "CountdownSaveTake": CountdownSaveTake,
     "CountdownHoldEnds": CountdownHoldEnds,
+    "CountdownReadClip": CountdownReadClip,
+    "CountdownHoldLook": CountdownHoldLook,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "CountdownSaveTake": "Save Take Data (Countdown Studio)",
     "CountdownHoldEnds": "Hold Ends (Countdown Studio)",
+    "CountdownReadClip": "Read Clip (Countdown Studio)",
+    "CountdownHoldLook": "Hold Look (Countdown Studio)",
 }

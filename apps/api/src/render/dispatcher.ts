@@ -8,7 +8,7 @@ import {
   savedTake,
   type HistoryEntry,
 } from '../comfy/client.js';
-import { wireTakes, type HeldTakes } from '../comfy/joins.js';
+import { namedTakes, wireTakes } from '../comfy/joins.js';
 import { createHash } from 'node:crypto';
 import { applyMapping, needsBlank, outputsFor, runInputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
@@ -29,9 +29,10 @@ import {
   checkPod,
   clientFor,
   forgetPodFiles,
+  hasNodesFor,
   hasStudioNodes,
   markPodDown,
-  NO_STUDIO_NODES,
+  nodesMissing,
   pingPod,
   podFitsJob,
   podFitsWorkflow,
@@ -260,14 +261,16 @@ export class Dispatcher {
    */
   private async ensureChecks(waiting: JobRow[]) {
     const workflowIds = [...new Set(waiting.map((j) => j.workflowId))];
-    const shots = new Set(waiting.filter((j) => j.kind === 'shot_video').map((j) => j.workflowId));
+    const shots = waiting.filter((j) => j.kind === 'shot_video');
     const work: Promise<unknown>[] = [];
     for (const p of podsWithRoom(this.db)) {
       const again =
         Date.now() - (this.lastNodeCheck.get(p.id) ?? 0) >= (this.opts.nodeCheckMs ?? 60_000);
+      const lacks = (j: JobRow) => !hasStudioNodes(p, j.workflowId) || !hasNodesFor(p, j);
       const need = workflowIds.filter(
         (w) =>
-          podFitsWorkflow(p, w) === undefined || (again && shots.has(w) && !hasStudioNodes(p, w)),
+          podFitsWorkflow(p, w) === undefined ||
+          (again && shots.some((j) => j.workflowId === w && lacks(j))),
       );
       if (need.length === 0) continue;
       let c = this.checking.get(p.id);
@@ -368,8 +371,8 @@ export class Dispatcher {
     const ready = this.db.select().from(pods).where(eq(pods.state, 'ready')).all().filter(allowed);
     if (ready.length && ready.every((p) => podFitsJob(p, j) === false)) {
       if (ready.some((p) => podFitsWorkflow(p, j.workflowId))) {
-        if (j.error !== NO_STUDIO_NODES)
-          this.db.update(jobs).set({ error: NO_STUDIO_NODES }).where(eq(jobs.id, j.id)).run();
+        const error = nodesMissing(ready, j);
+        if (j.error !== error) this.db.update(jobs).set({ error }).where(eq(jobs.id, j.id)).run();
         return undefined;
       }
       const w = loadWorkflow(this.db, j.workflowId);
@@ -495,11 +498,7 @@ export class Dispatcher {
             BLANK_PNG,
           )
         : undefined;
-      const held: HeldTakes = {};
-      const { after, before } = j.inputs.joins ?? {};
-      if (after)
-        held.start = { name: await upload(after.file), drop: after.drop, sound: after.sound };
-      if (before) held.end = { name: await upload(before.file), skip: before.skip };
+      const held = await namedTakes(j.inputs.joins, (f) => upload(f));
       if (!this.still(j.id, 'uploading', podId)) return;
       const filled = applyMapping(
         w.graph,
