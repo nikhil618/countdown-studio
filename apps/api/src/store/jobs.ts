@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { and, count, desc, eq, inArray, lt, ne } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, lt, ne } from 'drizzle-orm';
 import {
   ACTIVE_JOB_STATUSES,
   JOB_GROUP_STATUSES,
@@ -16,6 +16,7 @@ import {
   type RedoBody,
   type Shot,
   type ShotStatus,
+  type TakeReason,
   RedoBody as RedoSchema,
   type SubmitShotBody,
   type TestWorkflowBody,
@@ -39,6 +40,7 @@ import {
   proposals,
   shotRefs,
   shots,
+  takeLog,
   workflows,
 } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
@@ -206,7 +208,7 @@ export const listTakes = (db: Db, shotId: string) => {
  * Deletes finished takes of a shot for good. The shot keeps everything else; a take in the cut
  * leaves it. Clip files stay in the blob store. Renders still under way are not takes.
  */
-export function deleteTakes(db: Db, shotId: string, jobIds: string[]): Shot {
+export function deleteTakes(db: Db, shotId: string, jobIds: string[], reason?: TakeReason): Shot {
   getShot(db, shotId);
   const ids = [...new Set(jobIds)];
   db.transaction((tx) => {
@@ -216,6 +218,7 @@ export function deleteTakes(db: Db, shotId: string, jobIds: string[]): Shot {
       .where(and(eq(jobs.shotId, shotId), eq(jobs.status, 'succeeded'), inArray(jobs.id, ids)))
       .all();
     if (found.length !== ids.length) throw notFound('Take');
+    if (reason) tx.update(takeLog).set({ reason }).where(inArray(takeLog.jobId, ids)).run();
     tx.delete(jobs).where(inArray(jobs.id, ids)).run();
     refreshShotStatus(tx as unknown as Db, shotId);
   });
@@ -524,7 +527,14 @@ export function setCut(db: Db, shotId: string, jobId: string | null): Shot {
       throw badRequest({ code: 'NOT_A_TAKE', message: 'Choose a finished take of this shot.' });
     }
   }
-  db.update(shots).set({ cutJobId: jobId, updatedAt: now() }).where(eq(shots.id, shotId)).run();
+  db.transaction((tx) => {
+    tx.update(shots).set({ cutJobId: jobId, updatedAt: now() }).where(eq(shots.id, shotId)).run();
+    tx.update(takeLog)
+      .set({ chosenAt: null })
+      .where(and(eq(takeLog.shotId, shotId), isNull(takeLog.deletedAt)))
+      .run();
+    if (jobId) tx.update(takeLog).set({ chosenAt: now() }).where(eq(takeLog.jobId, jobId)).run();
+  });
   return getShot(db, shotId);
 }
 

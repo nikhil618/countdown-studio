@@ -1,8 +1,9 @@
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Job, Shot } from '@studio/shared';
+import { TAKE_REASONS, type Job, type Shot, type TakeReason } from '@studio/shared';
 import { api } from '../api';
 import { Modal } from './ProjectDialogs';
-import { ErrorText, btnPrimary, btnQuiet } from './ui';
+import { Chip, ErrorText, btnPrimary, btnQuiet } from './ui';
 
 /** Delete one take, or all of a shot's takes, and keep the shot. */
 export function DeleteTakesDialog({
@@ -23,6 +24,7 @@ export function DeleteTakesDialog({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
+  const [reason, setReason] = useState<TakeReason>();
   const one = takes.length === 1;
   const inCut = takes.some((t) => t.id === shot.cut_job_id);
   const remove = useMutation({
@@ -30,10 +32,19 @@ export function DeleteTakesDialog({
       api.deleteTakes(
         shot.id,
         takes.map((t) => t.id),
+        reason,
       ),
     onSuccess: () => {
       onDeleted();
-      for (const key of ['projects', 'batch', 'costs', 'jobs', 'queue-counts', 'conversations'])
+      for (const key of [
+        'projects',
+        'batch',
+        'costs',
+        'jobs',
+        'queue-counts',
+        'conversations',
+        'film',
+      ])
         void qc.invalidateQueries({ queryKey: [key] });
       onClose();
     },
@@ -47,9 +58,22 @@ export function DeleteTakesDialog({
         {inCut && ` ${one ? 'It is' : 'One of them is'} in the cut, so the cut loses it.`}
       </p>
       <p className="m-0 text-[13px] text-muted">
-        The clip {one ? 'file stays' : 'files stay'} on your disk, so this doesn’t free up space.
+        The Film page still counts {one ? 'it' : 'them'} in how many takes a shot needs. The clip{' '}
+        {one ? 'file stays' : 'files stay'} on your disk, so this doesn’t free up space.
         {renumbers && ' Newer takes move down a number.'}
       </p>
+      <div role="group" aria-label="What was wrong" className="flex flex-col gap-2">
+        <span className="text-[13px] text-muted">
+          What was wrong? Optional. The Film page counts it, so you can see what fails most.
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {(Object.keys(TAKE_REASONS) as TakeReason[]).map((r) => (
+            <Chip key={r} on={reason === r} onClick={() => setReason(reason === r ? undefined : r)}>
+              {TAKE_REASONS[r]}
+            </Chip>
+          ))}
+        </div>
+      </div>
       <ErrorText error={remove.error} />
       <div className="flex flex-wrap justify-end gap-3">
         <button type="button" className={btnQuiet} onClick={onClose}>

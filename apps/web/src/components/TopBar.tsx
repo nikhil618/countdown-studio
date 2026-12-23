@@ -10,6 +10,7 @@ const NAV = [
   { to: '/library', label: 'Library' },
   { to: '/chats', label: 'Chats' },
   { to: '/render', label: 'Render' },
+  { to: '/film', label: 'Film' },
   { to: '/workflows', label: 'Workflows' },
   { to: '/prompts', label: 'Prompts' },
   { to: '/settings', label: 'Settings' },

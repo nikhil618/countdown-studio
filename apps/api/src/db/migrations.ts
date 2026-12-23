@@ -350,4 +350,43 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX issues_last ON issues(last_at);
   `,
+  // The film: trims and clip lengths on takes, and a record of every take that outlives it.
+  // Triggers keep the record, so no way of finishing or deleting a take can miss it.
+  `
+  ALTER TABLE jobs ADD COLUMN clip_s REAL;
+  ALTER TABLE jobs ADD COLUMN trim_start_s REAL NOT NULL DEFAULT 0;
+  ALTER TABLE jobs ADD COLUMN trim_end_s REAL NOT NULL DEFAULT 0;
+  CREATE TABLE take_log (
+    job_id TEXT PRIMARY KEY,
+    project_id TEXT,
+    shot_id TEXT,
+    shot_title TEXT NOT NULL DEFAULT '',
+    made_at TEXT NOT NULL,
+    gpu_seconds REAL,
+    chosen_at TEXT,
+    deleted_at TEXT,
+    reason TEXT
+  );
+  CREATE INDEX take_log_project ON take_log(project_id);
+  INSERT INTO take_log (job_id, project_id, shot_id, shot_title, made_at, gpu_seconds, chosen_at)
+  SELECT j.id, j.project_id, j.shot_id, s.title, COALESCE(j.finished_at, j.created_at),
+    (julianday(j.finished_at) - julianday(j.started_at)) * 86400,
+    CASE WHEN s.cut_job_id = j.id THEN s.updated_at END
+  FROM jobs j JOIN shots s ON s.id = j.shot_id
+  WHERE j.kind = 'shot_video' AND j.status = 'succeeded';
+  CREATE TRIGGER take_made AFTER UPDATE OF status ON jobs
+  WHEN NEW.status = 'succeeded' AND OLD.status <> 'succeeded'
+    AND NEW.kind = 'shot_video' AND NEW.shot_id IS NOT NULL
+  BEGIN
+    INSERT OR IGNORE INTO take_log (job_id, project_id, shot_id, shot_title, made_at, gpu_seconds)
+    VALUES (NEW.id, NEW.project_id, NEW.shot_id,
+      COALESCE((SELECT title FROM shots WHERE id = NEW.shot_id), ''),
+      COALESCE(NEW.finished_at, NEW.created_at),
+      (julianday(NEW.finished_at) - julianday(NEW.started_at)) * 86400);
+  END;
+  CREATE TRIGGER take_deleted AFTER DELETE ON jobs WHEN OLD.kind = 'shot_video'
+  BEGIN
+    UPDATE take_log SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE job_id = OLD.id;
+  END;
+  `,
 ];

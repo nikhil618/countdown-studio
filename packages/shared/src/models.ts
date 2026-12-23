@@ -260,7 +260,11 @@ export type ShotMaterialsBody = z.infer<typeof ShotMaterialsBody>;
 
 export const DeleteShotBody = z.object({ expected_revision: z.number().int() });
 
-export const DeleteTakesBody = z.object({ job_ids: z.array(z.string()).min(1).max(1000) });
+export const DeleteTakesBody = z.object({
+  job_ids: z.array(z.string()).min(1).max(1000),
+  /** Why, for the lasting record of takes (TakeReason in film.ts). */
+  reason: z.enum(['deformed', 'framing', 'look', 'cut', 'sound', 'other']).optional(),
+});
 
 /** The place pictures on a shot that don't show what its camera sees. */
 export function wrongPlaces(shot: Pick<Shot, 'refs' | 'staging'>) {

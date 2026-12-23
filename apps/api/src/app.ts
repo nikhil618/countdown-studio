@@ -18,6 +18,7 @@ import { fileRoutes } from './routes/files.js';
 import { libraryRoutes } from './routes/library.js';
 import { projectRoutes } from './routes/projects.js';
 import { renderRoutes } from './routes/render.js';
+import { filmRoutes } from './routes/film.js';
 import { llmRoutes } from './routes/llm.js';
 import { defaultClientFactory, type ClientFactory } from './llm/settings.js';
 import { setBuiltinPromptsDir } from './store/prompts.js';
@@ -124,6 +125,7 @@ export async function buildApp(
       await api.register(libraryRoutes, { db, blobs });
       await api.register(fileRoutes, { db, blobs });
       await api.register(renderRoutes, { db, dispatcher, events });
+      await api.register(filmRoutes, { db, blobs });
       await api.register(systemRoutes, { db, backups, config, version: VERSION });
       await api.register(llmRoutes, { db, llm, kick: () => void dispatcher.tick() });
     },
