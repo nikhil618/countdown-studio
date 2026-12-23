@@ -236,10 +236,11 @@ On **Direct**:
 
 1. **Add shot before** and **Add shot after** put a new shot beside the open one, as one take with
    it, as one take with the shots on both sides, or on a new view. The Director can do the same.
-2. **Start** and **End** under a shot say how it meets its neighbours, and what to do next.
-   _Carries on from_ renders the later shot from the end of the earlier one. _Leads into_ renders
-   the earlier shot so it ends on the start of the later one. Pick the one that keeps the take you
-   like.
+2. **Start** and **End** under a shot are about that shot only. It can start on the end of the
+   shot before, end on the start of the shot after, or both. The shots beside it keep their takes.
+   To change those, open them. The picture above the menus and the filmstrip show it: a link means
+   no cut. It is filled purple once the takes fit, outlined purple when the shot is ready to
+   render, outlined orange while it waits for the other take, and filled orange when out of date.
 3. A shot is joined to its neighbour's take **in the cut**, at the same size. Write its prompt
    after you join it: the writer sees the frames it has to match.
 

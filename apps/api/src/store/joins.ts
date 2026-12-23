@@ -3,14 +3,14 @@ import {
   JOIN_FRAMES,
   PAST_HELD_FRAMES,
   TAIL_FRAMES,
-  type JoinKind,
   type JobJoins,
+  type SetJoinBody,
   type Shot,
   type ShotJoin,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { jobs, shots, type EndTake, type SavedJoin, type StartTake } from '../db/schema.js';
-import { badRequest, notFound, now } from '../lib/http.js';
+import { badRequest, notFound } from '../lib/http.js';
 import { getShot, shotDtos } from './shots.js';
 
 type JobRow = typeof jobs.$inferSelect;
@@ -138,19 +138,34 @@ export function heldTakes(db: Db, shot: Shot) {
 
 const written = (s: Shot) => Object.values(s.prompt_sections ?? {}).some((v) => v.trim());
 
-/** Sets how a shot meets the one before it. */
-export function setJoin(db: Db, shotId: string, kind: JoinKind): Shot {
+/** Sets whether a shot starts or ends on the take beside it. No other shot's render changes. */
+export function setJoin(db: Db, shotId: string, ends: SetJoinBody): Shot {
   const shot = getShot(db, shotId);
   const all = shotDtos(db, shot.project_id);
-  const prev = all[all.findIndex((s) => s.id === shotId) - 1];
-  if (!prev && kind !== 'cut')
-    throw badRequest({ code: 'NO_SHOT_BEFORE', message: `${shot.code} is the first shot.` });
-  if (kind === (shot.join?.kind ?? 'cut')) return shot;
-  const join =
-    kind === 'cut' || !prev
-      ? null
-      : { prev: prev.id, kind, prompted: !written(sides(kind, prev, shot).second) };
-  db.update(shots).set({ join, updatedAt: now() }).where(eq(shots.id, shotId)).run();
+  const i = all.findIndex((s) => s.id === shotId);
+  /** `later` is the second shot of the pair, whose row keeps the join. */
+  const set = (on: boolean, kind: SavedJoin['kind'], other?: Shot, later?: Shot) => {
+    const is = later?.join?.kind;
+    if (on === (is === kind)) return;
+    if (!other || !later)
+      throw badRequest({
+        code: 'NO_SHOT_BESIDE',
+        message: `${shot.code} is the ${kind === 'continues' ? 'first' : 'last'} shot.`,
+      });
+    // The pair is joined from the other side: that is the other shot's setting.
+    if (is && is !== kind) {
+      if (!on) return;
+      throw badRequest({
+        code: 'JOINED_BY_OTHER',
+        message: `${other.code} is already set to ${kind === 'continues' ? `end on ${shot.code}` : `carry on from ${shot.code}`}. Change that on ${other.code} first.`,
+      });
+    }
+    const prev = all[all.indexOf(later) - 1]!;
+    const join = on ? { prev: prev.id, kind, prompted: !written(shot) } : null;
+    db.update(shots).set({ join }).where(eq(shots.id, later.id)).run();
+  };
+  if (ends.start !== undefined) set(ends.start, 'continues', all[i - 1], all[i]);
+  if (ends.end !== undefined) set(ends.end, 'led_into', all[i + 1], all[i + 1]);
   return getShot(db, shotId);
 }
 

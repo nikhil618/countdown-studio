@@ -15,19 +15,17 @@ export const PAST_HELD_FRAMES = 34;
 export const MAX_FRAMES = 362;
 
 /**
- * How a shot meets the one before it. `cut`: a new view. `continues`: this shot is rendered from
- * the end of the one before. `led_into`: the one before is rendered to end where this shot starts.
- */
-export const JoinKind = z.enum(['cut', 'continues', 'led_into']);
-export type JoinKind = z.infer<typeof JoinKind>;
-
-/**
  * waiting: the take to join onto isn't there yet. ready: the other shot can be rendered.
  * joined: both takes in the cut fit together. stale: a take changed, so they no longer do.
  */
 export const JoinState = z.enum(['waiting', 'ready', 'joined', 'stale']);
 export type JoinState = z.infer<typeof JoinState>;
 
+/**
+ * One unbroken take across a shot's start. `continues`: this shot is rendered from the end of the
+ * one before. `led_into`: the one before is rendered to end where this shot starts, which is that
+ * shot's own setting.
+ */
 export const ShotJoin = z.object({
   kind: z.enum(['continues', 'led_into']),
   prev_shot_id: z.string(),
@@ -37,7 +35,13 @@ export const ShotJoin = z.object({
 });
 export type ShotJoin = z.infer<typeof ShotJoin>;
 
-export const SetJoinBody = z.object({ kind: JoinKind });
+/** A shot's own ends: true joins the take beside it, false cuts. Neither changes another shot. */
+export const SetJoinBody = z.object({
+  /** Start on the end of the shot before. */
+  start: z.boolean().optional(),
+  /** End on the start of the shot after. */
+  end: z.boolean().optional(),
+});
 export type SetJoinBody = z.infer<typeof SetJoinBody>;
 
 /** The takes a clip was built onto. */

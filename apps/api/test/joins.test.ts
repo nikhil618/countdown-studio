@@ -77,7 +77,7 @@ async function add(body: Omit<CreateShotsBody, 'request_id'>): Promise<Shot[]> {
   return shots();
 }
 
-const join = (s: Shot, kind: string) => inject('PUT', `/shots/${s.id}/join`, { kind });
+const join = (s: Shot, body: object) => inject('PUT', `/shots/${s.id}/join`, body);
 const submit = (s: Shot, body = {}) => inject('POST', `/shots/${s.id}/submit`, body);
 
 async function settle(id: string) {
@@ -136,7 +136,7 @@ describe('joining shots', () => {
     const [a, b] = (await studio()) as [Shot, Shot];
     await writePrompt(app, a.id, 'Rain falls.');
     await writePrompt(app, b.id, 'Kai walks.');
-    const joined = (await join(b, 'continues')).json();
+    const joined = (await join(b, { start: true })).json();
     expect(joined.join).toMatchObject({ kind: 'continues', state: 'waiting' });
     expect(codeOf(await submit(b))).toBe('JOIN_NO_TAKE');
 
@@ -230,13 +230,13 @@ describe('joining shots', () => {
 
   it('forgets a join when another shot comes between, or the shot moves first', async () => {
     const [a, b] = (await studio()) as [Shot, Shot];
-    await join(b, 'continues');
+    await join(b, { start: true });
     const all = await add({
       after_shot_id: a.id,
       shots: [{ title: 'Cutaway', description: 'A cat.' }],
     });
     expect(all[2]!.join).toBeNull();
-    expect(codeOf(await join(all[0]!, 'continues'))).toBe('NO_SHOT_BEFORE');
+    expect(codeOf(await join(all[0]!, { start: true }))).toBe('NO_SHOT_BESIDE');
     const bad = await inject('POST', `/projects/${pid}/shots`, {
       ...{ request_id: 'x', after_shot_id: a.id, before_shot_id: b.id },
       shots: [{ title: 'No', description: '' }],
@@ -244,10 +244,26 @@ describe('joining shots', () => {
     expect(bad.statusCode).toBe(400);
   });
 
+  it('sets only the open shot’s ends, and leaves an end its neighbour set', async () => {
+    const [a, b] = (await studio()) as [Shot, Shot];
+    await join(a, { end: true });
+    expect((await shots()).map((s) => s.join?.kind)).toEqual([undefined, 'led_into']);
+    // S1-C1 is the one to be made again, so S1-C2 can't take the join over or undo it.
+    const taken = await join(b, { start: true });
+    expect(codeOf(taken)).toBe('JOINED_BY_OTHER');
+    expect(taken.body).toContain('Change that on S1-C1 first.');
+    await join(b, { start: false });
+    expect((await shots())[1]!.join?.kind).toBe('led_into');
+    await join(a, { end: false });
+    await join(b, { start: true });
+    expect((await shots())[1]!.join?.kind).toBe('continues');
+    expect(codeOf(await join(b, { end: true }))).toBe('NO_SHOT_BESIDE');
+  });
+
   it('asks for a new take when the neighbour has no take data, or none can be joined', async () => {
     const [a, b] = (await studio({ nodes: false })) as [Shot, Shot];
     await writePrompt(app, a.id, 'Rain falls.');
-    await join(b, 'continues');
+    await join(b, { start: true });
     await writePrompt(app, b.id, 'Kai walks.');
     await render(a);
     expect(codeOf(await submit(b))).toBe('JOIN_NO_DATA');
@@ -320,7 +336,7 @@ describe('joined takes in the film', () => {
     s.db.update(jobs).set({ takeData: file }).where(eq(jobs.id, a)).run();
     await s.inject('PUT', `/shots/${s.shots[0]!.id}/cut`, { job_id: a });
     const two = (
-      await s.inject('PUT', `/shots/${s.shots[1]!.id}/join`, { kind: 'continues' })
+      await s.inject('PUT', `/shots/${s.shots[1]!.id}/join`, { start: true })
     ).json() as Shot;
     const brief = (await joinBrief(s.db, two))!;
     expect(brief.pictures).toHaveLength(2);

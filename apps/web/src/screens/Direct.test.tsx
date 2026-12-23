@@ -126,7 +126,7 @@ function mount(hist: unknown = history, film?: unknown, project = detail) {
         '/api/director/model': llm,
         '/api/shots/shot_1/takes': [],
         '/api/projects/prj_1/shots': { shots: [{ ...shot, id: 'shot_9', title: 'Then' }] },
-        '/api/shots/shot_2/join': shot,
+        '/api/shots/shot_1/join': shot,
         '/api/shots/shot_1': project.shots[0],
         '/api/projects/prj_1/chat/proposals/prop_1/accept': {
           proposal: { ...proposal, status: 'accepted' },
@@ -218,14 +218,26 @@ describe('Direct screen', () => {
     );
   });
 
-  it('shows how two shots join, and changes it', async () => {
-    const calls = mount(history, undefined, two);
-    const end = await screen.findByLabelText('End, S1-C1 to S1-C2');
-    expect(end).toHaveValue('continues');
+  it('sets the open shot’s own end, and only shows what the shot beside it set', async () => {
+    const free = {
+      ...two,
+      shots: two.shots.map((s) => ({ ...s, join: null, cut_job_id: 'job_1' })),
+    } as unknown as typeof detail;
+    const calls = mount(history, undefined, free);
+    fireEvent.change(await screen.findByLabelText('End'), { target: { value: 'one' } });
+    await waitFor(() => expect(calls).toContain('PUT /api/shots/shot_1/join'));
+    expect(body()).toEqual({ end: true });
+    expect(screen.queryByLabelText('Start')).toBeNull();
+    expect(screen.getByRole('img', { name: 'S1-C1 to S1-C2: Cut' })).toBeVisible();
+
+    cleanup();
+    mount(history, undefined, two);
+    expect(await screen.findByText(/S1-C2 carries on from this shot/)).toBeVisible();
+    expect(screen.queryByLabelText('End')).toBeNull();
+    expect(screen.getByRole('img', { name: 'S1-C1 to S1-C2: To render' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Open S1-C2' }));
+    expect(await screen.findByLabelText('Start')).toHaveValue('one');
     expect(screen.getByText(/it starts on the last frames of S1-C1/)).toBeVisible();
-    fireEvent.change(end, { target: { value: 'led_into' } });
-    await waitFor(() => expect(calls).toContain('PUT /api/shots/shot_2/join'));
-    expect(body()).toEqual({ kind: 'led_into' });
   });
 
   const refs = {
