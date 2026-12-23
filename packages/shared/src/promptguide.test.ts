@@ -9,6 +9,7 @@ import {
   retentionFor,
   studioSections,
   repairPrompt,
+  voiceWarning,
   withLibraryIdentity,
   type GuideShot,
 } from './promptguide.js';
@@ -403,7 +404,8 @@ describe("H3's official reference layout", () => {
       }),
       shot,
     );
-    expect(codes(c)).toEqual({ problems: [], warnings: [] });
+    // Only the missing voice, nothing about the dash or colon.
+    expect(codes(c)).toEqual({ problems: [], warnings: ['NO_VOICE'] });
   });
 
   it('still blocks swapped definitions and retyped looks', () => {
@@ -463,5 +465,32 @@ describe("H3's official reference layout", () => {
       const mine = r2v({ subjects: 'Subject one is our hero.' });
       expect(repairPrompt(mine, shot).sections).toBe(mine);
     });
+  });
+});
+
+describe('voices', () => {
+  const none = { voices: [] };
+  const code = (v: { name: string }[], text: string) => voiceWarning({ voices: v }, text)?.code;
+
+  it('warns when a spoken line has no voice', () => {
+    for (const t of [
+      '<Subject 1> (S1) says, <d>[English] We go now.</d>',
+      "He shouts down. Dialogue: 'Hey! That's my gran's!'",
+      "Voice, calm: 'Core online.'",
+      'Kai lowers the pipe. “Nope.”',
+    ])
+      expect(code(none.voices, t), t).toBe('NO_VOICE');
+    for (const t of [
+      "Rain falls through the grate onto Kai's sneakers. It doesn't stop.",
+      "It hits Kai's chest; its jaws clamp the pipe, his feet slide from under him.",
+      "A neon sign reads 'OPEN' over June's door.",
+    ])
+      expect(code(none.voices, t), t).toBeUndefined();
+  });
+
+  it('wants a voice for each speaker', () => {
+    const two = '<Subject 1> (S1) says, <d>Gran.</d> <Subject 2> (S2) says, <d>Kai.</d> (S1) nods.';
+    expect(code([{ name: 'Kai' }], two)).toBe('FEW_VOICES');
+    expect(code([{ name: 'Kai' }, { name: 'June' }], two)).toBeUndefined();
   });
 });

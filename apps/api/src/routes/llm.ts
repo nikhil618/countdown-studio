@@ -72,6 +72,7 @@ import {
   buildVars,
   fill,
   getPrompt,
+  keepPrompt,
   listPrompts,
   resolvePrompt,
   savePrompt,
@@ -153,6 +154,9 @@ export async function llmRoutes(
     const b = parse(Q, req.body);
     return activatePrompt(db, parse(P, req.params).purpose, b.project_id ? null : 0, b.project_id);
   });
+  app.post('/prompts/:purpose/keep', async (req) =>
+    keepPrompt(db, parse(P, req.params).purpose, parse(Q, req.body).project_id),
+  );
   app.post('/prompts/:purpose/preview', async (req) => {
     const purpose = parse(P, req.params).purpose;
     const b = parse(PreviewPromptBody, req.body);

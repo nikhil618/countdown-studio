@@ -305,6 +305,8 @@ export const api = {
     call('POST', `/api/prompts/${purpose}/activate`, PromptInfo, { version, project_id }),
   resetPrompt: (purpose: PromptPurpose, project_id?: string) =>
     call('POST', `/api/prompts/${purpose}/reset`, PromptInfo, { project_id }),
+  keepPrompt: (purpose: PromptPurpose, project_id?: string) =>
+    call('POST', `/api/prompts/${purpose}/keep`, PromptInfo, { project_id }),
   previewPrompt: (
     purpose: PromptPurpose,
     body: { text?: string; project_id?: string; shot_id?: string },

@@ -247,6 +247,8 @@ On **Direct**:
    waits for the other take, and filled orange when out of date.
 3. A shot is joined to its neighbour's take **in the cut**, at the same size. Write its prompt
    after you join it: the writer sees the frames it has to match.
+   Across a normal cut the writer reads what the shots before and after say, so hands, sides and
+   light carry over. It doesn't look at their takes.
 
 4. **This render** follows the job: waiting for a pod, sending, rendering with a time taken from up
    to five earlier renders of the same workflow, saving, and checking the join. The check compares
@@ -417,6 +419,8 @@ take several minutes:
 **Prompts** lists every model job with the text it starts from. Edit it with the variables
 shown, preview it filled with a real shot, and save it as a new version for every project or
 only the open one. **Reset to built-in** goes back; old versions stay in the list.
+When the built-in changes after you saved your own version, **Prompts** shows a count in the top bar
+and puts the two side by side, so you can switch to the built-in or keep yours.
 
 ## Keeping your work safe
 

@@ -30,6 +30,7 @@ import {
   FILM_FPS,
   JOIN_FRAMES,
   MAX_FRAMES,
+  voiceWarning,
 } from '@studio/shared';
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
@@ -484,6 +485,9 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
         ? 'The Director’s prompt is waiting for your approval. Accept it in the chat before rendering.'
         : 'No H3 prompt is written yet. Write it before rendering.',
     });
+    // Said before the prompt is written, because the prompt has to name the voice.
+    const voice = voiceWarning({ voices }, shot.description);
+    if (voice) warnings.push(voice);
   }
   const sides = joinedSides(db, shot);
   const beside = [sides.after, sides.before].filter((s) => !!s);

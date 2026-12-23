@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
@@ -175,6 +176,28 @@ function activeFor(db: Db, purpose: PromptPurpose, scope: string): number | unde
     .get()?.version;
 }
 
+const builtinHash = (purpose: PromptPurpose) =>
+  createHash('sha256').update(builtinPrompt(purpose)).digest('hex');
+
+type VersionRow = typeof promptVersions.$inferSelect;
+
+/** Whether the built-in moved on since a custom version was saved or last kept. */
+function builtinChange(
+  purpose: PromptPurpose,
+  row: VersionRow | undefined,
+): PromptInfo['builtin_change'] {
+  if (!row || row.text.trim() === builtinPrompt(purpose)) return 'none';
+  if (!row.builtinHash) return 'unknown';
+  return row.builtinHash === builtinHash(purpose) ? 'none' : 'changed';
+}
+
+const versionRow = (db: Db, purpose: PromptPurpose, version: number) =>
+  db
+    .select()
+    .from(promptVersions)
+    .where(and(eq(promptVersions.purpose, purpose), eq(promptVersions.version, version)))
+    .get();
+
 /** The text a call uses now: the project's override, else the global choice, else the built-in. */
 export function resolvePrompt(db: Db, purpose: PromptPurpose, projectId?: string) {
   const version =
@@ -182,11 +205,7 @@ export function resolvePrompt(db: Db, purpose: PromptPurpose, projectId?: string
     activeFor(db, purpose, 'global') ??
     0;
   if (version === 0) return { version, text: builtinPrompt(purpose) };
-  const row = db
-    .select()
-    .from(promptVersions)
-    .where(and(eq(promptVersions.purpose, purpose), eq(promptVersions.version, version)))
-    .get();
+  const row = versionRow(db, purpose, version);
   return row ? { version, text: row.text } : { version: 0, text: builtinPrompt(purpose) };
 }
 
@@ -218,6 +237,10 @@ export function listPrompts(db: Db, projectId?: string): PromptInfo[] {
       builtin_calls: count(purpose, 0),
       active_version: r.version,
       active_text: r.text,
+      builtin_change: builtinChange(
+        purpose,
+        versions.find((v) => v.purpose === purpose && v.version === r.version),
+      ),
       project_override: !!projectId && activeFor(db, purpose, projectId) !== undefined,
       versions: versions
         .filter((v) => v.purpose === purpose && (v.scope === 'global' || v.scope === projectId))
@@ -257,6 +280,9 @@ export function savePrompt(
     });
   }
   const scope = projectId ?? 'global';
+  // Editing a version that is behind the built-in doesn't bring it up to date.
+  const from = versionRow(db, purpose, resolvePrompt(db, purpose, projectId).version);
+  const seen = builtinChange(purpose, from) === 'none' ? builtinHash(purpose) : from!.builtinHash;
   db.transaction((tx) => {
     const last = tx
       .select({ v: promptVersions.version })
@@ -265,12 +291,24 @@ export function savePrompt(
       .orderBy(desc(promptVersions.version))
       .get();
     const version = (last?.v ?? 0) + 1;
-    tx.insert(promptVersions).values({ purpose, version, scope, text, createdAt: now() }).run();
+    tx.insert(promptVersions)
+      .values({ purpose, version, scope, text, createdAt: now(), builtinHash: seen })
+      .run();
     tx.insert(promptActive)
       .values({ purpose, scope, version })
       .onConflictDoUpdate({ target: [promptActive.purpose, promptActive.scope], set: { version } })
       .run();
   });
+  return getPrompt(db, purpose, projectId);
+}
+
+/** Keeps the custom version in use as it is, until the built-in changes again. */
+export function keepPrompt(db: Db, purpose: PromptPurpose, projectId?: string): PromptInfo {
+  const { version } = resolvePrompt(db, purpose, projectId);
+  db.update(promptVersions)
+    .set({ builtinHash: builtinHash(purpose) })
+    .where(and(eq(promptVersions.purpose, purpose), eq(promptVersions.version, version)))
+    .run();
   return getPrompt(db, purpose, projectId);
 }
 
@@ -289,11 +327,7 @@ export function activatePrompt(
     return getPrompt(db, purpose, projectId);
   }
   if (version > 0) {
-    const row = db
-      .select()
-      .from(promptVersions)
-      .where(and(eq(promptVersions.purpose, purpose), eq(promptVersions.version, version)))
-      .get();
+    const row = versionRow(db, purpose, version);
     if (!row || (row.scope !== 'global' && row.scope !== projectId))
       throw notFound('Prompt version');
   }

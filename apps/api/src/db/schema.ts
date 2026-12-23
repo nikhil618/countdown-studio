@@ -319,6 +319,8 @@ export const promptVersions = sqliteTable(
     scope: text('scope').notNull(),
     text: text('text').notNull(),
     createdAt: text('created_at').notNull(),
+    /** Hash of the built-in it was last compared with; null for versions older than this column. */
+    builtinHash: text('builtin_hash'),
   },
   (t) => [primaryKey({ columns: [t.purpose, t.version] })],
 );

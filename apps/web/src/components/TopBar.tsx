@@ -38,6 +38,13 @@ export function TopBar({ project }: { project?: string }) {
     refetchInterval: 5000,
   });
   const needsYou = chats.data?.needs_you ?? 0;
+  const pid = project && projectId ? projectId : undefined;
+  const prompts = useQuery({
+    queryKey: ['prompts', pid ?? ''],
+    queryFn: () => api.prompts(pid),
+    staleTime: 5 * 60_000,
+  });
+  const behind = prompts.data?.filter((p) => p.builtin_change !== 'none').length ?? 0;
   const navLink =
     'inline-flex min-h-11 items-center px-3 text-sm font-medium text-muted no-underline hover:text-ink';
 
@@ -69,6 +76,11 @@ export function TopBar({ project }: { project?: string }) {
             {item.to === '/chats' && needsYou > 0 && (
               <span className="ml-1.5">
                 <Badge n={needsYou} label="need you" />
+              </span>
+            )}
+            {item.to === '/prompts' && behind > 0 && (
+              <span className="ml-1.5">
+                <Badge n={behind} label="to compare with a newer built-in" />
               </span>
             )}
             {item.to === '/render' && waiting > 0 && (

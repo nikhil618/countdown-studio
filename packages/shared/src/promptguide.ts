@@ -695,6 +695,11 @@ export function checkPrompt(
       message: `The prompt is ${full.length.toLocaleString('en-US')} characters, over H3's 7,000.`,
     });
 
+  // H3's layout tags every spoken line, so quotes there are on-screen text.
+  const speaks = !r2v || /<d>/i.test(full);
+  const voice = speaks ? voiceWarning(shot, full) : undefined;
+  if (voice) warnings.push(voice);
+
   // Length rules.
   const characters = shot.pictures.filter((p) => p.kind === 'character').length;
   if (characters === 1 && shot.duration_s >= 10)
@@ -715,6 +720,35 @@ export function checkPrompt(
     });
 
   return { problems, warnings };
+}
+
+/** A quoted line that stands on its own, like: He says: 'It broke. Sorry.' Not a 'quoted' word. */
+const SPOKEN =
+  /(?:^|[:,.!?\u2014]\s+)['"\u2018\u201c](?=\S)[^\n]*?[.?!,\u2026]['"\u2019\u201d](?=[\s.,;)]|$)/;
+
+/**
+ * Says when a shot speaks but doesn't load a voice for everyone. H3 makes up a voice it isn't
+ * given, and a new one in every take. `text` is the prompt, or the description before there is one.
+ */
+export function voiceWarning(
+  shot: Pick<GuideShot, 'voices'>,
+  text: string,
+): GuideIssue | undefined {
+  if (!/<d>/i.test(text) && !SPOKEN.test(text)) return undefined;
+  const have = shot.voices.length;
+  if (!have)
+    return {
+      code: 'NO_VOICE',
+      message:
+        'This shot has a spoken line but loads no voice, so H3 makes one up and it changes with every take. Add the speaker’s voice to the shot.',
+    };
+  const speakers = new Set([...text.matchAll(/\((S\d+)\)/g)].map((m) => m[1])).size;
+  if (speakers > have)
+    return {
+      code: 'FEW_VOICES',
+      message: `${speakers} people speak in this shot but it loads ${have} voice${have === 1 ? '' : 's'}, so H3 makes up the rest. Add a voice for each speaker.`,
+    };
+  return undefined;
 }
 
 /** The official layout's own rules: fields, retention markers, music and camera words. */
