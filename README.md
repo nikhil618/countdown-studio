@@ -217,6 +217,23 @@ the automatic retry on a declined request.
 
 Clips are saved under `DATA_DIR` as soon as the pod finishes.
 
+### Watch the film
+
+**Film** plays every shot of the open project in order. A shot plays the take you chose; if you
+haven't chosen one, its newest take plays, marked "not chosen yet". A shot with no take shows a
+title card for its planned length, so you can judge the pace before everything is rendered.
+
+- Click a shot in the strip to play from there. Its panel links to its takes and to Direct.
+- To trim a clip, pause at the right moment and press **Start here** or **End here**, or type the
+  seconds to cut. Each take keeps its own trim, and the clip file is never changed.
+- The take record at the bottom counts every take ever finished here, deleted ones too, so you can
+  see how many takes a shot needs. When you delete a take you can say what was wrong with it.
+- **Export to MP4** saves the film as one file: H.264 at 24 frames a second, at the project's
+  normal render size, with each clip's own sound evened out in loudness and silence under title
+  cards. It runs in the background, so you can keep working. Finished films are listed on the page
+  and saved in `exports` inside `DATA_DIR`. Deleting one from the list deletes its file; deleting the
+  project leaves its films in the folder.
+
 ### Build an asset
 
 **Library → Build an asset** (or **Build something new** from a shot's references) talks a

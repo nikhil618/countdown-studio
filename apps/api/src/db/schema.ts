@@ -1,4 +1,11 @@
-import type { Attachment, ClipCheck, ShotStaging } from '@studio/shared';
+import type {
+  Attachment,
+  ClipCheck,
+  ExportStatus,
+  FrameShape,
+  ShotStaging,
+  TakeReason,
+} from '@studio/shared';
 import { sqliteTable, text, integer, real, primaryKey, index } from 'drizzle-orm/sqlite-core';
 
 export const projects = sqliteTable('projects', {
@@ -234,7 +241,33 @@ export const jobs = sqliteTable('jobs', {
   sentGraph: text('sent_graph', { mode: 'json' }).$type<Record<string, unknown>>(),
   /** Cuts and black bars found in a finished shot clip; null until it has been checked. */
   clipCheck: text('clip_check', { mode: 'json' }).$type<ClipCheck>(),
+  /** How long the finished clip is; null until the film has needed it. */
+  clipS: real('clip_s'),
+  /** Seconds the film leaves out at each end. The file itself never changes. */
+  trimStartS: real('trim_start_s').notNull().default(0),
+  trimEndS: real('trim_end_s').notNull().default(0),
 });
+
+/**
+ * Every finished take, kept after the take, its shot or its project is deleted (no foreign keys).
+ * Triggers in the migrations add rows and set deleted_at.
+ */
+export const takeLog = sqliteTable(
+  'take_log',
+  {
+    jobId: text('job_id').primaryKey(),
+    projectId: text('project_id'),
+    shotId: text('shot_id'),
+    shotTitle: text('shot_title').notNull().default(''),
+    madeAt: text('made_at').notNull(),
+    gpuSeconds: real('gpu_seconds'),
+    /** When it was put in the cut; null again if it was taken out. */
+    chosenAt: text('chosen_at'),
+    deletedAt: text('deleted_at'),
+    reason: text('reason').$type<TakeReason>(),
+  },
+  (t) => [index('take_log_project').on(t.projectId)],
+);
 
 /**
  * A batch of shot renders. draft: staged, not sent. running: sent. stopped: renders already
@@ -456,3 +489,33 @@ export const conversationMarks = sqliteTable('conversation_marks', {
   archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
   updatedAt: text('updated_at').notNull(),
 });
+
+/** One shot in an exported film: part of a clip, or a title card. Counted in whole frames. */
+export type FilmPiece = {
+  code: string;
+  title: string;
+  description: string;
+  sha256: string | null;
+  from: number;
+  frames: number;
+};
+
+/** Films saved as one MP4 in the exports folder. */
+export const exports = sqliteTable(
+  'exports',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    frameShape: text('frame_shape').notNull().$type<FrameShape>(),
+    pieces: text('pieces', { mode: 'json' }).notNull().$type<FilmPiece[]>(),
+    status: text('status').notNull().default('queued').$type<ExportStatus>(),
+    progress: real('progress').notNull().default(0),
+    bytes: integer('bytes'),
+    error: text('error'),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [index('exports_project').on(t.projectId, t.createdAt)],
+);

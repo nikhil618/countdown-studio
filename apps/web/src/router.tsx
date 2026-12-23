@@ -13,6 +13,7 @@ import { DirectScreen } from './screens/Direct';
 import { BuildAssetScreen } from './screens/BuildAsset';
 import { TakesScreen } from './screens/Takes';
 import { RenderScreen } from './screens/Render';
+import { FilmScreen } from './screens/Film';
 import { ChatsScreen } from './screens/Chats';
 import { BuildKind, JobGroup, JobType, PromptPurpose } from '@studio/shared';
 import { api } from './api';
@@ -145,6 +146,7 @@ const routeTree = rootRoute.addChildren([
       };
     },
   }),
+  route('/film', FilmScreen),
   route('/workflows', WorkflowsScreen),
   createRoute({
     getParentRoute: () => rootRoute,

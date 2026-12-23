@@ -84,6 +84,7 @@ function Takes({
     void qc.invalidateQueries({ queryKey: ['project', shot.project_id] });
     void qc.invalidateQueries({ queryKey: ['takes', shot.id] });
     void qc.invalidateQueries({ queryKey: ['preflight', shot.id] });
+    void qc.invalidateQueries({ queryKey: ['film', shot.project_id] });
   };
 
   return (

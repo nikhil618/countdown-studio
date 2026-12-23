@@ -30,6 +30,10 @@ import {
   Project,
   ProjectAsset,
   ProjectDetail,
+  Film,
+  FilmExport,
+  Trim,
+  type TakeReason,
   Job,
   Pod,
   ProjectWorkflowDefaults,
@@ -309,8 +313,16 @@ export const api = {
     call('PUT', `/api/shots/${id}/materials`, Shot, body),
   takes: (shotId: string) => call('GET', `/api/shots/${shotId}/takes`, z.array(Job)),
   /** Deletes finished takes for good; the shot stays. */
-  deleteTakes: (shotId: string, job_ids: string[]) =>
-    call('DELETE', `/api/shots/${shotId}/takes`, Shot, { job_ids }),
+  deleteTakes: (shotId: string, job_ids: string[], reason?: TakeReason) =>
+    call('DELETE', `/api/shots/${shotId}/takes`, Shot, { job_ids, reason }),
+  film: (projectId: string) => call('GET', `/api/projects/${projectId}/film`, Film),
+  /** What the film leaves out at each end of a take. The clip file never changes. */
+  trimTake: (jobId: string, trim: Trim) => call('PUT', `/api/jobs/${jobId}/trim`, Trim, trim),
+  exports: (projectId: string) =>
+    call('GET', `/api/projects/${projectId}/exports`, z.array(FilmExport)),
+  exportFilm: (projectId: string) => call('POST', `/api/projects/${projectId}/exports`, FilmExport),
+  /** Stops an export, or deletes a finished one and its file. */
+  deleteExport: (id: string) => call('DELETE', `/api/exports/${id}`, z.unknown()),
   assistShot: (id: string, request: string) =>
     call('POST', `/api/shots/${id}/assist`, z.object({ description: z.string() }), { request }),
   writePrompt: (id: string, notes = '') =>
