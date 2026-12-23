@@ -58,7 +58,7 @@ export async function projectRoutes(app: FastifyInstance, opts: { db: Db }) {
 
   app.put('/projects/:id/assets/:assetId', async (req) => {
     const p = parse(PinParams, req.params);
-    return pinAsset(db, p.id, p.assetId, parse(PinAssetBody, req.body).version);
+    return pinAsset(db, p.id, p.assetId, parse(PinAssetBody, req.body));
   });
 
   app.delete('/projects/:id/assets/:assetId', async (req) => {

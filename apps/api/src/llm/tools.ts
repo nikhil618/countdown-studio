@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   LLM_SECTIONS,
   REWRITE_CODES,
+  assetNamed,
   describeIssues,
   isOldLayout,
   joinPromptSections,
@@ -75,8 +76,9 @@ function findShot(db: Db, projectId: string, code: string): Shot {
 function resolveRefs(db: Db, projectId: string, pictures: string[], voices: string[]) {
   const assets = projectAssetList(db, projectId).filter((x) => x.kind !== 'music');
   const find = (name: string, voice: boolean) => {
-    const a = assets.find(
-      (x) => x.name.toLowerCase() === name.trim().toLowerCase() && (x.kind === 'voice') === voice,
+    const a = assetNamed(
+      assets.filter((x) => (x.kind === 'voice') === voice),
+      name,
     );
     if (!a) {
       const have = assets.filter((x) => (x.kind === 'voice') === voice).map((x) => x.name);
@@ -498,9 +500,7 @@ export const TOOLS = [
       const wrong = wrongPlaces(planned).map((p) => p.name);
       // The build button comes from here, so it never depends on a second tool call.
       const st = planned.staging!;
-      const taken = projectAssetList(env.db, env.projectId).some(
-        (a) => a.name.trim().toLowerCase() === i.place_name.toLowerCase(),
-      );
+      const taken = assetNamed(projectAssetList(env.db, env.projectId), i.place_name);
       // Joined shots already show the place in the frames they share.
       const { after, before } = joinedSides(env.db, planned);
       const needs: AssetNeed[] =
@@ -660,10 +660,8 @@ export const TOOLS = [
         .max(12),
     }),
     run: async (env, i) => {
-      const have = new Set(
-        projectAssetList(env.db, env.projectId).map((a) => a.name.trim().toLowerCase()),
-      );
-      const missing = i.needs.filter((n) => !have.has(n.name.trim().toLowerCase()));
+      const have = projectAssetList(env.db, env.projectId);
+      const missing = i.needs.filter((n) => !assetNamed(have, n.name));
       const already = i.needs.length - missing.length;
       if (!missing.length)
         throw new ToolError('All of those are already in the project. Use them as refs.');

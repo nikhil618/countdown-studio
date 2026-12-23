@@ -319,6 +319,9 @@ const cut = (text: string, max: number) => {
 };
 
 /** Builds every variable a template can use from the project and shot. */
+/** An asset's other names, so the story and the shots can use any of them. */
+const alsoCalled = (names: string[]) => (names.length ? `, also called ${names.join(', ')}` : '');
+
 export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
   const v: Record<string, string> = {};
   if (ctx.projectId) {
@@ -351,11 +354,12 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
           const i = info.get(a.asset_id);
           const about = cut(i?.notes ?? '', 240);
           const shows = seen.get(`${a.asset_id}:${a.version}`);
-          return `- ${a.name} (${a.kind})${i?.words ? `: ${i.words}` : ''}${about ? ` [${about}]` : ''}${shows ? ` [the picture shows: ${shows}]` : ''}`;
+          return `- ${a.name} (${a.kind}${alsoCalled(a.also)})${i?.words ? `: ${i.words}` : ''}${about ? ` [${about}]` : ''}${shows ? ` [the picture shows: ${shows}]` : ''}`;
         })
         .join('\n') || '(nothing brought in yet)';
     v['library.names'] =
-      d.assets.map((a) => `- ${a.name} (${a.kind})`).join('\n') || '(nothing brought in yet)';
+      d.assets.map((a) => `- ${a.name} (${a.kind}${alsoCalled(a.also)})`).join('\n') ||
+      '(nothing brought in yet)';
     const at = d.shots.findIndex((s) => s.id === ctx.shotId);
     const beside = (s: (typeof d.shots)[number] | undefined, none: string) =>
       s ? `${s.code} ${s.title}. ${cut(s.description, 400)}`.trim() : none;

@@ -116,6 +116,8 @@ export const projectAssets = sqliteTable(
       .notNull()
       .references(() => assets.id, { onDelete: 'cascade' }),
     version: integer('version').notNull(),
+    /** What the project calls it, first name first; empty when it uses the library's name. */
+    names: text('names', { mode: 'json' }).notNull().default([]).$type<string[]>(),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.assetId] })],
 );

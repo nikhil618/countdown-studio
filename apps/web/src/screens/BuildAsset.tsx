@@ -21,6 +21,7 @@ import {
   dropProps,
   useAttachments,
 } from '../components/Attachments';
+import { UseFromLibrary } from '../components/UseFromLibrary';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 
 const KINDS: [BuildKind, string][] = [
@@ -542,6 +543,8 @@ function Builder({
   const [name, setName] = useState(b.name);
   const [words, setWords] = useState(b.exact_words);
   const [also, setAlso] = useState(true);
+  const [picking, setPicking] = useState(false);
+  const navigate = useNavigate();
   const chat = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<'chat' | 'queue'>('chat');
   const queue = queueOf(b);
@@ -873,6 +876,32 @@ function Builder({
             <p className="m-0 max-w-[420px] text-center text-[17px] text-[#cfd3e5]">
               Describe the {what} in the chat. Four options show up here.
             </p>
+            {from === 'direct' && b.project_id && !b.edit_asset_id && !b.saved_asset_id && (
+              <button type="button" className={btnQuiet} onClick={() => setPicking(true)}>
+                Use one from the library instead
+              </button>
+            )}
+            {picking && b.project_id && (
+              <UseFromLibrary
+                projectId={b.project_id}
+                kind={b.kind}
+                name={b.name}
+                about={initialDraft}
+                onClose={() => setPicking(false)}
+                onUsed={() => {
+                  // Nothing was made here, so don't leave an empty build behind in Chats.
+                  if (blankBuild(b))
+                    void api
+                      .deleteConversation(`build:${b.id}`)
+                      .catch(() => {})
+                      .then(() => {
+                        void qc.invalidateQueries({ queryKey: ['builds'] });
+                        void qc.invalidateQueries({ queryKey: ['conversations'] });
+                      });
+                  void navigate({ to: '/direct' });
+                }}
+              />
+            )}
             {others > 0 && (
               <Link to="/chats" search={{ kind: what }} className="text-[15px]">
                 Your other builds are in Chats

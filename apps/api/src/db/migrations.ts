@@ -410,4 +410,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE shots ADD COLUMN join_prev TEXT;
   ALTER TABLE jobs ADD COLUMN take_data TEXT;
   `,
+  // What a project calls a library asset, first name first. Empty: its library name.
+  `
+  ALTER TABLE project_assets ADD COLUMN names TEXT NOT NULL DEFAULT '[]';
+  `,
 ];

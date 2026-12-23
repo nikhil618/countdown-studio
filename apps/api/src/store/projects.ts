@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
   ON_POD_STATUSES,
+  assetNamed,
   type AssetKind,
   type CreateProjectBody,
   type PatchProjectBody,
@@ -23,7 +24,7 @@ import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { partsOf } from './codes.js';
 import { fileUrl } from './library.js';
-import { shotDtos } from './shots.js';
+import { nameIn, shotDtos } from './shots.js';
 
 type ProjectRow = typeof projects.$inferSelect;
 
@@ -92,7 +93,10 @@ export function projectAssetList(db: Db, projectId: string): ProjectAsset[] {
     .map((r) => ({
       asset_id: r.asset.id,
       kind: r.asset.kind as AssetKind,
-      name: r.asset.name,
+      name: nameIn(r.pin, r.asset),
+      also: [...new Set([...r.pin.names, r.asset.name])].filter(
+        (n) => n !== nameIn(r.pin, r.asset),
+      ),
       version: r.pin.version,
       latest_version: r.asset.currentVersion,
       url: fileUrl(r.version.sha256),
@@ -184,43 +188,71 @@ export function deleteProject(db: Db, id: string, confirmation: string) {
   });
 }
 
-/** Brings an asset into a project, or switches the version it pins. Defaults to the latest. */
+/**
+ * Brings an asset into a project, or switches the version it pins. Defaults to the latest.
+ * With a name, the project calls it that. One already in the project then keeps its version, and
+ * if shots use it, its old name stays the main one so their prompts still match.
+ */
 export function pinAsset(
   db: Db,
   projectId: string,
   assetId: string,
-  version?: number,
+  { version, name }: { version?: number; name?: string } = {},
 ): ProjectAsset[] {
   row(db, projectId);
   const a = db.select().from(assets).where(eq(assets.id, assetId)).get();
   if (!a) throw notFound('Asset');
-  const v = version ?? a.currentVersion;
+  const pin = db
+    .select()
+    .from(projectAssets)
+    .where(and(eq(projectAssets.projectId, projectId), eq(projectAssets.assetId, assetId)))
+    .get();
+  const v = version ?? (name && pin ? pin.version : a.currentVersion);
   const exists = db
     .select()
     .from(assetVersions)
     .where(and(eq(assetVersions.assetId, assetId), eq(assetVersions.version, v)))
     .get();
   if (!exists) throw notFound(`Version ${v}`);
+  let names = pin?.names ?? [];
+  if (name) {
+    const taken = assetNamed(
+      projectAssetList(db, projectId).filter((x) => x.asset_id !== assetId),
+      name,
+    );
+    if (taken)
+      throw conflict({
+        code: 'NAME_TAKEN',
+        message: `This project already has ${name}. Take that one out first to use another picture for it.`,
+      });
+    const old = names.length ? names : pin ? [a.name] : [];
+    const rest = old.filter((n) => n.toLowerCase() !== name.toLowerCase());
+    names = usedIn(db, projectId, assetId).length ? [...rest, name] : [name, ...rest];
+  }
   db.insert(projectAssets)
-    .values({ projectId, assetId, version: v })
+    .values({ projectId, assetId, version: v, names })
     .onConflictDoUpdate({
       target: [projectAssets.projectId, projectAssets.assetId],
-      set: { version: v },
+      set: { version: v, names },
     })
     .run();
   touch(db, projectId);
   return projectAssetList(db, projectId);
 }
 
-/** Takes an asset out of a project. Refused while the project's shots use it. */
-export function unpinAsset(db: Db, projectId: string, assetId: string): ProjectAsset[] {
-  row(db, projectId);
-  const used = db
+/** The project's shots that use an asset. */
+const usedIn = (db: Db, projectId: string, assetId: string) =>
+  db
     .select({ id: shots.id })
     .from(shotRefs)
     .innerJoin(shots, eq(shots.id, shotRefs.shotId))
     .where(and(eq(shotRefs.assetId, assetId), eq(shots.projectId, projectId)))
     .all();
+
+/** Takes an asset out of a project. Refused while the project's shots use it. */
+export function unpinAsset(db: Db, projectId: string, assetId: string): ProjectAsset[] {
+  row(db, projectId);
+  const used = usedIn(db, projectId, assetId);
   if (used.length) {
     throw conflict({
       code: 'ASSET_IN_USE',
