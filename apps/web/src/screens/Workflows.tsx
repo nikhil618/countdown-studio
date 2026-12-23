@@ -637,7 +637,8 @@ function MappingTable({ w, locked, vName }: { w: WorkflowDetail; locked: boolean
   const preview = useQuery({
     queryKey: ['preview', w.id, shot?.id, w.mapping],
     queryFn: () => api.previewShot(w.id, shot!.id),
-    enabled: !!shot && w.mapping_problems.length === 0,
+    // Only shot workflows can preview a shot; the API refuses the rest.
+    enabled: !!shot && w.purpose === 'shot_video' && w.mapping_problems.length === 0,
     retry: false,
   });
   const ex = preview.data?.inputs;

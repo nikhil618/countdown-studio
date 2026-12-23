@@ -295,11 +295,16 @@ function moveTags(
     const fixed = text
       .replace(TAG, (tag, n: string) => {
         const to = subject.get(Number(n));
-        return to === undefined || to === Number(n) ? tag : `<Subject ${to}>`;
+        if (to === undefined || to === Number(n)) return tag;
+        // Off the shot: name it, so the warning says which reference the words still describe.
+        if (to > shot.pictures.length) return `<Removed: ${old.pictures.get(Number(n))!.name}>`;
+        return `<Subject ${to}>`;
       })
       .replace(AUDIO, (tag, n: string) => {
         const to = audio.get(Number(n));
-        return to === undefined || to === Number(n) ? tag : `<Audio ${to}>`;
+        if (to === undefined || to === Number(n)) return tag;
+        if (to > shot.voices.length) return `<Removed: ${old.voices.get(Number(n))!.name}>`;
+        return `<Audio ${to}>`;
       });
     if (fixed === text) continue;
     out[key] = fixed;
@@ -362,6 +367,7 @@ export function repairPrompt(
 
 /** Problems a fresh prompt puts right, once the repairs above couldn't. */
 export const NEEDS_NEW_PROMPT = new Set([
+  'REMOVED_REF',
   'UNKNOWN_SUBJECT',
   'UNKNOWN_AUDIO',
   'UNTAGGED_REF',
@@ -384,6 +390,7 @@ export type GuideCheck = { problems: GuideIssue[]; warnings: GuideIssue[] };
 
 /** Action-slot checks that are worth one automatic rewrite when the LLM breaks them. */
 export const REWRITE_CODES = new Set([
+  'REMOVED_REF',
   'UNKNOWN_SUBJECT',
   'UNKNOWN_AUDIO',
   'UNTAGGED_REF',
@@ -520,6 +527,13 @@ export function checkPrompt(
         message: `The prompt names <Audio ${n}>, but the shot loads ${shot.voices.length} voice${shot.voices.length === 1 ? '' : 's'}.`,
       });
   }
+  // References taken off the shot that the words still describe.
+  const removed = [...new Set([...full.matchAll(/<Removed: ([^>]+)>/g)].map((m) => m[1]!))];
+  for (const name of removed)
+    problems.push({
+      code: 'REMOVED_REF',
+      message: `The prompt still describes ${name}, which was taken off the shot. Write the prompt again without it.`,
+    });
   // Each "<Subject N> is ..." must describe the picture the job sends in slot N.
   for (const m of full.matchAll(/<Subject\s+(\d+)>\s+is\s+([^<]+)/gi)) {
     const n = Number(m[1]);

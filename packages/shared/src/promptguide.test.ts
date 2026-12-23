@@ -117,10 +117,12 @@ describe('prompt guide', () => {
     it('never points a tag at another asset when its own is gone', () => {
       const shot = at([kai, bag, grate]);
       const r = repairPrompt(written('<Subject 1> looks down <Subject 2>.'), shot);
-      expect(r.sections!.action).toBe('<Subject 1> looks down <Subject 5>.');
-      expect(checkPrompt(r.sections, shot).problems.map((p) => p.code)).toEqual([
-        'UNKNOWN_SUBJECT',
-      ]);
+      expect(r.sections!.action).toBe('<Subject 1> looks down <Removed: Sewer Tunnel>.');
+      const c = checkPrompt(r.sections, shot);
+      expect(c.problems.map((p) => p.code)).toEqual(['REMOVED_REF']);
+      expect(c.problems[0]!.message).toBe(
+        'The prompt still describes Sewer Tunnel, which was taken off the shot. Write the prompt again without it.',
+      );
     });
 
     it('updates the length and a renamed asset, keeping its tags', () => {
@@ -432,6 +434,29 @@ describe("H3's official reference layout", () => {
       expect(r.sections!.summary).toContain('<Subject 2> wakes');
       expect(r.sections!.retention!.startsWith('<Subject 2> (appears')).toBe(true);
       expect(codes(checkPrompt(r.sections, now)).problems).toEqual([]);
+    });
+
+    it('names a reference taken off the shot instead of a tag past the end', () => {
+      const grate = {
+        name: 'Grate From Below',
+        kind: 'scene',
+        exact_words: 'a wet iron grate seen from below',
+      };
+      const before = { ...shot, pictures: [grate, ...shot.pictures] };
+      const p = r2v({
+        subjects: studioSections(before).subjects,
+        summary:
+          '[reference generation] <Subject 2> lifts the sword <Subject 3> under the grate <Subject 1>.',
+        retention: retentionFor(before),
+      });
+      const r = repairPrompt(p, shot);
+      expect(r.sections!.summary).toBe(
+        '[reference generation] <Subject 1> lifts the sword <Subject 2> under the grate <Removed: Grate From Below>.',
+      );
+      expect(r.sections!.subjects).toBe(studioSections(shot).subjects);
+      const c = checkPrompt(r.sections, shot);
+      expect(c.problems.map((x) => x.code)).toEqual(['REMOVED_REF']);
+      expect(c.problems[0]!.message).toContain('Grate From Below');
     });
 
     it('leaves hand-written definitions alone', () => {
