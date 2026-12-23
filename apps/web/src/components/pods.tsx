@@ -37,6 +37,10 @@ export function podMeta(p: Pod): string {
         ? `Missing pieces for ${bad.map((c) => c.name).join(', ')}. See Workflows.`
         : 'Has every node and model the workflows need.',
     );
+    if (p.checks.some((c) => c.studio_nodes === false) && !p.checks.some((c) => c.studio_nodes))
+      parts.push(
+        'Can’t save take data or join shots yet: copy pod/countdown_continuity into ComfyUI/custom_nodes and restart ComfyUI.',
+      );
   }
   if (p.active_jobs) parts.push(`${p.active_jobs} job${p.active_jobs === 1 ? '' : 's'} running.`);
   return parts.filter(Boolean).join(' ') || 'Not checked yet.';

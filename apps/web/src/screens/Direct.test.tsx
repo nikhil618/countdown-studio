@@ -37,6 +37,7 @@ const shot = {
   refs: [],
   staging: null,
   cut_job_id: null,
+  join: null,
   revision: 1,
   created_at: t,
   updated_at: t,
@@ -124,6 +125,8 @@ function mount(hist: unknown = history, film?: unknown, project = detail) {
         '/api/projects/prj_1/chat/fresh': { cleared: 1 },
         '/api/director/model': llm,
         '/api/shots/shot_1/takes': [],
+        '/api/projects/prj_1/shots': { shots: [{ ...shot, id: 'shot_9', title: 'Then' }] },
+        '/api/shots/shot_2/join': shot,
         '/api/shots/shot_1': project.shots[0],
         '/api/projects/prj_1/chat/proposals/prop_1/accept': {
           proposal: { ...proposal, status: 'accepted' },
@@ -162,6 +165,67 @@ describe('Direct screen', () => {
     await waitFor(() =>
       expect(calls).toContain('POST /api/projects/prj_1/chat/proposals/prop_1/accept'),
     );
+  });
+
+  const two = {
+    ...detail,
+    shots: [
+      shot,
+      {
+        ...shot,
+        ...{ id: 'shot_2', code: 'S1-C2', title: 'The grab' },
+        join: {
+          ...{ kind: 'continues', prev_shot_id: 'shot_1', state: 'ready' },
+          note: 'Render S1-C2 and it starts on the last frames of S1-C1.',
+        },
+      },
+    ],
+  } as unknown as typeof detail;
+  const body = () => JSON.parse(bodies.at(-1)!) as Record<string, unknown>;
+
+  it('adds a shot after or before another as one take with it, or between two', async () => {
+    const calls = mount(history, undefined, two);
+    const fill = () => {
+      fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Then' } });
+      fireEvent.change(screen.getByLabelText('What happens'), { target: { value: 'He runs.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add shot' }));
+    };
+    fireEvent.click(await screen.findByRole('button', { name: 'Add shot after' }));
+    expect(screen.getByText(/S1-C1 and S1-C2 play as one take now/)).toBeVisible();
+    fill();
+    await waitFor(() => expect(calls).toContain('POST /api/projects/prj_1/shots'));
+    expect(body()).toMatchObject({
+      ...{ after_shot_id: 'shot_1', one_take: true },
+      shots: [{ part: 'Opening', title: 'Then', description: 'He runs.', duration_s: 5 }],
+    });
+    expect(body().before_shot_id).toBeUndefined();
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add shot' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Add shot before' }));
+    expect(screen.queryByLabelText(/One take with S1-C1 and/)).toBeNull();
+    fireEvent.click(screen.getByLabelText(/A new view/));
+    fill();
+    await waitFor(() =>
+      expect(body()).toMatchObject({ before_shot_id: 'shot_1', one_take: false }),
+    );
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add shot' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Add shot after' }));
+    fireEvent.click(screen.getByLabelText(/One take with S1-C1 and S1-C2/));
+    fill();
+    await waitFor(() =>
+      expect(body()).toMatchObject({ after_shot_id: 'shot_1', before_shot_id: 'shot_2' }),
+    );
+  });
+
+  it('shows how two shots join, and changes it', async () => {
+    const calls = mount(history, undefined, two);
+    const end = await screen.findByLabelText('End, S1-C1 to S1-C2');
+    expect(end).toHaveValue('continues');
+    expect(screen.getByText(/it starts on the last frames of S1-C1/)).toBeVisible();
+    fireEvent.change(end, { target: { value: 'led_into' } });
+    await waitFor(() => expect(calls).toContain('PUT /api/shots/shot_2/join'));
+    expect(body()).toEqual({ kind: 'led_into' });
   });
 
   const refs = {

@@ -56,6 +56,11 @@ export function JobDetailsPanel({ jobId }: { jobId: string }) {
     ['Seed', String(j.seed)],
     ['Size', `${j.width} × ${j.height}`],
     ['Frames', j.frames !== null ? String(j.frames) : null],
+    ...d.takes.map((t): [string, string] => [
+      t.end === 'start' ? 'Carries on from take data' : 'Ends on take data',
+      t.pod_filename,
+    ]),
+    ['Take data', j.has_data ? 'Saved' : null],
     ['Pod', j.pod_name],
     ['ComfyUI prompt id', d.comfy_prompt_id],
     ['Only these outputs', d.only?.join(', ') ?? null],

@@ -5,6 +5,7 @@ import {
   type PromptInfo,
   type PromptPreview,
   type PromptPurpose,
+  type ShotJoin,
   PromptPurpose as PurposeSchema,
   joinPromptSections,
   retentionFor,
@@ -359,14 +360,18 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
     const beside = (s: (typeof d.shots)[number] | undefined, none: string) =>
       s ? `${s.code} ${s.title}. ${cut(s.description, 400)}`.trim() : none;
     if (at >= 0) {
-      v['shot.before'] = beside(d.shots[at - 1], '(none, this is the first)');
-      v['shot.after'] = beside(d.shots[at + 1], '(none, this is the last)');
+      const oneTake = (join: ShotJoin | null | undefined) =>
+        join ? ` (One unbroken take with this shot. ${join.note})` : '';
+      const next = d.shots[at + 1];
+      v['shot.before'] =
+        beside(d.shots[at - 1], '(none, this is the first)') + oneTake(d.shots[at]!.join);
+      v['shot.after'] = beside(next, '(none, this is the last)') + oneTake(next?.join);
     }
     v['shots.list'] =
       d.shots
         .map(
           (s) =>
-            `- ${s.code} ${s.title} (${s.duration_s}s, ${s.status})${s.part ? ` [${s.part}]` : ''}`,
+            `- ${s.code} ${s.title} (${s.duration_s}s, ${s.status})${s.part ? ` [${s.part}]` : ''}${s.join ? ' [one take with the shot before]' : ''}`,
         )
         .join('\n') || '(no shots yet)';
   }

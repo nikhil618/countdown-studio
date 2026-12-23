@@ -19,6 +19,14 @@ export const projects = sqliteTable('projects', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export type SavedJoin = { prev: string; kind: 'continues' | 'led_into'; prompted: boolean };
+export type TakeFile = { sha256: string; filename: string; mime: string };
+type HeldTake = { job_id: string; shot_id: string; file: TakeFile };
+/** `drop`: frames left off the take's end first. `sound`: frames its sound runs on for. */
+export type StartTake = HeldTake & { drop: number; sound: number };
+/** `skip`: frames left off the take's start first. */
+export type EndTake = HeldTake & { skip: number };
+
 export const shots = sqliteTable(
   'shots',
   {
@@ -41,6 +49,11 @@ export const shots = sqliteTable(
     revision: integer('revision').notNull().default(1),
     /** The take used in the cut (a job id; the database clears it if the job goes). */
     cutJobId: text('cut_job_id'),
+    /**
+     * How it joins the shot before it. Only counts while `prev` is still the shot before.
+     * `prompted`: the joined shot's prompt was written with the join in mind.
+     */
+    join: text('join_prev', { mode: 'json' }).$type<SavedJoin | null>(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -214,6 +227,8 @@ export const jobs = sqliteTable('jobs', {
     music?: { name: string; lyrics: string; duration_s: number; project_id?: string };
     /** Only these named outputs of the workflow (one view of a character sheet). */
     only?: string[];
+    /** Takes the clip starts or ends on. */
+    joins?: { after?: StartTake; before?: EndTake };
   }>(),
   comfyPromptId: text('comfy_prompt_id'),
   error: text('error'),
@@ -222,6 +237,8 @@ export const jobs = sqliteTable('jobs', {
     .$type<
       { sha256: string; filename: string; mime: string; bytes: number; name?: string | null }[]
     >(),
+  /** The finished take's latent, which other shots are joined onto. */
+  takeData: text('take_data', { mode: 'json' }).$type<TakeFile | null>(),
   note: text('note').notNull().default(''),
   createdAt: text('created_at').notNull(),
   startedAt: text('started_at'),

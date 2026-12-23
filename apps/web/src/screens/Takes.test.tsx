@@ -24,6 +24,7 @@ const shot = {
   refs: [],
   staging: null,
   cut_job_id: null,
+  join: null,
   revision: 3,
   created_at: t,
   updated_at: t,
@@ -159,6 +160,8 @@ const take = (id: string) => ({
   build_id: null,
   waiting_reason: null,
   clip_check: null,
+  has_data: true,
+  joins: null,
 });
 
 it('deletes one take, then all of them, and keeps the shot', async () => {

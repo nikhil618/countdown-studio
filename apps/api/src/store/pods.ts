@@ -20,6 +20,7 @@ import { newId } from '../lib/ids.js';
 import { loadWorkflow, listWorkflowRows } from './workflows.js';
 
 export type PodRow = typeof pods.$inferSelect;
+type JobRow = typeof jobs.$inferSelect;
 
 function activeCounts(db: Db): Map<string, number> {
   const rows = db
@@ -355,9 +356,24 @@ export async function checkPod(db: Db, id: string, workflowIds?: string[]): Prom
 /** Did the pod's last check find everything the workflow needs? undefined: not checked. */
 export function podFitsWorkflow(p: PodRow, workflowId: string): boolean | undefined {
   const c = ((p.checks as WorkflowCheck[] | null) ?? []).find((x) => x.workflow_id === workflowId);
-  if (!c) return undefined;
+  // Checks made before the studio had nodes of its own don't say whether the pod has them.
+  if (!c || c.studio_nodes === undefined) return undefined;
   return c.missing_nodes.length === 0 && c.missing_models.length === 0;
 }
+
+/** Did the pod's last check find the nodes that save take data and join shots? */
+export const hasStudioNodes = (p: PodRow, workflowId: string) =>
+  !!((p.checks as WorkflowCheck[] | null) ?? []).find((x) => x.workflow_id === workflowId)
+    ?.studio_nodes;
+
+/** Can the pod run this job? undefined: its workflow isn't checked there yet. */
+export function podFitsJob(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>) {
+  const fits = podFitsWorkflow(p, j.workflowId);
+  return fits && j.inputs.joins ? hasStudioNodes(p, j.workflowId) : fits;
+}
+
+export const NO_STUDIO_NODES =
+  'No pod has the Countdown Studio nodes, which join shots. Copy the pod/countdown_continuity folder into ComfyUI/custom_nodes on the pod and restart ComfyUI.';
 
 /** Pods that can take another job now, least busy first. */
 export function podsWithRoom(db: Db): PodRow[] {

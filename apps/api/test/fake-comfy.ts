@@ -32,6 +32,22 @@ export const SAMPLE_GRAPH = {
   '8': { class_type: 'SaveVideo', inputs: { video: ['7', 0], filename_prefix: 'studio' } },
 };
 
+/** The shape of an H3 workflow: one sampler that starts from H3's own empty latent. */
+export const H3_GRAPH = {
+  '1': { class_type: 'UNETLoader', inputs: { unet_name: 'h3.safetensors' } },
+  '2': { class_type: 'CLIPTextEncode', inputs: { text: 'a cat', clip: ['1', 1] } },
+  '4': {
+    class_type: 'MiniMaxH3ReferenceToVideo',
+    inputs: { positive: ['2', 0], width: 1280, height: 720, length: 124 },
+  },
+  '5': {
+    class_type: 'KSampler',
+    inputs: { seed: 1, model: ['1', 0], positive: ['4', 0], latent_image: ['4', 1] },
+  },
+  '7': { class_type: 'VAEDecode', inputs: { samples: ['5', 0] } },
+  '8': { class_type: 'SaveVideo', inputs: { video: ['7', 0], filename_prefix: 'studio' } },
+};
+
 export type FakeComfy = {
   url: string;
   close: () => Promise<void>;
@@ -40,6 +56,8 @@ export type FakeComfy = {
     graph: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
   }[];
   uploads: string[];
+  /** The pod no longer has the take data it saved. */
+  lostTakes?: boolean;
   /** Polls of /history, while a prompt is the one running, before it finishes. */
   pollsToFinish: number;
   /** The pod stops answering (every request gets a 502, like a stopped RunPod pod). */
@@ -172,7 +190,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
     // Every save node in the graph saves one file; graphs without one save from node 8.
     const graph = state.prompts.find((p) => p.id === id)?.graph ?? {};
     const savers = Object.entries(graph)
-      .filter(([, n]) => /^Save/.test(n.class_type))
+      .filter(([, n]) => /^(Save|CountdownSave)/.test(n.class_type))
       .map(([nid]) => nid);
     const ext = exts.get(id) ?? state.ext;
     return {
@@ -181,16 +199,22 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
         outputs: Object.fromEntries(
           (savers.length ? savers : ['8']).map((nid) => [
             nid,
-            {
-              [ext === 'mp3' ? 'audio' : 'images']: [
-                {
-                  filename: nid === '8' ? `studio_${id}.${ext}` : `studio_${id}_${nid}.${ext}`,
-                  subfolder: '',
-                  type: 'output',
+            graph[nid]?.class_type === 'CountdownSaveTake'
+              ? {
+                  latents: [
+                    { filename: `take_${id}.safetensors`, subfolder: 'studio', type: 'output' },
+                  ],
+                }
+              : {
+                  [ext === 'mp3' ? 'audio' : 'images']: [
+                    {
+                      filename: nid === '8' ? `studio_${id}.${ext}` : `studio_${id}_${nid}.${ext}`,
+                      subfolder: '',
+                      type: 'output',
+                    },
+                  ],
+                  animated: [true],
                 },
-              ],
-              animated: [true],
-            },
           ]),
         ),
       },
@@ -215,6 +239,10 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
   });
   app.get('/view', async (req, reply) => {
     const f = (req.query as { filename?: string }).filename ?? '';
+    if (f.endsWith('.safetensors'))
+      return state.lostTakes
+        ? reply.status(404).send('gone')
+        : reply.type('application/octet-stream').send(Buffer.from(`latent ${f}`));
     if (f.endsWith('.mp3')) return reply.type('audio/mpeg').send(Buffer.from(`mp3 ${f}`));
     if (f.endsWith('.png'))
       return reply.type('image/png').send(state.pngFor?.(f) ?? Buffer.from(`png ${f}`));

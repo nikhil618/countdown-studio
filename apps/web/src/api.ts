@@ -21,6 +21,8 @@ import {
   AssetDetail,
   type AssetKind,
   type CreateProjectBody,
+  type CreateShotsBody,
+  type JoinKind,
   HealthResponse,
   ImportResult,
   CombineTagResult,
@@ -309,6 +311,10 @@ export const api = {
   /** Deletes a shot for good, with its takes and its chat. */
   deleteShot: (id: string, expected_revision: number) =>
     call('DELETE', `/api/shots/${id}`, null, { expected_revision }),
+  /** How a shot meets the one before it. Answers with the shot. */
+  setJoin: (id: string, kind: JoinKind) => call('PUT', `/api/shots/${id}/join`, Shot, { kind }),
+  createShots: (projectId: string, body: CreateShotsBody) =>
+    call('POST', `/api/projects/${projectId}/shots`, z.object({ shots: z.array(Shot) }), body),
   setMaterials: (id: string, body: ShotMaterialsBody) =>
     call('PUT', `/api/shots/${id}/materials`, Shot, body),
   takes: (shotId: string) => call('GET', `/api/shots/${shotId}/takes`, z.array(Job)),

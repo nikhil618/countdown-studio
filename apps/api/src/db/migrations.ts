@@ -405,4 +405,9 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX exports_project ON exports(project_id, created_at);
   `,
+  // Shots joined as one take, and the take data they are joined with.
+  `
+  ALTER TABLE shots ADD COLUMN join_prev TEXT;
+  ALTER TABLE jobs ADD COLUMN take_data TEXT;
+  `,
 ];

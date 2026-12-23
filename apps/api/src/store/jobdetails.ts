@@ -1,5 +1,6 @@
 import type { JobDetails, JobSentFile } from '@studio/shared';
 import { nodeTitle, type ComfyGraph } from '../comfy/graph.js';
+import { wireTakes } from '../comfy/joins.js';
 import { applyMapping, needsBlank, placements, runInputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
 import { BLANK_SHA } from '../render/dispatcher.js';
@@ -41,13 +42,26 @@ export function jobDetails(db: Db, id: string): JobDetails {
       pod_filename: names[i] ?? null,
       node_title: slots[i] ? title(slots[i].node_id) : null,
     }));
+  const { after, before } = r.inputs.joins ?? {};
+  const held = {
+    ...(after && { start: { name: podName(after.file), drop: after.drop, sound: after.sound } }),
+    ...(before && { end: { name: podName(before.file), skip: before.skip } }),
+  };
   const graph: ComfyGraph =
-    (r.sentGraph as ComfyGraph | null) ?? applyMapping(w.graph, w.mapping, values);
+    (r.sentGraph as ComfyGraph | null) ??
+    wireTakes(applyMapping(w.graph, w.mapping, values), {
+      save: r.kind === 'shot_video',
+      held,
+    });
   return {
     job: getJob(db, id),
     comfy_prompt_id: r.comfyPromptId ?? null,
     pictures: sent(r.inputs.pictures, pictures, w.mapping.pictures),
     audios: sent(r.inputs.audios, audios, w.mapping.audios),
+    takes: [
+      ...(held.start ? [{ end: 'start' as const, pod_filename: held.start.name }] : []),
+      ...(held.end ? [{ end: 'end' as const, pod_filename: held.end.name }] : []),
+    ],
     music: r.inputs.music
       ? {
           name: r.inputs.music.name,

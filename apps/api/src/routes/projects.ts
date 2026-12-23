@@ -8,6 +8,7 @@ import {
   PatchProjectBody,
   PatchShotBody,
   PinAssetBody,
+  SetJoinBody,
   ShotMaterialsBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
@@ -22,6 +23,7 @@ import {
   projectAssetList,
   unpinAsset,
 } from '../store/projects.js';
+import { setJoin } from '../store/joins.js';
 import { createShots, deleteShot, getShot, patchShot, setMaterials } from '../store/shots.js';
 
 const Id = z.object({ id: z.string() });
@@ -80,6 +82,10 @@ export async function projectRoutes(app: FastifyInstance, opts: { db: Db }) {
     deleteShot(db, parse(Id, req.params).id, parse(DeleteShotBody, req.body).expected_revision);
     return reply.status(204).send();
   });
+
+  app.put('/shots/:id/join', async (req) =>
+    setJoin(db, parse(Id, req.params).id, parse(SetJoinBody, req.body).kind),
+  );
 
   app.put('/shots/:id/materials', async (req) =>
     setMaterials(db, parse(Id, req.params).id, parse(ShotMaterialsBody, req.body)),

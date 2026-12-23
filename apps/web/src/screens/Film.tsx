@@ -223,16 +223,24 @@ function TrimBox({ clip, at, onAt }: { clip: FilmClip; at: At; onAt: (at: At) =>
   /** The moment on screen, in the whole clip's time. */
   const here = onFrame(clip.trim_start_s + at.t);
   const set = (t: Partial<Trim>) => {
-    const next = { trim_start_s: clip.trim_start_s, trim_end_s: clip.trim_end_s, ...t };
+    // A joined end is cut by the join; what is saved is the user's own trim.
+    const next = { ...clip.own_trim, ...t };
     save.mutate(next, {
       // Stay on the same moment where it is still in the film.
-      onSuccess: () => onAt({ ...at, t: Math.max(0, here - next.trim_start_s), n: at.n + 1 }),
+      onSuccess: () =>
+        onAt({ ...at, t: Math.max(0, here - (t.trim_start_s ?? clip.trim_start_s)), n: at.n + 1 }),
     });
   };
   const left = clip.clip_s - clip.trim_start_s - clip.trim_end_s;
-  const canStart = clip.clip_s - here - clip.trim_end_s >= MIN_CLIP_S;
-  const canEnd = here - clip.trim_start_s >= MIN_CLIP_S;
-  const trimmed = clip.trim_start_s > 0 || clip.trim_end_s > 0;
+  const canStart = !clip.join_start && clip.clip_s - here - clip.trim_end_s >= MIN_CLIP_S;
+  const canEnd = !clip.join_end && here - clip.trim_start_s >= MIN_CLIP_S;
+  const trimmed =
+    (!clip.join_start && clip.own_trim.trim_start_s > 0) ||
+    (!clip.join_end && clip.own_trim.trim_end_s > 0);
+  const joined = [
+    ['start', 'before', clip.join_start],
+    ['end', 'after', clip.join_end],
+  ] as const;
   return (
     <div className="flex flex-col gap-3 border-t border-line pt-4">
       <h3 className="m-0 text-[15px] font-medium">Trim</h3>
@@ -261,22 +269,42 @@ function TrimBox({ clip, at, onAt }: { clip: FilmClip; at: At; onAt: (at: At) =>
             type="button"
             className={btnLink}
             disabled={save.isPending}
-            onClick={() => set({ trim_start_s: 0, trim_end_s: 0 })}
+            onClick={() =>
+              set({
+                ...(!clip.join_start && { trim_start_s: 0 }),
+                ...(!clip.join_end && { trim_end_s: 0 }),
+              })
+            }
           >
             Undo trims
           </button>
         )}
       </div>
+      {joined.map(
+        ([end, beside, state]) =>
+          state && (
+            <p
+              key={end}
+              className={`m-0 text-[13px] ${state === 'joined' ? 'text-accent' : 'text-warn'}`}
+            >
+              {state === 'joined'
+                ? `The ${end} plays as one take with the shot ${beside} it. The frames they share are cut for you.`
+                : `The ${end} was made to join another take than the one ${beside} it now, so it won’t match. Render this shot again.`}
+            </p>
+          ),
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Seconds
           key={`s${clip.trim_start_s}`}
           label="Cut at the start"
+          disabled={!!clip.join_start}
           value={clip.trim_start_s}
           onSave={(v) => set({ trim_start_s: v })}
         />
         <Seconds
           key={`e${clip.trim_end_s}`}
           label="Cut at the end"
+          disabled={!!clip.join_end}
           value={clip.trim_end_s}
           onSave={(v) => set({ trim_end_s: v })}
         />
@@ -292,10 +320,12 @@ function TrimBox({ clip, at, onAt }: { clip: FilmClip; at: At; onAt: (at: At) =>
 function Seconds({
   label,
   value,
+  disabled,
   onSave,
 }: {
   label: string;
   value: number;
+  disabled?: boolean;
   onSave: (v: number) => void;
 }) {
   const [text, setText] = useState(value.toFixed(2));
@@ -311,6 +341,7 @@ function Seconds({
         type="number"
         min={0}
         step={0.05}
+        disabled={disabled}
         className={input}
         value={text}
         onChange={(e) => setText(e.target.value)}

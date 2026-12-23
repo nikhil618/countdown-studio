@@ -26,9 +26,13 @@ import {
   SubmitShotBody as SubmitSchema,
   TestWorkflowBody as TestSchema,
   joinPromptSections,
+  FILM_FPS,
+  JOIN_FRAMES,
+  MAX_FRAMES,
 } from '@studio/shared';
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
+import { canHold, h3Sampler } from '../comfy/joins.js';
 import { recordRepairs } from './issues.js';
 import { recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
@@ -54,6 +58,7 @@ import {
   typeCondition,
   waitingReasons,
 } from './jobmeta.js';
+import { heldTakes, jobJoins, joinedSides, unpromptedJoins } from './joins.js';
 import { fileUrl, importAsset } from './library.js';
 import { getShot, promptRepairs } from './shots.js';
 import { checkShotPrompt } from './promptguide.js';
@@ -131,6 +136,8 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       build_id: refs.get(r.id)?.buildId ?? null,
       waiting_reason: reasons.get(r.id) ?? null,
       clip_check: r.clipCheck ?? null,
+      has_data: !!r.takeData,
+      joins: jobJoins(r),
     };
   });
 }
@@ -240,6 +247,7 @@ export type ShotPlan = {
   values: Omit<RunInputs, 'pictures' | 'audios'>;
   pictures: FileRef[];
   audios: FileRef[];
+  joins?: JobRow['inputs']['joins'];
   projectId: string;
 };
 
@@ -281,7 +289,30 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
   if (!prompt) {
     throw badRequest({ code: 'NO_PROMPT', message: 'The shot has no prompt or description yet.' });
   }
-  const size = b.size ?? SIZE_PRESETS[project.frameShape as FrameShape][0]!;
+  const held = heldTakes(db, shot);
+  const size = b.size ?? held?.size ?? SIZE_PRESETS[project.frameShape as FrameShape][0]!;
+  // The held frames play in the other shot's clip, so this one is that much longer.
+  const frames = frameCount(
+    workflow.mapping,
+    shot.duration_s + ((held?.count ?? 0) * JOIN_FRAMES) / FILM_FPS,
+  );
+  if (held) {
+    if (size.width !== held.size.width || size.height !== held.size.height)
+      throw badRequest({
+        code: 'JOIN_SIZE',
+        message: `${shot.code} joins a take that is ${held.size.width}×${held.size.height}, so it has to be that size too.`,
+      });
+    if (!h3Sampler(workflow.graph) || !canHold(frames))
+      throw badRequest({
+        code: 'JOIN_WORKFLOW',
+        message: `${workflow.name} can’t join shots. That takes a MiniMax H3 workflow with one sampler, and frames in steps of 17 plus 5 in its mapping.`,
+      });
+    if (frames > MAX_FRAMES)
+      throw badRequest({
+        code: 'JOIN_TOO_LONG',
+        message: `With the frames it shares, ${shot.code} is longer than H3 can make. Make it ${held.count} second${held.count === 1 ? '' : 's'} shorter.`,
+      });
+  }
   return {
     workflow,
     projectId: project.id,
@@ -289,7 +320,7 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
       prompt,
       width: size.width,
       height: size.height,
-      frames: frameCount(workflow.mapping, shot.duration_s),
+      frames,
       seed: b.seed ?? newSeed(),
     },
     pictures: filesFor(
@@ -300,6 +331,7 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
       db,
       shot.refs.filter((r) => r.role === 'voice'),
     ).slice(0, workflow.mapping.audios.length),
+    ...(held && { joins: held.joins }),
   };
 }
 
@@ -320,7 +352,7 @@ export function previewShot(db: Db, workflowId: string, shotId: string) {
 }
 
 export const ext = (f: { mime: string; filename: string }) => {
-  const fromName = /\.[a-z0-9]{2,5}$/i.exec(f.filename)?.[0];
+  const fromName = /\.[a-z0-9]{2,11}$/i.exec(f.filename)?.[0];
   if (fromName) return fromName.toLowerCase();
   const sub = f.mime.split('/')[1] ?? 'bin';
   return '.' + (sub === 'jpeg' ? 'jpg' : sub === 'mpeg' ? 'mp3' : sub);
@@ -359,7 +391,11 @@ export function createShotJob(
         height: plan.values.height,
         frames: plan.values.frames ?? null,
         prompt: plan.values.prompt,
-        inputs: { pictures: plan.pictures, audios: plan.audios },
+        inputs: {
+          pictures: plan.pictures,
+          audios: plan.audios,
+          ...(plan.joins && { joins: plan.joins }),
+        },
         outputs: [],
         batchId: opts.batchId ?? null,
         createdAt: now(),
@@ -447,6 +483,22 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
         ? 'The Director’s prompt is waiting for your approval. Accept it in the chat before rendering.'
         : 'No H3 prompt is written yet. Write it before rendering.',
     });
+  }
+  const sides = joinedSides(db, shot);
+  const beside = [sides.after, sides.before].filter((s) => !!s);
+  if (text && beside.length) {
+    const blind = unpromptedJoins(db, shot);
+    if (blind.length)
+      problems.push({
+        code: 'JOIN_PROMPT',
+        message: `This prompt was written before ${shot.code} became one take with ${blind.map((s) => s.code).join(' and ')}, so it may start or end on another view. Write it again, or edit and save it.`,
+      });
+    const places = pictures.filter((r) => r.kind === 'scene').map((r) => r.name);
+    if (places.length)
+      warnings.push({
+        code: 'JOIN_PLACE',
+        message: `The frames ${shot.code} shares already show the place. The picture of ${places.join(' and ')} can pull the camera to its own view, so take it off unless the shot moves somewhere new.`,
+      });
   }
   // The prompt guide: identity, reference labels and the action-slot rules.
   // Tags are checked against the files the job sends, slot by slot.
@@ -585,7 +637,7 @@ export function finishJob(
   db: Db,
   id: string,
   status: 'succeeded' | 'failed' | 'canceled',
-  patch: Partial<Pick<JobRow, 'error' | 'outputs'>> = {},
+  patch: Partial<Pick<JobRow, 'error' | 'outputs' | 'takeData'>> = {},
   problem: ProblemKind = 'job_failed',
 ) {
   const r = jobRow(db, id);

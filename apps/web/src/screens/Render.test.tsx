@@ -64,6 +64,8 @@ const job = (id: string, extra: object) => ({
   build_id: null,
   waiting_reason: null,
   clip_check: null,
+  has_data: true,
+  joins: null,
   ...extra,
 });
 
@@ -221,6 +223,8 @@ describe('Render screen', () => {
       build_id: null,
       waiting_reason: null,
       clip_check: null,
+      has_data: true,
+      joins: null,
     });
     vi.stubGlobal(
       'fetch',
@@ -265,6 +269,7 @@ describe('Render screen', () => {
             ],
             graph: { '2': { class_type: 'CLIPTextEncode', inputs: { text: sent.prompt } } },
             graph_source: 'sent',
+            takes: [{ end: 'start', pod_filename: 'studio/ab12.safetensors' }],
           });
         if (path === '/api/pods') return Response.json([pod('p1', 'Pod 1')]);
         if (path === '/api/projects') return Response.json([]);

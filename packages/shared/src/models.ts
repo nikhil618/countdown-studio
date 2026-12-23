@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ShotJoin } from './join.js';
 
 // ---------- Library ----------
 
@@ -210,6 +211,8 @@ export const Shot = z.object({
   refs: z.array(ShotRef),
   /** The take in the cut, if you chose one. */
   cut_job_id: z.string().nullable(),
+  /** Set when it plays as one take with the shot before it; null for a cut. */
+  join: ShotJoin.nullable(),
   revision: z.number().int(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -235,6 +238,13 @@ export const CreateShotsBody = z.object({
   request_id: z.string().min(1).max(128),
   /** Insert after this shot; omit to append at the end. */
   after_shot_id: z.string().optional(),
+  /** Insert before this shot instead, or between the two when both are given. */
+  before_shot_id: z.string().optional(),
+  /**
+   * Play as one unbroken take with the shots named above, and with each other. They take over
+   * that shot's part, characters, props and voices.
+   */
+  one_take: z.boolean().default(false),
   shots: z.array(NewShot).min(1).max(100),
 });
 export type CreateShotsBody = z.input<typeof CreateShotsBody>;

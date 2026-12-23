@@ -6,3 +6,4 @@ export * from './batch.js';
 export * from './system.js';
 export * from './promptguide.js';
 export * from './film.js';
+export * from './join.js';

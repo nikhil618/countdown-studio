@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream';
 import { Readable as NodeReadable } from 'node:stream';
 import type { ComfyGraph } from './graph.js';
+import { SAVE_ID } from './joins.js';
 
 export type PodAuth =
   | { kind: 'none' }
@@ -193,6 +194,10 @@ export function outputFiles(
   }
   return files;
 }
+
+/** The take data the studio's own node saved, if the workflow had it. */
+export const savedTake = (h: HistoryEntry) =>
+  (h.outputs?.[SAVE_ID]?.latents as HistoryFile[] | undefined)?.[0];
 
 /** The error ComfyUI reported for a failed prompt, if any. */
 export function historyError(h: HistoryEntry): string | undefined {
