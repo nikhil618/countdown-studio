@@ -227,13 +227,18 @@ them onto the saved latent data of the other: 22 frames, picture and sound, are 
 makes the rest from there. This works in both directions, so you can continue a clip or make what
 happens just before it.
 
-**Once per pod**, add the studio's two ComfyUI nodes. Upload the `pod/countdown_continuity` folder
+**Once per pod**, add the studio's ComfyUI nodes. Upload the `pod/countdown_continuity` folder
 to `ComfyUI/custom_nodes` and restart ComfyUI. There is nothing to install with it and no
 workflow to change: the studio adds the nodes to your H3 shot workflow as it sends it. The
 workflow's mapping needs a frame count in steps of 17 plus 5, which is what H3 makes.
 
+If the pod has an older copy of the folder, copy it again and restart. Joins keep working with the
+old copy, but holding a look and joining takes without saved data need the new one. **Settings**
+says so under the pod.
+
 From then on every finished H3 take keeps its data next to the clip. Takes made before that have
-none. Render them again with the same seed, and use the new take in the cut.
+none, so the pod reads the frames from their finished video instead. That is a little softer than
+the data itself: for the cleanest join, render the take again with the same seed.
 
 On **Direct**:
 
@@ -258,6 +263,15 @@ On **Direct**:
 The new clip repeats the 22 shared frames, and a shot that carries on leaves out the last 17 of
 the one before, where H3 slows down. **Film** cuts both for you, and exports do the same. If you
 change a take in the cut, the join shows as out of date until you render the other shot again.
+
+H3 places the shared sound on its own steps of a fortieth of a second, up to a hundredth of a
+second off the picture. Exports and **Play across the join** line it up again, so nothing is said or
+heard twice. The player on the Film page doesn't, so judge the sound in an export.
+
+**Hold the look** is an experiment, off until you switch it on for a joined shot. After the render it
+pulls brightness, color and texture back toward the first take of the chain, and leaves the shared
+frames alone. Render once without and once with it, using the same seed, to see if it helps. The
+method comes from [PrefixStream](https://github.com/knoic/ComfyUI-MiniMaxH3-PrefixStream) (MIT).
 
 Each join can copy a little of H3's own softness into the next clip, so keep a chain to about three
 shots, then cut to a new view.

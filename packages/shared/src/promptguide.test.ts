@@ -320,6 +320,23 @@ const r2v = (over: Record<string, string> = {}) => ({
   ...over,
 });
 
+describe('a shot joined to another', () => {
+  const held = (action: string, over = {}) =>
+    checkPrompt({ ...good(), action }, { ...shot, held: { start_s: 22 / 24, end_s: 0 }, ...over })
+      .warnings.map((w) => w.code)
+      .filter((c) => c === 'HELD_TIME' || c === 'LONG_LINES');
+  const line = (n: number) => `<Subject 1> says <d>[English] ${Array(n).fill('go').join(' ')}</d>.`;
+
+  it('warns about new action in the part already filmed, and lines too long for the rest', () => {
+    expect(held('At 0.5 seconds <Subject 1> turns.')).toEqual(['HELD_TIME']);
+    expect(held('At 2 seconds <Subject 1> turns.')).toEqual([]);
+    expect(held(line(24))).toEqual([]);
+    expect(held(line(25))).toEqual(['LONG_LINES']);
+    const free = { held: { start_s: 0, end_s: 0 } };
+    expect(held(`At 0.5 seconds ${line(25)}`, free)).toEqual([]);
+  });
+});
+
 describe("H3's official reference layout", () => {
   it('defines each subject with its exact words, one line each', () => {
     const s = studioSections({ ...shot, voices: [{ name: 'Hero voice' }] });

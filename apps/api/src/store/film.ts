@@ -4,6 +4,7 @@ import {
   JOIN_FRAMES,
   MIN_CLIP_S,
   onFrame,
+  soundShift,
   type Film,
   type FilmClip,
   type FilmShot,
@@ -12,7 +13,7 @@ import {
   type Trim,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { jobs, shots, takeLog } from '../db/schema.js';
+import { jobs, shots, takeLog, type EndTake, type StartTake } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { badRequest } from '../lib/http.js';
 import { clipSeconds } from '../render/ffmpeg.js';
@@ -59,6 +60,7 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
             trim_start_s: take.trimStartS,
             trim_end_s: take.trimEndS,
             own_trim: { trim_start_s: take.trimStartS, trim_end_s: take.trimEndS },
+            sound_shift_s: 0,
             join_start: null,
             join_end: null,
           }
@@ -88,6 +90,15 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
 const playedLength = (c: FilmClip) =>
   Math.max(1 / FILM_FPS, onFrame(c.clip_s - c.trim_start_s - c.trim_end_s));
 
+export const framesOf = (clipS: number) => Math.round(clipS * FILM_FPS);
+
+/** What a clip's sound skips when it carries on from a take of `frames` frames. */
+export const startShift = (after: StartTake, frames: number) =>
+  soundShift(after.clip ? null : frames - after.drop - JOIN_FRAMES);
+/** What a take's sound skips when a clip of `frames` frames was made to run into it. */
+export const endShift = (before: EndTake, frames: number) =>
+  0 - soundShift(before.clip ? null : before.skip, frames - JOIN_FRAMES);
+
 /**
  * Cuts one copy of the frames two joined clips share, so they play as one take. A clip whose
  * other half is gone still leaves out the frames it shared: they belong to a take not in the film.
@@ -105,6 +116,7 @@ function trimJoins(film: FilmShot[], joins: (JobRow['inputs']['joins'] | undefin
       clip.trim_start_s = fits ? s(JOIN_FRAMES) : Math.max(clip.trim_start_s, s(JOIN_FRAMES));
       if (fits) {
         prev.join_end = 'joined';
+        clip.sound_shift_s = startShift(after, framesOf(prev.clip_s));
         prev.trim_end_s = s(after.drop);
       }
     }
@@ -117,6 +129,7 @@ function trimJoins(film: FilmShot[], joins: (JobRow['inputs']['joins'] | undefin
       clip.trim_end_s = fits ? s(JOIN_FRAMES) : Math.max(clip.trim_end_s, s(JOIN_FRAMES));
       if (fits) {
         next.join_start = 'joined';
+        next.sound_shift_s = endShift(before, framesOf(clip.clip_s));
         next.trim_start_s = s(before.skip);
       }
     }

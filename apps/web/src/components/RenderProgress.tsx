@@ -13,6 +13,7 @@ export function RenderPlan({ plan }: { plan: ShotRender['plan'] }) {
   const rows = [
     ['Starts', plan.starts],
     ['Ends', plan.ends],
+    ['Look', plan.look],
     ['Size', plan.size],
     ['Workflow', plan.workflow],
     ['Seed', plan.seed ?? 'A new one'],

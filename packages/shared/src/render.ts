@@ -17,6 +17,8 @@ export const WorkflowCheck = z.object({
   missing_models: z.array(z.string()),
   /** The pod has the studio's own nodes, which save take data and join shots. */
   studio_nodes: z.boolean().optional(),
+  /** They are recent enough to join takes without saved data and to hold a look. */
+  studio_extras: z.boolean().optional(),
 });
 export type WorkflowCheck = z.infer<typeof WorkflowCheck>;
 
@@ -432,7 +434,7 @@ export const JobDetails = z.object({
   pictures: z.array(JobSentFile),
   audios: z.array(JobSentFile),
   /** Data of the takes it joins: which end each one holds, and its name on the pod. */
-  takes: z.array(z.object({ end: z.enum(['start', 'end']), pod_filename: z.string() })),
+  takes: z.array(z.object({ end: z.enum(['start', 'end', 'look']), pod_filename: z.string() })),
   /** Music jobs: the track name, lyrics and length. */
   music: z.object({ name: z.string(), lyrics: z.string(), duration_s: z.number() }).nullable(),
   /** Only these named outputs of the workflow are kept. */

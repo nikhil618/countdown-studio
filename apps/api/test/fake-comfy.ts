@@ -38,13 +38,16 @@ export const H3_GRAPH = {
   '2': { class_type: 'CLIPTextEncode', inputs: { text: 'a cat', clip: ['1', 1] } },
   '4': {
     class_type: 'MiniMaxH3ReferenceToVideo',
-    inputs: { positive: ['2', 0], width: 1280, height: 720, length: 124 },
+    inputs: {
+      ...{ positive: ['2', 0], width: 1280, height: 720, length: 124 },
+      ...{ vae: ['1', 2], audio_vae: ['1', 3] },
+    },
   },
   '5': {
     class_type: 'KSampler',
     inputs: { seed: 1, model: ['1', 0], positive: ['4', 0], latent_image: ['4', 1] },
   },
-  '7': { class_type: 'VAEDecode', inputs: { samples: ['5', 0] } },
+  '7': { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } },
   '8': { class_type: 'SaveVideo', inputs: { video: ['7', 0], filename_prefix: 'studio' } },
 };
 

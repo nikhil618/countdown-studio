@@ -418,4 +418,8 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE prompt_versions ADD COLUMN builtin_hash TEXT;
   `,
+  // Joined shots that keep the look of the first take in their chain.
+  `
+  ALTER TABLE shots ADD COLUMN hold_look INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

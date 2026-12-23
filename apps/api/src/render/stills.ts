@@ -27,22 +27,23 @@ export class Stills {
 
   /**
    * Plays the end of one take into the start of the next as the film does: the first without its
-   * last `drop` frames, the second without its first `skip`.
+   * last `drop` frames, the second without its first `skip`, its sound `shift` seconds on.
    */
-  join(first: Clip & { drop: number }, second: Clip & { skip: number }) {
-    const name = `${first.sha256}_${first.drop}_${second.sha256}_${second.skip}.mp4`;
+  join(first: Clip & { drop: number }, second: Clip & { skip: number; shift: number }) {
+    const parted = `${first.sha256}_${first.drop}_${second.sha256}_${second.skip}`;
+    const name = `${parted}_${Math.round(second.shift * RATE)}.mp4`;
     return this.once(name, async (to) => {
       const end = (await pictureOf(first.file)).frames - first.drop;
       const long = JOIN_CLIP_S * FILM_FPS;
       const parts = [
-        { file: first.file, from: Math.max(0, end - long), to: end },
-        { file: second.file, from: second.skip, to: second.skip + long },
+        { file: first.file, from: Math.max(0, end - long), to: end, shift: 0 },
+        { ...second, from: second.skip, to: second.skip + long },
       ];
       const args = ['-y'];
       const chain: string[] = [];
       for (const [i, p] of parts.entries()) {
         args.push('-i', p.file);
-        const s = `start=${p.from / FILM_FPS}:end=${p.to / FILM_FPS}`;
+        const s = `start=${Math.max(0, p.from / FILM_FPS + p.shift)}:end=${p.to / FILM_FPS + p.shift}`;
         const even = `aresample=${RATE},aformat=channel_layouts=stereo`;
         chain.push(
           `[${i}:v:0]fps=${FILM_FPS},trim=start_frame=${p.from}:end_frame=${p.to},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v${i}]`,

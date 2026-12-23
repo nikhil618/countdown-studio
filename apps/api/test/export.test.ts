@@ -6,6 +6,7 @@ import { FilmExport } from '@studio/shared';
 import { exports } from '../src/db/schema.js';
 import { ffmpegPath } from '../src/render/clipcheck.js';
 import { ffmpeg, framesIn } from '../src/render/ffmpeg.js';
+import { easeSound } from '../src/render/exporter.js';
 import { wrap } from '../src/render/titlecard.js';
 import { filmApp, makeClip, run } from './film-helpers.js';
 
@@ -196,6 +197,21 @@ it('says which clip is at fault when an export fails', async () => {
   const e = await finish();
   expect(e).toMatchObject({ status: 'failed', url: null });
   expect(e.error).toContain('S1-C1');
+});
+
+it('slides a joined clip’s sound into place, back to none by its end', () => {
+  const n = 48_000;
+  const tone = (i: number) => Math.round(9000 * Math.sin((2 * Math.PI * 440 * i) / 48_000));
+  const all = Buffer.alloc((n + 1000) * 4);
+  for (let i = 0; i < n + 1000; i++) for (const ch of [0, 2]) all.writeInt16LE(tone(i), i * 4 + ch);
+  const out = Buffer.alloc(n * 4);
+  easeSound(all, out, 1000 * 4, 400);
+  for (const [i, shift] of [
+    [0, 400],
+    [n / 2, 200],
+    [n - 1, 0],
+  ] as const)
+    expect(Math.abs(out.readInt16LE(i * 4 + 2) - tone(1000 + i + shift))).toBeLessThan(5);
 });
 
 it('breaks card text into lines and cuts long text short', () => {

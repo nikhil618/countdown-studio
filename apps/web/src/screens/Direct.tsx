@@ -1096,7 +1096,7 @@ function ShotPane({
   const joins = [view?.before, view?.after]
     .filter((s) => !!s)
     .filter((s) => s.state !== 'cut' && !s.theirs);
-  const blocked = joins.find((s) => !s.take?.has_data);
+  const blocked = joins.find((s) => !s.take);
   const toJoin = joins.find((s) => s.state !== 'joined' && !s.fits);
   const joinIssues = [...(preflight?.problems ?? []), ...(preflight?.warnings ?? [])].filter((p) =>
     JOIN_ISSUES.includes(p.code),
@@ -1121,8 +1121,10 @@ function ShotPane({
     ...joins.map((s): [boolean, string] =>
       s.take
         ? [
-            s.take.has_data,
-            `${s.code}’s take ${s.take.number} has ${s.take.has_data ? 'its' : 'no'} last frames saved`,
+            true,
+            s.take.has_data
+              ? `${s.code}’s take ${s.take.number} has its data saved`
+              : `${s.code}’s take ${s.take.number} is read from its video, as it saved no data`,
           ]
         : [false, `${s.code} has no take in the cut yet`],
     ),

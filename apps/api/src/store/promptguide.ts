@@ -6,6 +6,7 @@ import {
   type GuideShot,
   type Shot,
 } from '@studio/shared';
+import { heldSeconds } from './joins.js';
 import type { Db } from '../db/index.js';
 import { assets, projects } from '../db/schema.js';
 
@@ -34,6 +35,7 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
       .filter((r) => r.role === 'picture')
       .map((r) => ({ name: r.name, kind: r.kind, exact_words: words.get(r.asset_id) ?? '' })),
     voices: shot.refs.filter((r) => r.role === 'voice').map((r) => ({ name: r.name })),
+    held: heldSeconds(db, shot),
   };
 }
 

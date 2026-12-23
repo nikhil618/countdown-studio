@@ -301,12 +301,13 @@ function TakePane({
             .filter(Boolean)
             .join(' ')}{' '}
           The Film page cuts them out.
+          {take.joins.look && ' Its look was held to the first take of the chain.'}
         </p>
       )}
       {!take.has_data && (
         <p className="m-0 text-[13px] text-muted">
-          No take data was saved, so no shot can be joined to this take. Render it again with the
-          same seed on a pod that has the studio’s nodes.
+          No take data was saved, so a shot joined to this take is made from its video. For the
+          cleanest join, render it again with the same seed on a pod that has the studio’s nodes.
         </p>
       )}
       <ClipReport job={take} onSeek={seek} />

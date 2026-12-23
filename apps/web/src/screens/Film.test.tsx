@@ -13,7 +13,14 @@ let frames: FrameRequestCallback[];
 
 beforeEach(() => {
   const own_trim = { trim_start_s: 0, trim_end_s: 0 };
-  const clip = { ...own_trim, own_trim, clip_s: 4, join_start: null, join_end: null };
+  const clip = {
+    ...own_trim,
+    own_trim,
+    clip_s: 4,
+    sound_shift_s: 0,
+    join_start: null,
+    join_end: null,
+  };
   const shot = { description: 'Rain falls.', takes: 0, clip: null, length_s: 2 };
   film = {
     project_id: 'prj_1',

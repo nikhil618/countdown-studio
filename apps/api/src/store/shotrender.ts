@@ -15,7 +15,7 @@ import {
 import type { Db } from '../db/index.js';
 import { jobs, workflows } from '../db/schema.js';
 import { stoppedBatchIds } from './batches.js';
-import { videoOf } from './film.js';
+import { endShift, startShift, videoOf } from './film.js';
 import { waitingReasons } from './jobmeta.js';
 import { planShot, type JobRow } from './jobs.js';
 import { podRow } from './pods.js';
@@ -23,19 +23,20 @@ import { getShot, shotDtos } from './shots.js';
 
 type Joins = NonNullable<JobRow['inputs']['joins']>;
 
-/** Frames the film leaves out where one take runs into the next, if they were made to join. */
-export function joinParts(first: JobRow, second: JobRow) {
+/** What the film leaves out where one take runs into the next, if they were made to join. */
+export function joinParts(first: JobRow, second: JobRow, firstFrames: number) {
   const { after } = second.inputs.joins ?? {};
-  if (after?.job_id === first.id) return { drop: after.drop, skip: JOIN_FRAMES };
+  if (after?.job_id === first.id)
+    return { drop: after.drop, skip: JOIN_FRAMES, shift: startShift(after, firstFrames) };
   const { before } = first.inputs.joins ?? {};
-  if (before?.job_id === second.id) return { drop: JOIN_FRAMES, skip: before.skip };
+  if (before?.job_id === second.id)
+    return { drop: JOIN_FRAMES, skip: before.skip, shift: endShift(before, firstFrames) };
   return undefined;
 }
 
 const frameUrl = (jobId: string, n: number) => `/api/jobs/${jobId}/frame?n=${n}`;
 /** The last frame another shot carries on from. */
-const lastKept = (j: JobRow) =>
-  -1 - (j.inputs.joins?.before ? PAST_HELD_FRAMES : j.takeData ? TAIL_FRAMES : 0);
+const lastKept = (j: JobRow) => -1 - (j.inputs.joins?.before ? PAST_HELD_FRAMES : TAIL_FRAMES);
 const firstKept = (j: JobRow) => (j.inputs.joins?.after ? PAST_HELD_FRAMES : 0);
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -144,9 +145,9 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
       if (busyJob?.inputs.joins?.[end]?.job_id === onto.id)
         return `${shot.code} is being rendered so that it ${frames} of ${other.code}’s ${theirTake}.`;
       if (join.state === 'waiting')
-        return `${other.code}’s ${theirTake} in the cut has no last frames saved, so ${shot.code} has nothing to join. Open ${other.code}, render it again with the same seed, and put the new take in the cut.`;
+        return `Open ${other.code}, render it and put a take in the cut.`;
       if (join.state === 'ready')
-        return `Render ${shot.code} and it ${frames} of ${other.code}’s ${theirTake}, with no cut.`;
+        return `Render ${shot.code} and it ${frames} of ${other.code}’s ${theirTake}, with no cut.${onto.takeData ? '' : ` That take saved no data, so they are read from its video, which can look a little softer.`}`;
       const was = mine?.inputs.joins?.[end];
       if (!was)
         return `${shot.code}’s ${named(shot, mine?.id)} in the cut was made for a cut. Render ${shot.code} again to join it to ${other.code}.`;
@@ -183,19 +184,24 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
       if (held) return `On ${held}`;
       if (!sent && x && x.state !== 'cut' && !x.theirs) {
         const [end, t] = [s === 'after' ? 'last' : 'first', x.take];
-        return t?.has_data
+        return t
           ? `On the ${end} ${JOIN_FRAMES} frames of ${x.code}, take ${t.number}`
-          : `On ${x.code}, once it has a take in the cut with its last frames saved`;
+          : `On ${x.code}, once it has a take in the cut`;
       }
       if (!x) return s === 'after' ? 'The film starts here' : 'The film ends here';
       return x.theirs ? `Free. ${x.code} is made to fit it` : 'With a cut';
     };
+    const look = sent?.joins?.look;
+    const whose = look && all.find((s) => s.id === look.shot_id);
     const fit = [sent?.joins?.after && prev, sent?.joins?.before && next].filter((s) => !!s);
     return {
       starts: side('after', prev, before),
       ends: side('before', next, after),
       size: sent
         ? `${sent.width} by ${sent.height}${sent.frames ? `, ${sent.frames} frames` : ''}.${fit.length ? ` It matches ${fit.map((s) => s.code).join(' and ')}, as a join needs.` : ''}`
+        : null,
+      look: look
+        ? `Held to ${whose ? `${whose.code}, ${named(whose, look.job_id)}` : 'an earlier take'}`
         : null,
       workflow,
       seed: busyJob?.seed ?? null,
@@ -204,7 +210,7 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
 
   const start = busyJob
     ? busyJob.inputs.joins?.after?.job_id
-    : before && !before.theirs && before.state !== 'cut' && before.take?.has_data
+    : before && !before.theirs && before.state !== 'cut' && before.take
       ? before.take.job_id
       : undefined;
   const startTake = prev && takesOf(prev.id).find((t) => t.id === start);
@@ -343,7 +349,7 @@ function stepsOf(
     status === 'succeeded'
       ? j.takeData
         ? 'On your disk, with its last frames for the next shot.'
-        : 'On your disk. The pod saved no last frames, so no shot can be joined to it.'
+        : 'On your disk. The pod saved no data with it, so a shot joined to it is made from the video.'
       : 'To your disk, with its last frames for the next shot.';
 
   const checked = status === 'succeeded' ? j.clipCheck : null;

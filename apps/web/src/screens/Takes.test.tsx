@@ -25,6 +25,7 @@ const shot = {
   staging: null,
   cut_job_id: null,
   join: null,
+  hold_look: false,
   revision: 3,
   created_at: t,
   updated_at: t,
