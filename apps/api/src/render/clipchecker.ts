@@ -2,8 +2,11 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { jobs } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
-import { checkClip } from './clipcheck.js';
+import { JOIN_FRAMES } from '@studio/shared';
+import { videoOf } from '../store/film.js';
+import { checkClip, joinHolds, type JoinedTo } from './clipcheck.js';
 
+type Inputs = typeof jobs.$inferSelect.inputs;
 type Log = { warn: (o: object | string, m?: string) => void };
 
 /**
@@ -51,7 +54,7 @@ export class ClipChecker {
   private async round() {
     while (!this.stopped) {
       const j = this.db
-        .select({ id: jobs.id, outputs: jobs.outputs })
+        .select({ id: jobs.id, outputs: jobs.outputs, inputs: jobs.inputs })
         .from(jobs)
         .where(
           and(eq(jobs.kind, 'shot_video'), eq(jobs.status, 'succeeded'), isNull(jobs.clipCheck)),
@@ -60,7 +63,7 @@ export class ClipChecker {
         .limit(1)
         .get();
       if (!j) return;
-      const clip = j.outputs.find((o) => o.mime.startsWith('video/'));
+      const clip = videoOf(j);
       let result: NonNullable<typeof jobs.$inferSelect.clipCheck> = {
         cuts: [],
         bars: [],
@@ -68,6 +71,7 @@ export class ClipChecker {
       };
       try {
         if (clip) result = { ...(await checkClip(this.blobs.pathOf(clip.sha256))), error: null };
+        if (clip && j.inputs.joins) result.joins = await this.joins(clip.sha256, j.inputs.joins);
       } catch (e) {
         this.log.warn({ err: e, job: j.id }, 'could not check the clip');
         result.error = (e as Error).message;
@@ -75,5 +79,20 @@ export class ClipChecker {
       this.db.update(jobs).set({ clipCheck: result }).where(eq(jobs.id, j.id)).run();
       this.onChecked(j.id);
     }
+  }
+
+  /** Compares the frames a joined clip had to keep with the takes they came from. */
+  private async joins(sha256: string, { after, before }: NonNullable<Inputs['joins']>) {
+    const holds = async (end: 'start' | 'end', jobId?: string, from?: JoinedTo['from']) => {
+      const other = jobId && this.db.select().from(jobs).where(eq(jobs.id, jobId)).get();
+      const file = other && videoOf(other);
+      if (!file || !from) return null;
+      const to = { file: this.blobs.pathOf(file.sha256), from };
+      return joinHolds(this.blobs.pathOf(sha256), end, to).catch(() => null);
+    };
+    return {
+      after: await holds('start', after?.job_id, (n) => n - after!.drop - JOIN_FRAMES),
+      before: await holds('end', before?.job_id, () => before!.skip),
+    };
   }
 }

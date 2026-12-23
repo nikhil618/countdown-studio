@@ -22,7 +22,9 @@ import { ChatResizer } from '../components/ChatResizer';
 import { Markdown } from '../components/Markdown';
 import { AddShotDialog } from '../components/AddShotDialog';
 import { JoinMark } from '../components/JoinMark';
-import { ShotJoins } from '../components/ShotJoins';
+import { JoinTimeline, type Playing } from '../components/JoinTimeline';
+import { RenderPlan, RenderProgress } from '../components/RenderProgress';
+import { ShotSeams, Sweep } from '../components/ShotSeams';
 import { DeleteShotDialog } from '../components/DeleteShotDialog';
 import { PromptSections } from '../components/PromptSections';
 import { DebugPrompts } from '../components/DebugPrompts';
@@ -957,6 +959,9 @@ function Staging({ shot }: { shot: Shot }) {
   );
 }
 
+/** What the checks before a render can say about joins, beyond a take that isn't there. */
+const JOIN_ISSUES = ['JOIN_PROMPT', 'JOIN_PLACE', 'JOIN_SIZE', 'JOIN_WORKFLOW', 'JOIN_TOO_LONG'];
+
 function ShotPane({
   detail,
   shot,
@@ -973,8 +978,19 @@ function ShotPane({
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState<'before' | 'after' | null>(null);
+  const [playing, setPlaying] = useState<Playing | null>(null);
   const takes = useQuery({ queryKey: ['takes', shot.id], queryFn: () => api.takes(shot.id) });
+  const view = useQuery({
+    queryKey: ['render', shot.id],
+    queryFn: () => api.shotRender(shot.id),
+  }).data;
+  const preflight = useQuery({
+    queryKey: ['preflight', shot.id, shot.revision],
+    queryFn: () => api.preflight(shot.id),
+  }).data;
   const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['render'] });
+    void qc.invalidateQueries({ queryKey: ['preflight', shot.id] });
     void qc.invalidateQueries({ queryKey: ['project', pid] });
     void qc.invalidateQueries({ queryKey: ['takes', shot.id] });
   };
@@ -990,13 +1006,29 @@ function ShotPane({
   });
   const submit = useMutation({ mutationFn: () => api.submitShot(shot.id), onSettled: refresh });
 
+  const stop = useMutation({
+    mutationFn: (jobId: string) => api.cancelJob(jobId),
+    onSettled: refresh,
+  });
+
   const pictures = shot.refs.filter((r) => r.role === 'picture');
   const voices = shot.refs.filter((r) => r.role === 'voice');
   const take = takes.data?.[0];
   const clip = take?.outputs.find((o) => o.mime.startsWith('video/')) ?? take?.outputs[0];
   const busy = shot.status === 'queued' || shot.status === 'running';
   const prompt = joinPromptSections(shot.prompt_sections);
-  const checks = [
+  const job = view?.job;
+  const step = busy && job?.steps.find((s) => s.state === 'now' || s.state === 'problem');
+  /** The ends this shot is rendered to fit. */
+  const joins = [view?.before, view?.after]
+    .filter((s) => !!s)
+    .filter((s) => s.state !== 'cut' && !s.theirs);
+  const blocked = joins.find((s) => !s.take?.has_data);
+  const toJoin = joins.find((s) => s.state !== 'joined' && !s.fits);
+  const joinIssues = [...(preflight?.problems ?? []), ...(preflight?.warnings ?? [])].filter((p) =>
+    JOIN_ISSUES.includes(p.code),
+  );
+  const checks: [boolean, string][] = [
     [shot.duration_s >= 4 && shot.duration_s <= 15, `${shot.duration_s} s, within H3’s 4 to 15`],
     [
       pictures.length > 0,
@@ -1013,7 +1045,16 @@ function ShotPane({
         : 'No approved prompt yet',
     ],
     [prompt.length <= 7000, 'Under H3’s 7,000 characters'],
-  ] as const;
+    ...joins.map((s): [boolean, string] =>
+      s.take
+        ? [
+            s.take.has_data,
+            `${s.code}’s take ${s.take.number} has ${s.take.has_data ? 'its' : 'no'} last frames saved`,
+          ]
+        : [false, `${s.code} has no take in the cut yet`],
+    ),
+    ...joinIssues.map((p): [boolean, string] => [false, p.message]),
+  ];
 
   const toggle = (asset_id: string, role: 'picture' | 'voice') => {
     const on = shot.refs.some((r) => r.asset_id === asset_id);
@@ -1029,7 +1070,9 @@ function ShotPane({
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <div className="flex items-baseline gap-3">
             <h1 className="m-0 text-2xl font-medium tracking-tight">{shot.title}</h1>
-            <span className="text-sm text-muted">{shot.code}</span>
+            <span className="text-sm text-muted">
+              {shot.code}, {shot.duration_s} s
+            </span>
           </div>
           <div className="flex flex-wrap">
             <button
@@ -1083,8 +1126,23 @@ function ShotPane({
             onClose={() => setDeleting(false)}
           />
         )}
-        <div className="relative aspect-video w-full max-w-[calc(38dvh*16/9)] overflow-hidden rounded-lg bg-[#262837]">
-          {clip ? (
+        <div className="relative aspect-video w-full max-w-[min(760px,calc(44dvh*16/9))] overflow-hidden rounded-lg bg-[#262837]">
+          {playing ? (
+            <video
+              key={playing.url}
+              src={playing.url}
+              controls
+              autoPlay
+              onTimeUpdate={(e) => {
+                const time = e.currentTarget.currentTime;
+                setPlaying((p) => p && { ...p, time });
+              }}
+              onEnded={() => setPlaying(null)}
+              onError={() => setPlaying(null)}
+              className="absolute inset-0 h-full w-full object-cover"
+              aria-label="The join between two takes"
+            />
+          ) : clip && !busy ? (
             <video
               key={clip.url}
               src={clip.url}
@@ -1093,16 +1151,40 @@ function ShotPane({
               aria-label={`Latest take of ${shot.code}`}
             />
           ) : (
-            <p className="absolute inset-0 m-0 flex items-center justify-center text-muted">
-              {busy ? 'Rendering on a pod' : 'Not rendered yet'}
-            </p>
+            <>
+              <p className="absolute inset-0 m-0 flex items-center justify-center text-muted">
+                {step ? step.name : busy ? 'Rendering on a pod' : 'Not rendered yet'}
+              </p>
+              {view?.handoff && (
+                <figure className="absolute bottom-4 left-4 m-0 flex w-[200px] max-w-[45%] flex-col gap-1.5 rounded-lg bg-ground/90 p-2">
+                  <img
+                    src={view.handoff.picture_url}
+                    alt=""
+                    className="aspect-video w-full rounded object-cover saturate-70"
+                  />
+                  <figcaption className="text-xs text-[#cfd3e5]">
+                    {busy
+                      ? `Starting from ${view.handoff.code}’s last frame`
+                      : `${shot.code} will start from this frame of ${view.handoff.code}, take ${view.handoff.number}`}
+                  </figcaption>
+                </figure>
+              )}
+            </>
           )}
-          {busy && (
-            <div className="absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-surface">
-              <div className="h-full w-[30%] animate-[sweep_1.8s_ease-in-out_infinite] bg-accent motion-reduce:w-full motion-reduce:animate-none" />
-            </div>
-          )}
+          {busy && <Sweep />}
         </div>
+        {view && (
+          <>
+            <ShotSeams shot={shot} view={view} onPick={onPick} />
+            <JoinTimeline
+              shots={detail.shots}
+              shot={shot}
+              view={view}
+              playing={playing}
+              onPlay={(url) => setPlaying({ url, time: 0 })}
+            />
+          </>
+        )}
         <div className="flex flex-col gap-1">
           <label htmlFor="happens" className="text-[13px] text-muted">
             What happens. Edit it here, or ask the Director.
@@ -1117,15 +1199,78 @@ function ShotPane({
           />
           <ErrorText error={save.error} />
         </div>
-        <ShotJoins shots={detail.shots} shot={shot} onPick={onPick} />
         <Staging shot={shot} />
       </div>
 
       <aside
-        aria-label="References and checks"
+        aria-label="Render and references"
         className="flex min-w-0 flex-[1_1_280px] flex-col gap-3.5"
       >
-        <div className="flex min-h-11 items-center justify-between">
+        {view && (
+          <>
+            <h2 className="m-0 text-[15px] font-medium">This render</h2>
+            <RenderPlan plan={view.plan} />
+            {job && <RenderProgress job={job} />}
+          </>
+        )}
+        <div className="flex flex-col gap-2 border-t border-line pt-3">
+          <h2 className="m-0 text-[15px] font-medium">Before it renders</h2>
+          {checks.map(([ok, text]) => (
+            <div
+              key={text}
+              className={`flex gap-2 text-[13px] ${ok ? 'text-accent' : 'text-warn'}`}
+            >
+              <span aria-hidden="true">{ok ? '✓' : '!'}</span>
+              <span>{text}</span>
+            </div>
+          ))}
+        </div>
+        <ErrorText error={submit.error ?? stop.error} />
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            className={btnPrimary}
+            disabled={busy || !prompt || !!blocked || submit.isPending}
+            onClick={() => submit.mutate()}
+          >
+            {busy
+              ? shot.status === 'queued'
+                ? 'Waiting for a pod'
+                : 'Rendering'
+              : blocked
+                ? `Waiting on ${blocked.code}`
+                : take && toJoin
+                  ? `Render again to join ${toJoin.code}`
+                  : take
+                    ? 'Render another take'
+                    : 'Render this shot'}
+          </button>
+          {busy && job?.busy && (
+            <button
+              type="button"
+              className={btnQuiet}
+              disabled={stop.isPending}
+              onClick={() => stop.mutate(job.id)}
+            >
+              Stop this render
+            </button>
+          )}
+          {shot.status === 'queued' && (
+            <Link
+              to="/render"
+              search={{ view: 'queue', group: 'waiting' }}
+              className="text-center text-[13px] text-accent"
+            >
+              See why it waits in the Queue
+            </Link>
+          )}
+          <Link to="/direct/$shotId/takes" params={{ shotId: shot.id }} className={btnQuiet}>
+            {takes.data?.length
+              ? `See ${takes.data.length} ${takes.data.length === 1 ? 'take' : 'takes'}`
+              : 'Takes and prompt'}
+          </Link>
+        </div>
+        <div className="flex min-h-11 items-center justify-between border-t border-line pt-2">
           <h2 className="m-0 text-[15px] font-medium">References</h2>
           <button
             type="button"
@@ -1201,51 +1346,9 @@ function ShotPane({
               </div>
             ))}
             <PlaceWarning shot={shot} />
-            <div className="flex flex-col gap-2 border-t border-line pt-3.5">
-              <h2 className="m-0 text-[15px] font-medium">Before it renders</h2>
-              {checks.map(([ok, text]) => (
-                <div
-                  key={text}
-                  className={`flex gap-2 text-[13px] ${ok ? 'text-accent' : 'text-warn'}`}
-                >
-                  <span aria-hidden="true">{ok ? '✓' : '!'}</span>
-                  <span>{text}</span>
-                </div>
-              ))}
-            </div>
           </>
         )}
-        <ErrorText error={refs.error ?? submit.error} />
-        <div className="mt-auto flex flex-col gap-2">
-          <button
-            type="button"
-            className={btnPrimary}
-            disabled={busy || !prompt || submit.isPending}
-            onClick={() => submit.mutate()}
-          >
-            {busy
-              ? shot.status === 'queued'
-                ? 'Waiting for a pod'
-                : 'Rendering'
-              : take
-                ? 'Render another take'
-                : 'Render this shot'}
-          </button>
-          {shot.status === 'queued' && (
-            <Link
-              to="/render"
-              search={{ view: 'queue', group: 'waiting' }}
-              className="text-center text-[13px] text-accent"
-            >
-              See why it waits in the Queue
-            </Link>
-          )}
-          <Link to="/direct/$shotId/takes" params={{ shotId: shot.id }} className={btnQuiet}>
-            {takes.data?.length
-              ? `See ${takes.data.length} ${takes.data.length === 1 ? 'take' : 'takes'}`
-              : 'Takes and prompt'}
-          </Link>
-        </div>
+        <ErrorText error={refs.error} />
       </aside>
     </div>
   );

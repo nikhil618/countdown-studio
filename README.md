@@ -215,7 +215,8 @@ the automatic retry on a declined request.
    and any render still waiting. Shots after it are renumbered. Stop a render that is already on
    a pod first. The clip files stay on disk under `DATA_DIR`.
 
-Clips are saved under `DATA_DIR` as soon as the pod finishes.
+Clips are saved under `DATA_DIR` as soon as the pod finishes. Its `cache` folder holds small
+pictures and clips made from them. You can delete it; the studio makes them again.
 
 ### Carry a shot on without a cut
 
@@ -236,13 +237,19 @@ On **Direct**:
 
 1. **Add shot before** and **Add shot after** put a new shot beside the open one, as one take with
    it, as one take with the shots on both sides, or on a new view. The Director can do the same.
-2. **Start** and **End** under a shot are about that shot only. It can start on the end of the
-   shot before, end on the start of the shot after, or both. The shots beside it keep their takes.
-   To change those, open them. The picture above the menus and the filmstrip show it: a link means
-   no cut. It is filled purple once the takes fit, outlined purple when the shot is ready to
-   render, outlined orange while it waits for the other take, and filled orange when out of date.
+2. **Before and after this shot** shows the open shot between its neighbours, and sets only the
+   open shot's ends. **Carry on from** starts it on the end of the shot before, **End on** ends it
+   on the start of the shot after, and **Cut** gives it a new view. The shots beside it keep their
+   takes. To change those, open them. The link between two shots means no cut. It is filled purple
+   once the takes fit, outlined purple when the shot is ready to render, outlined orange while it
+   waits for the other take, and filled orange when out of date.
 3. A shot is joined to its neighbour's take **in the cut**, at the same size. Write its prompt
    after you join it: the writer sees the frames it has to match.
+
+4. **This render** follows the job: waiting for a pod, sending, rendering with a time taken from up
+   to five earlier renders of the same workflow, saving, and checking the join. The check compares
+   the 22 shared frames in the new clip with the neighbour's take.
+5. **Play across the join** plays two seconds on each side of the join, as the film will.
 
 The new clip repeats the 22 shared frames, and a shot that carries on leaves out the last 17 of
 the one before, where H3 slows down. **Film** cuts both for you, and exports do the same. If you

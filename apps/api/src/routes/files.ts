@@ -1,4 +1,5 @@
-import type { FastifyInstance } from 'fastify';
+import { createReadStream } from 'node:fs';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
@@ -38,6 +39,21 @@ export function byteRange(header: string | undefined, size: number) {
   const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
   if (m[1] && m[2] && Number(m[2]) < start) return undefined;
   return start >= size ? ('outside' as const) : { start, end };
+}
+
+/** Sends an MP4, or the part of it a player asks for. */
+export function sendClip(req: FastifyRequest, reply: FastifyReply, file: string, bytes: number) {
+  reply.header('content-type', 'video/mp4').header('accept-ranges', 'bytes');
+  const range = byteRange(req.headers.range, bytes);
+  if (range === 'outside')
+    return reply.status(416).header('content-range', `bytes */${bytes}`).send();
+  if (range)
+    return reply
+      .status(206)
+      .header('content-range', `bytes ${range.start}-${range.end}/${bytes}`)
+      .header('content-length', range.end - range.start + 1)
+      .send(createReadStream(file, range));
+  return reply.header('content-length', bytes).send(createReadStream(file));
 }
 
 export async function fileRoutes(app: FastifyInstance, opts: { db: Db; blobs: BlobStore }) {

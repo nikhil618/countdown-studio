@@ -30,7 +30,7 @@ export function useLiveEvents() {
       if (!r.success) return;
       const e = r.data;
       if (e.type === 'job') {
-        touch(['jobs'], ['pods'], ['costs']);
+        touch(['jobs'], ['pods'], ['costs'], ['render']);
         if (e.project_id)
           touch(['batch', e.project_id], ['project', e.project_id], ['film', e.project_id]);
         if (e.shot_id) touch(['takes', e.shot_id], ['shot', e.shot_id]);
@@ -38,12 +38,12 @@ export function useLiveEvents() {
       } else if (e.type === 'pod') {
         touch(['pods'], ['health']);
       } else if (e.type === 'batch') {
-        touch(['batch', e.project_id], ['jobs']);
+        touch(['batch', e.project_id], ['jobs'], ['render']);
       } else if (e.type === 'problem') {
         touch(['problems']);
         toastProblem(e);
       } else {
-        touch(['project', e.id], ['projects'], ['shot'], ['film', e.id]);
+        touch(['project', e.id], ['projects'], ['shot'], ['render'], ['film', e.id]);
       }
     };
     return () => {
