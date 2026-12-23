@@ -210,7 +210,8 @@ the automatic retry on a declined request.
 3. Edit what happens and the references in the shot pane, then **Render this shot**.
    **Takes and prompt** compares takes, edits the six-part H3 prompt, and renders another
    take with a new or kept seed.
-4. **Delete**, next to a shot's title, removes the shot for good with its takes, its own chat
+   **Delete** under a take, or **Delete all takes**, removes rendered videos and keeps the shot.
+4. **Delete shot**, next to a shot's title, removes the shot for good with its takes, its own chat
    and any render still waiting. Shots after it are renumbered. Stop a render that is already on
    a pod first. The clip files stay on disk under `DATA_DIR`.
 

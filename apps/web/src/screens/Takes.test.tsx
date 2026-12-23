@@ -46,7 +46,7 @@ const project = {
 };
 
 /** Opens the screen with renders refused for the given reasons. */
-function mount(codes: string[]) {
+function mount(codes: string[], takes: { id: string }[] = []) {
   const sent: { call: string; body: string }[] = [];
   const problems = codes.map((code) => ({ code, message: `Refused: ${code}` }));
   vi.stubGlobal(
@@ -55,12 +55,17 @@ function mount(codes: string[]) {
       const path = url.split('?')[0]!;
       const method = init?.method ?? 'GET';
       if (method !== 'GET') sent.push({ call: `${method} ${path}`, body: String(init?.body) });
+      if (method === 'DELETE') {
+        const gone = (JSON.parse(String(init?.body)) as { job_ids: string[] }).job_ids;
+        takes = takes.filter((x) => !gone.includes(x.id));
+        return Response.json(shot);
+      }
       if (path === '/api/shots/shot_1/submit')
         return Response.json({ detail: { ...problems[0], problems } }, { status: 400 });
       const routes: Record<string, unknown> = {
         '/api/shots/shot_1': shot,
         '/api/projects/prj_1': project,
-        '/api/shots/shot_1/takes': [],
+        '/api/shots/shot_1/takes': takes,
         '/api/shots/shot_1/preflight': {
           shot_id: 'shot_1',
           code: 'S1-C1',
@@ -117,4 +122,60 @@ it('does not write one when something else is also in the way', async () => {
   await waitFor(() => expect(sent).toHaveLength(1));
   await waitFor(() => expect(screen.getAllByText(/Refused: UNKNOWN_SUBJECT/)).toHaveLength(2));
   expect(sent).toHaveLength(1);
+});
+
+const take = (id: string) => ({
+  id,
+  kind: 'shot_video',
+  project_id: 'prj_1',
+  shot_id: 'shot_1',
+  shot_code: 'S1-C1',
+  workflow_id: 'wf_1',
+  workflow_name: 'H3',
+  workflow_version: 1,
+  pod_id: null,
+  pod_name: null,
+  status: 'succeeded',
+  seed: 1,
+  width: 1280,
+  height: 720,
+  frames: null,
+  prompt: '',
+  error: null,
+  outputs: [],
+  note: '',
+  gpu_seconds: null,
+  cost: null,
+  created_at: t,
+  started_at: null,
+  render_started_at: null,
+  finished_at: null,
+  attempts: 0,
+  models_switched: false,
+  pinned_pod_id: null,
+  batch_id: null,
+  label: 'S1-C1',
+  type: 'shot',
+  build_id: null,
+  waiting_reason: null,
+  clip_check: null,
+});
+
+it('deletes one take, then all of them, and keeps the shot', async () => {
+  // Newest first, as the studio sends them.
+  const sent = mount([], ['job_3', 'job_2', 'job_1'].map(take));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete take 3' }));
+  expect(screen.getByText(/clip file stays on your disk/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+  expect(sent).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete take 3' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete take' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete all 2 takes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete takes' }));
+  expect(await screen.findByText(/has no takes yet/)).toBeInTheDocument();
+  expect(sent).toEqual([
+    { call: 'DELETE /api/shots/shot_1/takes', body: '{"job_ids":["job_3"]}' },
+    { call: 'DELETE /api/shots/shot_1/takes', body: '{"job_ids":["job_2","job_1"]}' },
+  ]);
 });

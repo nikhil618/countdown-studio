@@ -193,6 +193,26 @@ export const listTakes = (db: Db, shotId: string) => {
   return listJobs(db, { shot_id: shotId, status: 'succeeded' });
 };
 
+/**
+ * Deletes finished takes of a shot for good. The shot keeps everything else; a take in the cut
+ * leaves it. Clip files stay in the blob store. Renders still under way are not takes.
+ */
+export function deleteTakes(db: Db, shotId: string, jobIds: string[]): Shot {
+  getShot(db, shotId);
+  const ids = [...new Set(jobIds)];
+  db.transaction((tx) => {
+    const found = tx
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(eq(jobs.shotId, shotId), eq(jobs.status, 'succeeded'), inArray(jobs.id, ids)))
+      .all();
+    if (found.length !== ids.length) throw notFound('Take');
+    tx.delete(jobs).where(inArray(jobs.id, ids)).run();
+    refreshShotStatus(tx as unknown as Db, shotId);
+  });
+  return getShot(db, shotId);
+}
+
 /** The text sent as the prompt: the written prompt sections, or the shot description. */
 export function promptText(sections: Record<string, string> | null, description: string): string {
   return (joinPromptSections(sections) || description).trim();
