@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import {
   joinPromptSections,
+  samePrompt,
   type AcceptProposalBody,
   type Proposal,
   type ProposalKind,
@@ -25,26 +26,33 @@ export type NewProposal = {
 
 type Row = typeof proposals.$inferSelect;
 
-function toDto(r: Row, codes: Map<string, string>): Proposal {
+type Sections = Record<string, string> | null;
+
+function toDto(r: Row, shots: Map<string, Shot>): Proposal {
+  const shot = shots.get(r.shotId);
   // `refs` carries asset ids for applying; the names are what people read.
   const { refs: _refs, ...after } = r.after as Record<string, unknown> & { refs?: unknown };
   return {
     id: r.id,
     shot_id: r.shotId,
-    shot_code: codes.get(r.shotId) ?? '',
+    shot_code: shot?.code ?? '',
     turn_id: r.turnId,
     kind: r.kind as ProposalKind,
     reason: r.reason,
     before: r.before,
     after,
-    status: r.status as Proposal['status'],
+    // A prompt suggested over one that has since been replaced can't be used any more.
+    status:
+      r.status === 'pending' && r.kind === 'set_prompt' && shot && !unchanged(r, shot)
+        ? 'stale'
+        : (r.status as Proposal['status']),
     created_at: r.createdAt,
     decided_at: r.decidedAt,
   };
 }
 
-const codeMap = (db: Db, projectId: string) =>
-  new Map(shotDtos(db, projectId).map((s) => [s.id, s.code]));
+const shotMap = (db: Db, projectId: string) =>
+  new Map(shotDtos(db, projectId).map((s) => [s.id, s]));
 
 export function createProposal(db: Db, p: NewProposal): Proposal {
   const id = newId('prop');
@@ -64,18 +72,18 @@ export function createProposal(db: Db, p: NewProposal): Proposal {
     decidedAt: null,
   };
   db.insert(proposals).values(row).run();
-  return toDto(row, codeMap(db, p.projectId));
+  return toDto(row, shotMap(db, p.projectId));
 }
 
 export function listProposals(db: Db, projectId: string): Proposal[] {
-  const codes = codeMap(db, projectId);
+  const shots = shotMap(db, projectId);
   return db
     .select()
     .from(proposals)
     .where(eq(proposals.projectId, projectId))
     .orderBy(asc(proposals.createdAt))
     .all()
-    .map((r) => toDto(r, codes));
+    .map((r) => toDto(r, shots));
 }
 
 function row(db: Db, projectId: string, id: string): Row {
@@ -113,7 +121,7 @@ function unchanged(r: Row, s: Shot): boolean {
       )
     );
   }
-  return same(s.prompt_sections, r.before.prompt_sections);
+  return samePrompt(s.prompt_sections, r.before.prompt_sections as Sections);
 }
 
 function decide(db: Db, id: string, status: string) {
@@ -171,6 +179,52 @@ export function acceptProposal(
   };
 }
 
+/**
+ * Saves a new prompt over the one a shot already has, so it is what renders next. The old one
+ * stays in the suggestion, for restorePrompt.
+ */
+export function savePrompt(db: Db, p: NewProposal): Proposal {
+  return db.transaction((tx) => {
+    const t = tx as unknown as Db;
+    const { id } = createProposal(t, {
+      ...p,
+      kind: 'set_prompt',
+      after: { ...p.after, auto: true },
+    });
+    const { proposal } = acceptProposal(t, p.projectId, id);
+    // The Director did this itself, so it isn't told about it as the filmmaker's decision.
+    t.update(proposals).set({ reported: true }).where(eq(proposals.id, id)).run();
+    return proposal;
+  });
+}
+
+/** Puts back the prompt a shot had before one of the Director's, unless it changed since. */
+export function restorePrompt(db: Db, projectId: string, id: string) {
+  const r = db
+    .select()
+    .from(proposals)
+    .where(and(eq(proposals.id, id), eq(proposals.projectId, projectId)))
+    .get();
+  if (!r) throw notFound('Proposal');
+  const old = r.before.prompt_sections as Sections;
+  if (r.kind !== 'set_prompt' || r.status !== 'accepted' || !old || !joinPromptSections(old)) {
+    throw conflict({ code: 'NO_OLD_PROMPT', message: 'There is no earlier prompt to go back to.' });
+  }
+  const s = getShot(db, r.shotId);
+  if (!samePrompt(s.prompt_sections, r.after.prompt_sections as Sections)) {
+    throw conflict({
+      code: 'SHOT_CHANGED',
+      message: `The prompt of ${s.code} changed after this one, so the earlier one wasn’t put back.`,
+    });
+  }
+  const shot = patchShot(db, s.id, { expected_revision: s.revision, prompt_sections: old });
+  db.update(proposals)
+    .set({ status: 'declined', reported: false, decidedAt: now() })
+    .where(eq(proposals.id, id))
+    .run();
+  return { proposal: listProposals(db, projectId).find((p) => p.id === id)!, shot };
+}
+
 export function declineProposal(db: Db, projectId: string, id: string) {
   row(db, projectId, id);
   decide(db, id, 'declined');
@@ -179,7 +233,7 @@ export function declineProposal(db: Db, projectId: string, id: string) {
 
 /** What the filmmaker decided since the Director last heard, as a line for its next message. */
 export function takeDecisions(db: Db, projectId: string, turnIds: Set<string>): string {
-  const codes = codeMap(db, projectId);
+  const shots = shotMap(db, projectId);
   const done = db
     .select()
     .from(proposals)
@@ -207,7 +261,7 @@ export function takeDecisions(db: Db, projectId: string, turnIds: Set<string>): 
     done
       .map(
         (r) =>
-          `${word[r.status as keyof typeof word]} your ${what[r.kind as ProposalKind]} ${codes.get(r.shotId) ?? 'a deleted shot'} (${r.id})${(r.after as { edited?: boolean }).edited ? ' with their own edits' : ''}`,
+          `${word[r.status as keyof typeof word]} your ${what[r.kind as ProposalKind]} ${shots.get(r.shotId)?.code ?? 'a deleted shot'} (${r.id})${(r.after as { edited?: boolean }).edited ? ' with their own edits' : ''}`,
       )
       .join('; ') +
     '.'

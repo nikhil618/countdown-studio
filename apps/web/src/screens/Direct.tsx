@@ -6,6 +6,7 @@ import {
   modelLabel,
   modelsFor,
   neededAssets,
+  samePrompt,
   wrongPlaces,
   type ChatEvent,
   type ChatStep,
@@ -725,18 +726,34 @@ function ProposalCard({
   const suggested = (p.after.prompt_sections ?? {}) as Record<string, string>;
   /** The filmmaker's version of a suggested prompt, while they edit it. */
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['chat', pid] });
+    void qc.invalidateQueries({ queryKey: ['project', pid] });
+    void qc.invalidateQueries({ queryKey: ['shot', p.shot_id] });
+  };
   const decide = useMutation({
     mutationFn: (accept: boolean) =>
       api.decideProposal(pid, p.id, accept, accept && edit ? { prompt_sections: edit } : {}),
     onSuccess: () => setEdit(null),
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['chat', pid] });
-      void qc.invalidateQueries({ queryKey: ['project', pid] });
-    },
+    onSettled: refresh,
   });
+  const restore = useMutation({
+    mutationFn: () => api.restorePrompt(pid, p.id),
+    onSettled: refresh,
+  });
+  /** This prompt is the shot's own now, and it replaced another one. */
+  const canRestore =
+    p.kind === 'set_prompt' &&
+    p.status === 'accepted' &&
+    !live &&
+    !!show(p, 'before') &&
+    samePrompt(shot?.prompt_sections, suggested);
   const mark = {
     pending: ['Suggested', 'text-accent'],
-    accepted: [p.after.edited ? 'Accepted with your edits' : 'Accepted', 'text-accent-soft'],
+    accepted: [
+      p.after.auto ? 'Saved' : p.after.edited ? 'Accepted with your edits' : 'Accepted',
+      'text-accent-soft',
+    ],
     declined: ['Not used', 'text-faint'],
     stale: ['Out of date', 'text-warn'],
   }[p.status];
@@ -835,7 +852,19 @@ function ProposalCard({
           </button>
         </div>
       )}
-      <ErrorText error={decide.error} />
+      {canRestore && (
+        <div>
+          <button
+            type="button"
+            className={btnLink}
+            disabled={restore.isPending}
+            onClick={() => restore.mutate()}
+          >
+            Go back to the old prompt
+          </button>
+        </div>
+      )}
+      <ErrorText error={decide.error ?? restore.error} />
     </div>
   );
 }
@@ -844,6 +873,8 @@ function ProposalCard({
 function SavedPrompt({ shot, awaiting }: { shot: Shot; awaiting: boolean }) {
   const qc = useQueryClient();
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  /** The prompt the edits started from. */
+  const [from, setFrom] = useState<Record<string, string> | null>(null);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['project', shot.project_id] });
     void qc.invalidateQueries({ queryKey: ['shot', shot.id] });
@@ -876,10 +907,15 @@ function SavedPrompt({ shot, awaiting }: { shot: Shot; awaiting: boolean }) {
           lockStudio
         />
       </div>
+      {edit && !samePrompt(from, shot.prompt_sections) && (
+        <p className="m-0 text-[13px] text-warn">
+          A newer prompt was saved while you were editing. Saving yours replaces it.
+        </p>
+      )}
       {awaiting && !edit && (
         <p className="m-0 text-[13px] text-warn">
-          The Director suggested a new prompt above. This is the one that renders until you accept
-          it.
+          This is the old prompt. To render the Director’s newer one above, press Accept prompt on
+          it first.
         </p>
       )}
       <div className="flex flex-wrap gap-2">
@@ -914,7 +950,10 @@ function SavedPrompt({ shot, awaiting }: { shot: Shot; awaiting: boolean }) {
             <button
               type="button"
               className={btnLink}
-              onClick={() => setEdit({ ...shot.prompt_sections })}
+              onClick={() => {
+                setFrom(shot.prompt_sections);
+                setEdit({ ...shot.prompt_sections });
+              }}
             >
               Edit
             </button>
