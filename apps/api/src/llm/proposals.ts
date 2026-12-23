@@ -1,8 +1,14 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import type { Proposal, ProposalKind, Shot } from '@studio/shared';
+import {
+  joinPromptSections,
+  type AcceptProposalBody,
+  type Proposal,
+  type ProposalKind,
+  type Shot,
+} from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { proposals } from '../db/schema.js';
-import { conflict, notFound, now } from '../lib/http.js';
+import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { getShot, patchShot, setMaterials, shotDtos } from '../store/shots.js';
 
@@ -114,9 +120,26 @@ function decide(db: Db, id: string, status: string) {
   db.update(proposals).set({ status, decidedAt: now() }).where(eq(proposals.id, id)).run();
 }
 
-/** Applies the Director's version. A 409 if the shot changed underneath it. */
-export function acceptProposal(db: Db, projectId: string, id: string) {
+/**
+ * Applies the Director's version, or the filmmaker's edit of a suggested prompt. A 409 if the
+ * shot changed underneath it.
+ */
+export function acceptProposal(
+  db: Db,
+  projectId: string,
+  id: string,
+  { prompt_sections: edited }: AcceptProposalBody = {},
+) {
   const r = row(db, projectId, id);
+  if (edited && (r.kind !== 'set_prompt' || !joinPromptSections(edited))) {
+    throw badRequest({
+      code: 'BAD_EDIT',
+      message:
+        r.kind === 'set_prompt'
+          ? 'The prompt is empty. Write something, or keep the old one.'
+          : 'Only a suggested prompt can be edited.',
+    });
+  }
   const s = getShot(db, r.shotId);
   if (!unchanged(r, s)) {
     decide(db, id, 'stale');
@@ -125,7 +148,9 @@ export function acceptProposal(db: Db, projectId: string, id: string) {
       message: `${s.code} changed since this was suggested. Ask the Director again.`,
     });
   }
-  const a = r.after as Record<string, unknown>;
+  const a = edited
+    ? { prompt_sections: edited, edited: true }
+    : (r.after as Record<string, unknown>);
   if (r.kind === 'revise_shot') patchShot(db, s.id, { expected_revision: s.revision, ...a });
   else if (r.kind === 'set_refs')
     setMaterials(db, s.id, {
@@ -137,6 +162,8 @@ export function acceptProposal(db: Db, projectId: string, id: string) {
       expected_revision: s.revision,
       prompt_sections: a.prompt_sections as Record<string, string>,
     });
+  // The chat keeps what was approved, not what was first suggested.
+  if (edited) db.update(proposals).set({ after: a }).where(eq(proposals.id, id)).run();
   decide(db, id, 'accepted');
   return {
     proposal: listProposals(db, projectId).find((p) => p.id === id)!,
@@ -180,7 +207,7 @@ export function takeDecisions(db: Db, projectId: string, turnIds: Set<string>): 
     done
       .map(
         (r) =>
-          `${word[r.status as keyof typeof word]} your ${what[r.kind as ProposalKind]} ${codes.get(r.shotId) ?? 'a deleted shot'} (${r.id})`,
+          `${word[r.status as keyof typeof word]} your ${what[r.kind as ProposalKind]} ${codes.get(r.shotId) ?? 'a deleted shot'} (${r.id})${(r.after as { edited?: boolean }).edited ? ' with their own edits' : ''}`,
       )
       .join('; ') +
     '.'

@@ -200,6 +200,12 @@ export const Proposal = z.object({
 });
 export type Proposal = z.infer<typeof Proposal>;
 
+/** Accepting a suggested prompt can carry the filmmaker's own edits to it. */
+export const AcceptProposalBody = z.object({
+  prompt_sections: z.record(z.string(), z.string()).optional(),
+});
+export type AcceptProposalBody = z.infer<typeof AcceptProposalBody>;
+
 /** Something a shot needs that the project doesn't have yet, so it must be built first. */
 export const AssetNeed = z.object({
   name: z.string(),

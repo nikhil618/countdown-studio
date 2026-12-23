@@ -21,6 +21,7 @@ import { useCurrent } from '../state';
 import { ChatResizer } from '../components/ChatResizer';
 import { Markdown } from '../components/Markdown';
 import { DeleteShotDialog } from '../components/DeleteShotDialog';
+import { PromptSections } from '../components/PromptSections';
 import { DebugPrompts } from '../components/DebugPrompts';
 import {
   AttachButton,
@@ -220,6 +221,11 @@ function Chat({
       .filter((p) => p.kind === 'set_prompt' && p.status === 'pending')
       .map((p) => p.shot_id),
   );
+  const setShot = useCurrent((s) => s.setShot);
+  const openShot = (id: string) => {
+    setShot(pid, id);
+    onChat('shot');
+  };
   const files = useAttachments();
   const busyIn = live ? null : (history.data?.busy_in ?? null);
   const canSend =
@@ -387,6 +393,7 @@ function Chat({
               awaiting={awaiting}
               have={have}
               debug={!!llm.data?.debug}
+              onOpen={film ? openShot : undefined}
               onSend={live || busyIn ? undefined : send}
             />
             {t.turn_id === history.data.fresh_after && (
@@ -419,6 +426,12 @@ function Chat({
               compacted: false,
             }}
           />
+        )}
+        {!film && shot && joinPromptSections(shot.prompt_sections) && (
+          // Out of the way of an answer, but still holding any words being edited.
+          <div className={live ? 'hidden' : ''}>
+            <SavedPrompt shot={shot} awaiting={awaiting.has(shot.id)} />
+          </div>
         )}
         <ErrorText error={error ?? history.error} />
       </div>
@@ -510,6 +523,7 @@ function Turn({
   live,
   have,
   debug,
+  onOpen,
   onSend,
 }: {
   turn: ChatTurn;
@@ -519,6 +533,7 @@ function Turn({
   live?: boolean;
   have: Set<string>;
   debug?: boolean;
+  onOpen?: (shotId: string) => void;
   onSend?: (text: string) => void;
 }) {
   const needs = neededAssets(turn.steps);
@@ -557,6 +572,8 @@ function Turn({
           pid={pid}
           shot={shots.find((s) => s.id === p.shot_id)}
           awaiting={awaiting.has(p.shot_id)}
+          live={live}
+          onOpen={onOpen}
           onSend={onSend}
         />
       ))}
@@ -658,7 +675,6 @@ function show(p: Proposal, side: 'before' | 'after'): string {
   const v = p[side];
   if (p.kind === 'set_prompt') {
     const t = joinPromptSections(v.prompt_sections as Record<string, string> | null);
-    // The new prompt shows in full: it is what gets approved.
     return side === 'before' && t.length > 600 ? `${t.slice(0, 600)}…` : t;
   }
   if (p.kind === 'set_refs') {
@@ -683,6 +699,8 @@ function ProposalCard({
   pid,
   shot,
   awaiting,
+  live,
+  onOpen,
   onSend,
 }: {
   p: Proposal;
@@ -691,24 +709,29 @@ function ProposalCard({
   shot?: Shot;
   /** The shot has a suggested prompt that isn't decided yet. */
   awaiting: boolean;
+  /** Still being streamed: the card is replaced when the turn ends, so nothing is typed into it. */
+  live?: boolean;
+  /** In the Whole film chat, opens the shot's own chat, where its prompt is. */
+  onOpen?: (shotId: string) => void;
   onSend?: (text: string) => void;
 }) {
   const qc = useQueryClient();
   const written = !!joinPromptSections(shot?.prompt_sections ?? null);
+  const suggested = (p.after.prompt_sections ?? {}) as Record<string, string>;
+  /** The filmmaker's version of a suggested prompt, while they edit it. */
+  const [edit, setEdit] = useState<Record<string, string> | null>(null);
   const decide = useMutation({
-    mutationFn: (accept: boolean) => api.decideProposal(pid, p.id, accept),
+    mutationFn: (accept: boolean) =>
+      api.decideProposal(pid, p.id, accept, accept && edit ? { prompt_sections: edit } : {}),
+    onSuccess: () => setEdit(null),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['chat', pid] });
       void qc.invalidateQueries({ queryKey: ['project', pid] });
     },
   });
-  const render = useMutation({
-    mutationFn: () => api.submitShot(p.shot_id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['project', pid] }),
-  });
   const mark = {
     pending: ['Suggested', 'text-accent'],
-    accepted: ['Accepted', 'text-accent-soft'],
+    accepted: [p.after.edited ? 'Accepted with your edits' : 'Accepted', 'text-accent-soft'],
     declined: ['Not used', 'text-faint'],
     stale: ['Out of date', 'text-warn'],
   }[p.status];
@@ -728,28 +751,56 @@ function ProposalCard({
           {show(p, 'before') || '(empty)'}
         </p>
       )}
-      <p
-        className={`m-0 text-sm whitespace-pre-wrap ${p.kind === 'set_prompt' ? 'max-h-[360px] overflow-y-auto' : ''}`}
-      >
-        {show(p, 'after')}
-      </p>
+      {p.kind !== 'set_prompt' ? (
+        <p className="m-0 text-sm whitespace-pre-wrap">{show(p, 'after')}</p>
+      ) : p.status === 'pending' ? (
+        // In full: it is what gets approved.
+        <div className="flex max-h-[420px] flex-col gap-4 overflow-y-auto">
+          <PromptSections
+            sections={edit ?? suggested}
+            onEdit={edit ? setEdit : undefined}
+            lockStudio
+          />
+        </div>
+      ) : (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-[13px] text-muted">Show this prompt</summary>
+          <p className="m-0 mt-2 max-h-[420px] overflow-y-auto whitespace-pre-wrap">
+            {show(p, 'after')}
+          </p>
+        </details>
+      )}
       {p.status === 'pending' && (
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
             className={btnQuiet}
-            disabled={decide.isPending}
+            disabled={decide.isPending || (!!edit && !joinPromptSections(edit))}
             onClick={() => decide.mutate(true)}
           >
-            Accept change
+            {p.kind !== 'set_prompt'
+              ? 'Accept change'
+              : edit
+                ? 'Accept with my edits'
+                : 'Accept prompt'}
           </button>
+          {p.kind === 'set_prompt' && !live && (
+            <button
+              type="button"
+              className={btnLink}
+              disabled={decide.isPending}
+              onClick={() => setEdit(edit ? null : { ...suggested })}
+            >
+              {edit ? 'Discard edits' : 'Edit'}
+            </button>
+          )}
           <button
             type="button"
             className={btnLink}
             disabled={decide.isPending}
             onClick={() => decide.mutate(false)}
           >
-            Keep mine
+            {p.kind === 'set_prompt' && !show(p, 'before') ? 'Don’t use it' : 'Keep mine'}
           </button>
         </div>
       )}
@@ -772,20 +823,101 @@ function ProposalCard({
           )}
         </div>
       )}
-      {p.status === 'accepted' && written && (
+      {p.status === 'accepted' && written && onOpen && (
         <div>
-          <button
-            type="button"
-            className={btnQuiet}
-            disabled={render.isPending || render.isSuccess}
-            onClick={() => render.mutate()}
-          >
-            {render.isSuccess ? `${p.shot_code} is queued` : `Render ${p.shot_code}`}
+          <button type="button" className={btnQuiet} onClick={() => onOpen(p.shot_id)}>
+            Read the prompt and render {p.shot_code}
           </button>
         </div>
       )}
-      <ErrorText error={decide.error ?? render.error} />
+      <ErrorText error={decide.error} />
     </div>
+  );
+}
+
+/** The prompt the next render of this shot sends, to read or change right before rendering. */
+function SavedPrompt({ shot, awaiting }: { shot: Shot; awaiting: boolean }) {
+  const qc = useQueryClient();
+  const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['project', shot.project_id] });
+    void qc.invalidateQueries({ queryKey: ['shot', shot.id] });
+    void qc.invalidateQueries({ queryKey: ['takes', shot.id] });
+  };
+  const save = useMutation({
+    mutationFn: (sections: Record<string, string>) =>
+      api.patchShot(shot.id, { expected_revision: shot.revision, prompt_sections: sections }),
+    onSuccess: () => {
+      setEdit(null);
+      render.reset();
+      refresh();
+    },
+  });
+  const render = useMutation({ mutationFn: () => api.submitShot(shot.id), onSettled: refresh });
+  const busy = shot.status === 'queued' || shot.status === 'running';
+  return (
+    <section
+      aria-label={`Prompt for ${shot.code}`}
+      className="flex flex-col gap-2.5 rounded-lg border border-accent/45 bg-[#232532] p-3.5"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="m-0 text-sm font-medium">{shot.code}, prompt for the next render</h3>
+        <span className="text-[13px] text-muted">{edit ? 'Editing' : 'Saved'}</span>
+      </div>
+      <div className="flex max-h-[320px] flex-col gap-4 overflow-y-auto">
+        <PromptSections
+          sections={edit ?? shot.prompt_sections ?? {}}
+          onEdit={edit ? setEdit : undefined}
+          lockStudio
+        />
+      </div>
+      {awaiting && !edit && (
+        <p className="m-0 text-[13px] text-warn">
+          The Director suggested a new prompt above. This is the one that renders until you accept
+          it.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {edit ? (
+          <>
+            <button
+              type="button"
+              className={btnPrimary}
+              disabled={save.isPending || !joinPromptSections(edit)}
+              onClick={() => save.mutate(edit)}
+            >
+              Save prompt
+            </button>
+            <button type="button" className={btnLink} onClick={() => setEdit(null)}>
+              Discard edits
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={btnPrimary}
+              disabled={busy || render.isPending}
+              onClick={() => render.mutate()}
+            >
+              {shot.status === 'queued'
+                ? 'Waiting for a pod'
+                : busy
+                  ? 'Rendering'
+                  : `Render ${shot.code}`}
+            </button>
+            <button
+              type="button"
+              className={btnLink}
+              onClick={() => setEdit({ ...shot.prompt_sections })}
+            >
+              Edit
+            </button>
+          </>
+        )}
+      </div>
+      <ErrorText error={save.error ?? render.error} />
+    </section>
   );
 }
 

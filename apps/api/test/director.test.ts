@@ -156,8 +156,15 @@ describe('director', () => {
         .json()
         .problems.find((p: { code: string }) => p.code === 'NO_PROMPT')?.message;
     expect(await refusal()).toContain('waiting for your approval');
-    const ok = await inject('POST', `/api/projects/${id}/chat/proposals/${first1!.id}/accept`);
-    expect(Shot.parse(ok.json().shot).prompt_sections).toEqual(WRITTEN);
+    const accept = (pid: string, prompt_sections: Record<string, string>) =>
+      inject('POST', `/api/projects/${id}/chat/proposals/${pid}/accept`, { prompt_sections });
+    // The filmmaker can change the words before accepting them, but not blank them.
+    expect((await accept(first1!.id, { action: ' ' })).json().detail.code).toBe('BAD_EDIT');
+    expect((await accept(revise!.id, { action: 'x' })).json().detail.code).toBe('BAD_EDIT');
+    const mine = { ...WRITTEN, action: 'A boy sprints.' };
+    const ok = await accept(first1!.id, mine);
+    expect(Shot.parse(ok.json().shot).prompt_sections).toEqual(mine);
+    expect(ok.json().proposal.after).toEqual({ prompt_sections: mine, edited: true });
     expect(await refusal()).toBeUndefined();
     const acc = await inject('POST', `/api/projects/${id}/chat/proposals/${revise!.id}/accept`);
     expect(acc.statusCode).toBe(200);
@@ -174,6 +181,7 @@ describe('director', () => {
     const req = fake.requests.at(-1)!;
     const said = lastUserText(req);
     expect(said).toContain('accepted your change to S1-C1');
+    expect(said).toContain(`accepted your prompt for S1-C1 (${first1!.id}) with their own edits`);
     expect(said).toContain('kept their own over your prompt for S1-C1');
     expect(said).toContain('[On screen: S1-C1]');
     // History stays valid: user and assistant alternate.
