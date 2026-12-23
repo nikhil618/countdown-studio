@@ -351,7 +351,7 @@ function stepsOf(
   const checking = () => {
     if (!joins?.after && !joins?.before) return 'No join to check.';
     const sides = (['after', 'before'] as const).filter((k) => joins[k]);
-    return sides
+    const said = sides
       .map((k) => {
         const [here, there] = k === 'after' ? ['first', 'last'] : ['last', 'first'];
         const other = held.codes[k] ?? 'the other shot';
@@ -365,6 +365,12 @@ function stepsOf(
         return `The ${here} ${JOIN_FRAMES} frames don’t match ${other}’s ${there} ${JOIN_FRAMES}, so the join can jump. Play it before you keep this take.`;
       })
       .join(' ');
+    // The shared frames can match while H3 cuts away straight after them.
+    const cuts = checked?.cuts ?? [];
+    if (!cuts.length) return said;
+    jumps = true;
+    const at = cuts.map((c) => `${c.toFixed(1)} s`).join(' and ');
+    return `${said} But the picture cuts to another view at ${at}, so it doesn’t play as one take. Check that the prompt keeps to the view it starts on, then render again.`;
   };
   const check = checking();
 

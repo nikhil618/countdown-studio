@@ -148,6 +148,14 @@ describe('the shot page’s joins', () => {
       detail: 'The first 22 frames are S1-C1’s last 22.',
     });
 
+    // The shared frames can match and H3 still cut away right after them.
+    set(b, {
+      clipCheck: { cuts: [0.92], bars: [], error: null, joins: { after: true, before: null } },
+    });
+    const cutAway = (await view(1)).job!.steps.at(-1)!;
+    expect(cutAway.state).toBe('problem');
+    expect(cutAway.detail).toContain('cuts to another view at 0.9 s');
+
     // One that starts somewhere else is called out.
     set(b, { clipCheck: null, inputs: after(a, 60) });
     await s.app.clipChecker.run();

@@ -19,7 +19,7 @@ import { createShots, getShot, setMaterials, shotDtos } from '../store/shots.js'
 import { stageShots } from '../store/batches.js';
 import { systemPrompt } from '../store/prompts.js';
 import { projectPlaces } from '../store/places.js';
-import { joinedSides, setJoin } from '../store/joins.js';
+import { joinedSides, setJoin, unpromptedJoins } from '../store/joins.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
 import { joinBrief } from './joinbrief.js';
@@ -180,9 +180,17 @@ export async function writePromptSections(
       ? joinPromptSections(shot.prompt_sections)
       : '';
   const joined = await joinBrief(env.db, shot);
-  const ask = current
-    ? `Change the prompt for ${shot.code} as the notes say. Keep every other part word for word.\n\nNotes: ${notes}\n\nThe prompt now:\n${current}`
-    : `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`;
+  // Words written for a cut open on a view of their own, which the join has to replace.
+  const forCut = !!joined && unpromptedJoins(env.db, shot).length > 0;
+  const keep = joined
+    ? 'Keep every other part word for word, unless it breaks the rules below for the shared frames.'
+    : 'Keep every other part word for word.';
+  const ask =
+    current && forCut
+      ? `Write a new prompt for ${shot.code}. The old one below was written before this shot joined another in one take, so its views are wrong now. Take only what happens and the sounds from it, never its opening view, its framing or what it says of the place.\n\nNotes: ${notes}\n\nThe old prompt:\n${current}`
+      : current
+        ? `Change the prompt for ${shot.code} as the notes say. ${keep}\n\nNotes: ${notes}\n\nThe prompt now:\n${current}`
+        : `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`;
   type Content = Anthropic.Beta.Messages.BetaUserMessageParam['content'];
   let pictures = joined?.pictures ?? [];
   const opening = (): Content =>
