@@ -380,16 +380,27 @@ export const TOOLS = [
   tool({
     name: 'join_shot',
     description:
-      'Sets how a shot meets the one before it, applied straight away. "continues": one unbroken take, this shot is rendered from the last frames of the one before. "led_into": one unbroken take, the shot before is rendered so it ends on the first frames of this one; use it when this shot already has the take to keep. "cut": a new view, the usual. Join only shots seen by the same camera, and at most three in a row.',
-    input: z.object({ shot: ShotCode, join: z.enum(['continues', 'led_into', 'cut']) }),
+      'Sets how one shot starts and ends, applied straight away. It only changes how that shot is rendered, never the shots beside it. start_on_previous true: it is rendered from the last frames of the shot before, as one unbroken take. end_on_next true: it is rendered so it ends on the first frames of the shot after. false: a cut to a new view, the usual. Leave out an end that should stay as it is. Join only shots seen by the same camera, and at most three in a row.',
+    input: z.object({
+      shot: ShotCode,
+      start_on_previous: z.boolean().optional(),
+      end_on_next: z.boolean().optional(),
+    }),
     run: async (env, i) => {
-      const s = setJoin(env.db, changeable(env, i.shot).id, i.join);
+      const s = setJoin(env.db, changeable(env, i.shot).id, {
+        start: i.start_on_previous,
+        end: i.end_on_next,
+      });
       env.onShotsChanged();
+      const { after, before } = joinedSides(env.db, s);
+      const how = [
+        after ? `starts on the end of ${after.code}` : 'starts with a cut',
+        before ? `ends on the start of ${before.code}` : 'ends with a cut',
+      ].join(' and ');
+      const notes = [after && s.join?.note, before?.join?.note].filter(Boolean).join(' ');
       return {
-        result: s.join
-          ? `${s.join.note} The place picture can come off the shot that is rendered second, and its prompt has to be written again now if it had one.`
-          : `${s.code} starts on a new view.`,
-        label: s.join ? `Joined ${s.code} to the shot before` : `${s.code} starts with a cut`,
+        result: `${s.code} ${how}.${notes ? ` ${notes} Its place picture can come off, and its prompt has to be written again now if it had one.` : ''}`,
+        label: `${s.code} ${how}`,
       };
     },
   }),

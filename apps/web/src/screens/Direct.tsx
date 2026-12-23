@@ -21,6 +21,7 @@ import { useCurrent } from '../state';
 import { ChatResizer } from '../components/ChatResizer';
 import { Markdown } from '../components/Markdown';
 import { AddShotDialog } from '../components/AddShotDialog';
+import { JoinMark } from '../components/JoinMark';
 import { ShotJoins } from '../components/ShotJoins';
 import { DeleteShotDialog } from '../components/DeleteShotDialog';
 import { PromptSections } from '../components/PromptSections';
@@ -1116,7 +1117,7 @@ function ShotPane({
           />
           <ErrorText error={save.error} />
         </div>
-        <ShotJoins shots={detail.shots} shot={shot} />
+        <ShotJoins shots={detail.shots} shot={shot} onPick={onPick} />
         <Staging shot={shot} />
       </div>
 
@@ -1288,6 +1289,7 @@ function Strip({
           <span className="text-[13px] text-muted">
             {detail.shots.length} {detail.shots.length === 1 ? 'shot' : 'shots'}, {runtime(total)},{' '}
             {rendered} rendered. Outlined frames are planned, filled ones are rendered.
+            {detail.shots.some((s) => s.join) && ' Linked frames play as one take.'}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -1325,15 +1327,7 @@ function Strip({
                   style={{ width: `${Math.max(36, s.duration_s * 9)}px` }}
                   className="relative flex flex-none flex-col gap-1.5 text-left"
                 >
-                  {s.join && (
-                    <span
-                      aria-hidden="true"
-                      title="One take with the shot before"
-                      className="absolute top-4.5 left-1 text-sm text-accent"
-                    >
-                      ↔
-                    </span>
-                  )}
+                  <JoinMark join={s.join} className="absolute top-[23px] -left-3 z-1 w-5" />
                   <span
                     className={`block h-14 w-full rounded ${s.status === 'succeeded' ? 'bg-accent/60' : s.status === 'queued' || s.status === 'running' ? 'bg-accent/25' : 'border border-muted/50'} ${s.id === current ? 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]' : ''}`}
                   />

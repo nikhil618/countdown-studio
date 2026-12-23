@@ -84,7 +84,7 @@ export async function projectRoutes(app: FastifyInstance, opts: { db: Db }) {
   });
 
   app.put('/shots/:id/join', async (req) =>
-    setJoin(db, parse(Id, req.params).id, parse(SetJoinBody, req.body).kind),
+    setJoin(db, parse(Id, req.params).id, parse(SetJoinBody, req.body)),
   );
 
   app.put('/shots/:id/materials', async (req) =>
