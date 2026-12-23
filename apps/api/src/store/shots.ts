@@ -81,7 +81,15 @@ export function shotDtos(db: Db, projectId: string): Shot[] {
   );
 }
 
-type RefRow = { ref: typeof shotRefs.$inferSelect; asset: typeof assets.$inferSelect };
+type RefRow = {
+  ref: typeof shotRefs.$inferSelect;
+  asset: typeof assets.$inferSelect;
+  pin: typeof projectAssets.$inferSelect | null;
+};
+
+/** What a project calls an asset: its own name for it, or the library's. */
+export const nameIn = (pin: { names: string[] } | null, asset: { name: string }) =>
+  pin?.names[0] ?? asset.name;
 
 const fitPrompt = (r: ShotRow, frameShape: string, refs: RefRow[]) =>
   repairPrompt(r.promptSections ?? null, {
@@ -89,17 +97,27 @@ const fitPrompt = (r: ShotRow, frameShape: string, refs: RefRow[]) =>
     frame_shape: frameShape,
     pictures: refs
       .filter((x) => x.ref.role === 'picture')
-      .map((x) => ({ name: x.asset.name, kind: x.asset.kind, exact_words: x.asset.exactWords })),
-    voices: refs.filter((x) => x.ref.role === 'voice').map((x) => ({ name: x.asset.name })),
+      .map((x) => ({
+        name: nameIn(x.pin, x.asset),
+        kind: x.asset.kind,
+        exact_words: x.asset.exactWords,
+      })),
+    voices: refs
+      .filter((x) => x.ref.role === 'voice')
+      .map((x) => ({ name: nameIn(x.pin, x.asset) })),
   });
 
 /** What was put right in a shot's saved prompt to make it fit, for the issue log. */
 export function promptRepairs(db: Db, id: string): PromptRepair[] {
   const r = shotRow(db, id);
   const refs = db
-    .select({ ref: shotRefs, asset: assets })
+    .select({ ref: shotRefs, asset: assets, pin: projectAssets })
     .from(shotRefs)
     .innerJoin(assets, eq(assets.id, shotRefs.assetId))
+    .leftJoin(
+      projectAssets,
+      and(eq(projectAssets.assetId, shotRefs.assetId), eq(projectAssets.projectId, r.projectId)),
+    )
     .where(eq(shotRefs.shotId, id))
     .orderBy(asc(shotRefs.position))
     .all();
@@ -133,7 +151,7 @@ function toDto(
     refs: refs.map((x) => ({
       asset_id: x.asset.id,
       role: x.ref.role as 'picture' | 'voice',
-      name: x.asset.name,
+      name: nameIn(x.pin, x.asset),
       kind: x.asset.kind as AssetKind,
       version: x.version.version,
       url: fileUrl(x.version.sha256),

@@ -166,6 +166,9 @@ export const api = {
     call('DELETE', `/api/projects/${id}`, null, { confirmation }),
   pinAsset: (projectId: string, assetId: string, version?: number) =>
     call('PUT', `/api/projects/${projectId}/assets/${assetId}`, z.array(ProjectAsset), { version }),
+  /** Brings a library asset into the project under the name the project uses for it. */
+  useAssetAs: (projectId: string, assetId: string, name?: string) =>
+    call('PUT', `/api/projects/${projectId}/assets/${assetId}`, z.array(ProjectAsset), { name }),
   unpinAsset: (projectId: string, assetId: string) =>
     call('DELETE', `/api/projects/${projectId}/assets/${assetId}`, z.array(ProjectAsset)),
 

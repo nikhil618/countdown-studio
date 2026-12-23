@@ -103,7 +103,10 @@ export type FrameShape = z.infer<typeof FrameShape>;
 export const ProjectAsset = z.object({
   asset_id: z.string(),
   kind: AssetKind,
+  /** What this project calls it. The library can have it under another name. */
   name: z.string(),
+  /** Its other names: the library's, and any this project also uses for it. */
+  also: z.array(z.string()).default([]),
   /** Version this project pins. */
   version: z.number().int().positive(),
   /** Newest version in the library; differs from `version` when the library has moved on. */
@@ -111,6 +114,20 @@ export const ProjectAsset = z.object({
   url: z.string(),
 });
 export type ProjectAsset = z.infer<typeof ProjectAsset>;
+
+const plainName = (s: string) => s.trim().toLowerCase();
+
+/** The project's asset that goes by this name, whatever the library calls it. */
+export function assetNamed<T extends Pick<ProjectAsset, 'name' | 'also'>>(
+  assets: T[],
+  name: string,
+): T | undefined {
+  const want = plainName(name);
+  return (
+    assets.find((a) => plainName(a.name) === want) ??
+    assets.find((a) => a.also.some((x) => plainName(x) === want))
+  );
+}
 
 export const Project = z.object({
   id: z.string(),
@@ -146,7 +163,11 @@ export type PatchProjectBody = z.infer<typeof PatchProjectBody>;
 
 export const DeleteProjectBody = z.object({ confirmation: z.string() });
 
-export const PinAssetBody = z.object({ version: z.number().int().positive().optional() });
+export const PinAssetBody = z.object({
+  version: z.number().int().positive().optional(),
+  /** What the project calls it, when that isn't its library name. */
+  name: z.string().trim().min(1).max(200).optional(),
+});
 
 // ---------- Shots ----------
 

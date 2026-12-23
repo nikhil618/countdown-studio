@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import {
+  assetNamed,
   joinPromptSections,
   modelLabel,
   modelsFor,
@@ -12,6 +13,7 @@ import {
   type AssetNeed,
   type Attachment,
   type ChatTurn,
+  type ProjectAsset,
   type ProjectDetail,
   type Proposal,
   type Shot,
@@ -26,6 +28,7 @@ import { JoinTimeline, type Playing } from '../components/JoinTimeline';
 import { RenderPlan, RenderProgress } from '../components/RenderProgress';
 import { ShotSeams, Sweep } from '../components/ShotSeams';
 import { DeleteShotDialog } from '../components/DeleteShotDialog';
+import { UseFromLibrary } from '../components/UseFromLibrary';
 import { PromptSections } from '../components/PromptSections';
 import { DebugPrompts } from '../components/DebugPrompts';
 import {
@@ -159,10 +162,7 @@ function Chat({
   const [modelOpen, setModelOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const chatWidth = useCurrent((s) => s.chatWidth);
-  const have = useMemo(
-    () => new Set(detail.assets.map((a) => a.name.trim().toLowerCase())),
-    [detail.assets],
-  );
+  const have = detail.assets;
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['chat', pid] });
@@ -272,7 +272,7 @@ function Chat({
   // A shot with no Picture refs has nothing to lock its look, and the Director's last
   // request may still be unbuilt: in both cases, building comes before writing the prompt.
   const unbuilt = neededAssets(history.data?.turns.at(-1)?.steps ?? []).some(
-    (n) => !have.has(n.name.trim().toLowerCase()),
+    (n) => !assetNamed(have, n.name),
   );
   const noRefs = !!shot && (unbuilt || !shot.refs.some((r) => r.role === 'picture'));
   const chips = !shot
@@ -536,7 +536,7 @@ function Turn({
   shots: Shot[];
   awaiting: Set<string>;
   live?: boolean;
-  have: Set<string>;
+  have: ProjectAsset[];
   debug?: boolean;
   onOpen?: (shotId: string) => void;
   onSend?: (text: string) => void;
@@ -569,7 +569,7 @@ function Turn({
         live && <p className="m-0 text-muted">Thinking…</p>
       )}
       {debug && !live && <DebugPrompts turnId={turn.turn_id} />}
-      {needs.length > 0 && <NeedsCard needs={needs} have={have} onSend={onSend} />}
+      {needs.length > 0 && <NeedsCard pid={pid} needs={needs} have={have} onSend={onSend} />}
       {turn.proposals.map((p) => (
         <ProposalCard
           key={p.id}
@@ -593,17 +593,29 @@ const KIND_LABEL: Record<AssetNeed['kind'], string> = {
   scene: 'Place',
 };
 
-/** What the Director asked to have built before it goes on, each a way into the builder. */
+/**
+ * What the Director asked to have built before it goes on. Each one opens the builder, or takes a
+ * picture the library already has, whatever it is called there.
+ */
 function NeedsCard({
+  pid,
   needs,
   have,
   onSend,
 }: {
+  pid: string;
   needs: AssetNeed[];
-  have: Set<string>;
+  have: ProjectAsset[];
   onSend?: (text: string) => void;
 }) {
-  const built = (n: AssetNeed) => have.has(n.name.trim().toLowerCase());
+  const [picking, setPicking] = useState<AssetNeed | null>(null);
+  const built = (n: AssetNeed) => assetNamed(have, n.name);
+  /** The other name of an asset that stands in for this one. */
+  const standIn = (n: AssetNeed) => {
+    const a = built(n);
+    const same = (x: string) => x.trim().toLowerCase() === n.name.trim().toLowerCase();
+    return a && [a.name, ...a.also].findLast((x) => !same(x));
+  };
   const left = needs.filter((n) => !built(n)).length;
   const shots = [...new Set(needs.flatMap((n) => n.shots))];
   return (
@@ -618,7 +630,7 @@ function NeedsCard({
       </div>
       <p className="m-0 text-[13px] text-muted">
         {left
-          ? 'These aren’t in the project yet. H3 needs them as Picture refs to keep them the same in every shot. Each button opens the builder with the Director’s description ready to send.'
+          ? 'These aren’t in the project yet. H3 needs them as Picture refs to keep them the same in every shot. Build opens the builder with the Director’s description ready to send. If the library already has it under any name, use that.'
           : 'They’re in the project now, so the Director can use them as refs.'}
       </p>
       <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
@@ -633,19 +645,32 @@ function NeedsCard({
                 </span>
               </span>
               {built(n) ? (
-                <span className="shrink-0 text-[13px] text-accent">✓ Built</span>
-              ) : (
-                <Link
-                  to="/library/build"
-                  search={{ kind: n.kind, name: n.name, about: n.description, from: 'direct' }}
-                  className={`${btnQuiet} min-h-9 shrink-0`}
-                >
-                  Build {n.name}
-                </Link>
-              )}
+                <span className="shrink-0 text-[13px] text-accent">
+                  {standIn(n) ? `✓ Using ${standIn(n)}` : '✓ Built'}
+                </span>
+              ) : null}
             </div>
-            {n.description && !built(n) && (
-              <p className="m-0 text-[13px] text-muted">{n.description}</p>
+            {!built(n) && (
+              <>
+                {n.description && <p className="m-0 text-[13px] text-muted">{n.description}</p>}
+                <div className="flex flex-wrap gap-2 pb-1">
+                  <Link
+                    to="/library/build"
+                    search={{ kind: n.kind, name: n.name, about: n.description, from: 'direct' }}
+                    className={`${btnQuiet} min-h-9`}
+                  >
+                    Build {n.name}
+                  </Link>
+                  <button
+                    type="button"
+                    aria-label={`Use one from the library for ${n.name}`}
+                    onClick={() => setPicking(n)}
+                    className={`${btnLink} min-h-9`}
+                  >
+                    Use one from the library
+                  </button>
+                </div>
+              </>
             )}
           </li>
         ))}
@@ -664,6 +689,15 @@ function NeedsCard({
             Pick refs and write the prompt
           </button>
         </div>
+      )}
+      {picking && (
+        <UseFromLibrary
+          projectId={pid}
+          kind={picking.kind}
+          name={picking.name}
+          about={picking.description}
+          onClose={() => setPicking(null)}
+        />
       )}
     </div>
   );

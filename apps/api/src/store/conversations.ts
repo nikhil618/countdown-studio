@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import {
   ACTIVE_JOB_STATUSES,
   ON_POD_STATUSES,
+  assetNamed,
   neededAssets,
   type AssetBuild,
   type Conversation,
@@ -11,12 +12,10 @@ import {
 import type { Db } from '../db/index.js';
 import {
   assetBuilds,
-  assets,
   chatMessages,
   conversationMarks,
   jobs,
   llmDebug,
-  projectAssets,
   projects,
   proposals,
   shots,
@@ -25,6 +24,7 @@ import { badRequest, conflict, now } from '../lib/http.js';
 import { buildBusy, buildDto } from '../llm/builder.js';
 import { chatHistory, isRunning } from '../llm/director.js';
 import { shotCodes } from './codes.js';
+import { projectAssetList } from './projects.js';
 
 type Mark = typeof conversationMarks.$inferSelect;
 
@@ -144,15 +144,7 @@ function directorConversations(db: Db, projectId: string): Conversation[] {
     .where(eq(chatMessages.projectId, projectId))
     .all();
   if (!used.length) return [];
-  const have = new Set(
-    db
-      .select({ name: assets.name })
-      .from(projectAssets)
-      .innerJoin(assets, eq(assets.id, projectAssets.assetId))
-      .where(eq(projectAssets.projectId, projectId))
-      .all()
-      .map((a) => a.name.trim().toLowerCase()),
-  );
+  const have = projectAssetList(db, projectId);
   const titles = new Map(
     db
       .select({ id: shots.id, title: shots.title })
@@ -172,7 +164,7 @@ function directorConversations(db: Db, projectId: string): Conversation[] {
     const history = chatHistory(db, projectId, chat);
     const last = history.turns.at(-1);
     if (!last) return [];
-    const unbuilt = neededAssets(last.steps).filter((n) => !have.has(n.name.trim().toLowerCase()));
+    const unbuilt = neededAssets(last.steps).filter((n) => !assetNamed(have, n.name));
     const proposals = history.turns
       .flatMap((t) => t.proposals)
       .filter((p) => p.status === 'pending');

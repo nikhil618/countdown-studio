@@ -15,10 +15,13 @@ afterEach(() => {
 
 /** Chat addresses asked for, with their query. */
 let asked: string[] = [];
+/** What the library holds. */
+let library: unknown[] = [];
 /** Request bodies sent. */
 let bodies: string[] = [];
 afterEach(() => {
   asked = [];
+  library = [];
   bodies = [];
 });
 
@@ -111,7 +114,14 @@ function mount(hist: unknown = history, film?: unknown, project = detail, view?:
         project = { ...project, shots: project.shots.filter((s) => !path.endsWith(s.id)) };
         return new Response(null, { status: 204 });
       }
+      if (init?.method === 'PUT' && path.includes('/assets/')) {
+        const a = { asset_id: 'ast_c', kind: 'character', name: 'Hunter creature' };
+        const used = { ...a, also: ['The creature'], version: 1, latest_version: 1, url: '/x' };
+        project = { ...project, assets: [used] as never };
+        return Response.json(project.assets);
+      }
       const routes: Record<string, unknown> = {
+        '/api/library': library,
         '/api/health': {
           ok: true,
           service: 's',
@@ -408,6 +418,39 @@ describe('Direct screen', () => {
     expect(await screen.findByText('1 of 1 to build')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: /^Build grate/i })).toHaveLength(1);
     expect(screen.getByText('Later words')).toBeInTheDocument();
+  });
+
+  it('uses a library asset under another name instead of building it', async () => {
+    const need = {
+      name: 'Hunter creature',
+      kind: 'character',
+      description: 'Long grey arm, hooked claws',
+      shots: ['S1-C1'],
+    };
+    const asset = (id: string, name: string) => ({
+      ...{ id, kind: 'character', name, notes: '', exact_words: '', tags: [] },
+      ...{ current_version: 1, created_at: t, updated_at: t, projects: [], used_by: [] },
+      latest: {
+        ...{ version: 1, sha256: id, filename: 'a.png', mime: 'image/png', bytes: 1 },
+        ...{ url: `/api/files/${id}`, created_at: t, views: [] },
+      },
+    });
+    library = [asset('ast_kai', 'Kai'), asset('ast_c', 'The creature')];
+    const steps = [{ tool: 'request_assets', label: 'x', ok: true, needs: [need] }];
+    const calls = mount({ ...history, turns: [{ ...history.turns[0]!, proposals: [], steps }] });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use one from the library for Hunter creature' }),
+    );
+    // The likeliest one comes first.
+    const options = await screen.findAllByRole('radio');
+    expect(options[0]!.closest('label')).toHaveTextContent('The creature');
+    fireEvent.click(options[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Use The creature' }));
+    expect(await screen.findByText('✓ Using The creature')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Build Hunter creature' })).toBeNull();
+    expect(calls).toContain('PUT /api/projects/prj_1/assets/ast_c');
+    expect(bodies).toContain(JSON.stringify({ name: 'Hunter creature' }));
   });
 
   it('renders Markdown and turns missing assets into build buttons', async () => {

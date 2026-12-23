@@ -283,6 +283,10 @@ pods with the default workflow for that purpose, then the views H3 needs (front,
 and so on). Accept the views, check the exact words every prompt will use, and save it to the
 library. Set a default **Character**, **Scene** and **Prop** workflow in Settings first.
 
+When the Director asks for something the library already has under another name, choose **Use one
+from the library** on its card or in the builder. The project then calls that asset by the new
+name; the library and other projects keep the old one.
+
 Characters come with two built-in workflows, set as defaults when the studio starts:
 
 - **Character look (Qwen-Image 2512)** makes the four options from the builder's prompt as
