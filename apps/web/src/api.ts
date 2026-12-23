@@ -8,6 +8,7 @@ import {
   SystemInfo,
   SystemSettings,
   type PatchSystemSettings,
+  type AcceptProposalBody,
   Batch,
   Costs,
   Preflight,
@@ -347,12 +348,17 @@ export const api = {
       z.object({ compacted: z.number() }),
       {},
     ),
-  decideProposal: (projectId: string, id: string, accept: boolean) =>
+  decideProposal: (
+    projectId: string,
+    id: string,
+    accept: boolean,
+    edits: AcceptProposalBody = {},
+  ) =>
     call(
       'POST',
       `/api/projects/${projectId}/chat/proposals/${id}/${accept ? 'accept' : 'decline'}`,
       z.object({ proposal: Proposal, shot: Shot.nullable() }),
-      {},
+      edits,
     ),
 
   builds: (projectId?: string, assetId?: string) => {

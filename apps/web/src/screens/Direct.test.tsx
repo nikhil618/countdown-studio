@@ -15,7 +15,12 @@ afterEach(() => {
 
 /** Chat addresses asked for, with their query. */
 let asked: string[] = [];
-afterEach(() => (asked = []));
+/** Request bodies sent. */
+let bodies: string[] = [];
+afterEach(() => {
+  asked = [];
+  bodies = [];
+});
 
 const t = '2026-12-18T00:00:00Z';
 const shot = {
@@ -100,6 +105,7 @@ function mount(hist: unknown = history, film?: unknown, project = detail) {
       const path = url.split('?')[0]!;
       calls.push(`${init?.method ?? 'GET'} ${path}`);
       if (path.includes('/chat/')) asked.push(url);
+      if (typeof init?.body === 'string') bodies.push(init.body);
       if (init?.method === 'DELETE') {
         project = { ...project, shots: project.shots.filter((s) => !path.endsWith(s.id)) };
         return new Response(null, { status: 204 });
@@ -118,6 +124,7 @@ function mount(hist: unknown = history, film?: unknown, project = detail) {
         '/api/projects/prj_1/chat/fresh': { cleared: 1 },
         '/api/director/model': llm,
         '/api/shots/shot_1/takes': [],
+        '/api/shots/shot_1': project.shots[0],
         '/api/projects/prj_1/chat/proposals/prop_1/accept': {
           proposal: { ...proposal, status: 'accepted' },
           shot: { ...shot, description: 'Two red eyes follow Kai home.', revision: 2 },
@@ -157,49 +164,89 @@ describe('Direct screen', () => {
     );
   });
 
-  it('offers to render an accepted suggestion only once the shot has a prompt', async () => {
-    const accepted = {
-      ...history,
-      turns: [{ ...history.turns[0]!, proposals: [{ ...proposal, status: 'accepted' }] }],
-    };
-    const calls = mount(accepted);
+  const refs = {
+    ...proposal,
+    kind: 'set_refs',
+    before: { pictures: [], voices: [] },
+    after: { pictures: ['Grate'], voices: [] },
+    status: 'accepted',
+  };
+  const talk = (proposals: unknown[]) => ({
+    ...history,
+    turns: [{ ...history.turns[0]!, proposals }],
+  });
+  const withPrompt = (action: string) =>
+    ({ ...detail, shots: [{ ...shot, prompt_sections: { action } }] }) as unknown as typeof detail;
+
+  it('asks for a prompt before it offers to render', async () => {
+    const calls = mount(talk([refs]));
     fireEvent.click(await screen.findByRole('button', { name: 'Write the prompt' }));
     await waitFor(() => expect(calls.some((c) => /^POST .*\/chat/.test(c))).toBe(true));
     expect(screen.queryByRole('button', { name: 'Render S1-C1' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Render this shot' })).toBeDisabled();
     expect(calls.some((c) => c.endsWith('/submit'))).toBe(false);
-
-    cleanup();
-    const written = { ...shot, prompt_sections: { action: 'Kai runs.' } };
-    mount(accepted, undefined, { ...detail, shots: [written] } as unknown as typeof detail);
-    expect(await screen.findByRole('button', { name: 'Render S1-C1' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Render this shot' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Write the prompt' })).toBeNull();
   });
 
-  it('shows a first prompt in full and waits for approval before offering a render', async () => {
+  it('shows a suggested prompt in full and accepts it with edits', async () => {
     const long = `${'Rain falls. '.repeat(80)}The end.`;
-    const refs = {
-      ...proposal,
-      kind: 'set_refs',
-      before: { pictures: [], voices: [] },
-      after: { pictures: ['Grate'], voices: [] },
-      status: 'accepted',
-    };
     const prompt = {
       ...proposal,
-      id: 'prop_2',
       kind: 'set_prompt',
       before: { prompt_sections: null },
-      after: { prompt_sections: { action: long } },
+      after: { prompt_sections: { identity: '<Subject 1> is a grate.', action: long } },
     };
-    mount({ ...history, turns: [{ ...history.turns[0]!, proposals: [refs, prompt] }] });
+    mount(talk([{ ...refs, id: 'prop_0' }, prompt]));
     expect(await screen.findByText(long)).toBeInTheDocument();
     expect(
       screen.getByText('Accept the suggested prompt for S1-C1 to render it.'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Write the prompt' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Render S1-C1' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    // The studio writes the identity from the library, so it stays as text.
+    expect(screen.queryByRole('textbox', { name: 'IDENTITY' })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'ACTION' }), {
+      target: { value: 'Heavy rain.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Accept with my edits' }));
+    await waitFor(() =>
+      expect(bodies).toContain(
+        JSON.stringify({
+          prompt_sections: { identity: '<Subject 1> is a grate.', action: 'Heavy rain.' },
+        }),
+      ),
+    );
+  });
+
+  it('shows the saved prompt above Render, and saves edits to it', async () => {
+    // A prompt saved before suggestions existed: only the refs card is in the chat.
+    const calls = mount(talk([refs]), undefined, withPrompt('Kai runs.'));
+    expect(await screen.findByText('Kai runs.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Render S1-C1' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.queryByRole('button', { name: 'Render S1-C1' })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'ACTION' }), {
+      target: { value: 'Kai sprints.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save prompt' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Render S1-C1' }));
+    await waitFor(() => expect(calls).toContain('POST /api/shots/shot_1/submit'));
+    expect(calls).toContain('PATCH /api/shots/shot_1');
+    expect(bodies).toContain(
+      JSON.stringify({ expected_revision: 1, prompt_sections: { action: 'Kai sprints.' } }),
+    );
+  });
+
+  it('sends Whole film to the shot’s chat to read the prompt before rendering', async () => {
+    mount(talk([]), talk([refs]), withPrompt('Kai runs.'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Whole film' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Read the prompt and render S1-C1' }),
+    );
+    expect(await screen.findByRole('button', { name: 'Render S1-C1' })).toBeInTheDocument();
+    expect(screen.getByText('Kai runs.')).toBeInTheDocument();
   });
 
   it('shows one build button when two steps asked for the same place', async () => {

@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
   AcceptLookBody,
+  AcceptProposalBody,
   BuildMessageBody,
   CreateBuildBody,
   PatchBuildBody,
@@ -238,7 +239,7 @@ export async function llmRoutes(
   app.post('/projects/:id/chat/fresh', async (req) => startFresh(db, ...idleChat(req)));
   app.post('/projects/:id/chat/proposals/:pid/accept', async (req) => {
     const p = parse(ProposalId, req.params);
-    return acceptProposal(db, p.id, p.pid);
+    return acceptProposal(db, p.id, p.pid, parse(AcceptProposalBody, req.body ?? {}));
   });
   app.post('/projects/:id/chat/proposals/:pid/decline', async (req) => {
     const p = parse(ProposalId, req.params);

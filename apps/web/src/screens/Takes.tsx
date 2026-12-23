@@ -15,6 +15,7 @@ import { ApiError, api } from '../api';
 import { useCurrent } from '../state';
 import { DeleteTakesDialog } from '../components/DeleteTakesDialog';
 import { ClipFlag, ClipReport } from '../components/ClipCheck';
+import { PromptSections } from '../components/PromptSections';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono } from '../components/ui';
 
 export function TakesScreen() {
@@ -404,31 +405,7 @@ function PromptBox({
         </div>
       </div>
       <div className="flex max-h-[480px] flex-col gap-4 overflow-y-auto rounded-lg bg-[#232532] px-4.5 py-4">
-        {list.map((s) => (
-          <div key={s.key} className="flex flex-col gap-1">
-            <h3 className={`m-0 text-[13px] font-medium text-accent ${mono}`}>
-              [{s.header}]
-              {'by' in s && s.by === 'studio' && (
-                <span className="ml-2 font-sans font-normal text-faint">
-                  from the shot’s refs and the library
-                </span>
-              )}
-            </h3>
-            {edit ? (
-              <textarea
-                aria-label={s.header}
-                value={edit[s.key] ?? ''}
-                onChange={(e) => setEdit({ ...edit, [s.key]: e.target.value })}
-                rows={Math.min(12, Math.max(2, (edit[s.key] ?? '').split('\n').length + 1))}
-                className="w-full resize-y rounded-md border border-[#75798c] bg-ground p-2.5 text-sm leading-relaxed text-ink"
-              />
-            ) : (
-              <p className="m-0 text-sm leading-relaxed whitespace-pre-wrap">
-                {sections[s.key] || <span className="text-faint">Empty</span>}
-              </p>
-            )}
-          </div>
-        ))}
+        <PromptSections sections={sections} onEdit={edit ? setEdit : undefined} />
       </div>
       {replacing && (
         <p role="status" className="m-0 text-sm text-warn">
