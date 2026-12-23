@@ -125,6 +125,11 @@ export const PromptInfo = z.object({
   /** 0 = the built-in. */
   active_version: z.number().int(),
   active_text: z.string(),
+  /**
+   * Whether the built-in has changed since the custom version in use was saved or last kept.
+   * 'unknown': it was saved before the studio kept track.
+   */
+  builtin_change: z.enum(['none', 'changed', 'unknown']),
   /** Set when a project overrides the global choice. */
   project_override: z.boolean(),
   versions: z.array(PromptVersion),

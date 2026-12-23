@@ -16,6 +16,7 @@ import {
 } from '@studio/shared';
 import { STUDIO_NODES, wireTakes } from '../src/comfy/joins.js';
 import { jobs } from '../src/db/schema.js';
+import { cutBrief } from '../src/llm/cutbrief.js';
 import { joinBrief } from '../src/llm/joinbrief.js';
 import { getLlmSettings } from '../src/llm/settings.js';
 import { writePromptSections } from '../src/llm/tools.js';
@@ -353,6 +354,33 @@ describe('joined takes in the film', () => {
     expect(brief.pictures).toHaveLength(2);
     expect(brief.text).toContain('It carries on from S1-C1, One: One happens.');
     expect(await joinBrief(s.db, { ...two, join: null })).toBeUndefined();
+  });
+
+  it('tells the prompt writer what is on the other side of a cut', async () => {
+    s = await filmApp(['One', 'Two', 'Three'], 5);
+    app = s.app;
+    const at = (i: number) => getShot(s.db, s.shots[i]!.id);
+    await s.inject('PATCH', `/shots/${at(0).id}`, {
+      expected_revision: at(0).revision,
+      prompt_sections: { description: '[Shot 1] <Subject 7> holds the bag in his left hand.' },
+    });
+    const brief = cutBrief(s.db, at(1))!;
+    expect(brief).toContain('Just before the cut into S1-C2: S1-C1, One: One happens.');
+    // Its tags mean nothing in this shot.
+    expect(brief).toContain('the subject holds the bag in his left hand.');
+    expect(brief).toContain('Just after the cut out of S1-C2: S1-C3, Three');
+    expect(cutBrief(s.db, at(0))).not.toContain('Just before');
+
+    // A shot in one take with this one is told apart, with its frames.
+    await s.inject('PUT', `/shots/${at(1).id}/join`, { start: true });
+    expect(cutBrief(s.db, at(1))).not.toContain('S1-C1, One');
+    expect(cutBrief(s.db, at(1))).toContain('S1-C3, Three');
+
+    const words = { summary: '', retention: '', description: '', soundscape: '', music: '' };
+    const fake = fakeLlm(() => ({ content: [{ type: 'text', text: JSON.stringify(words) }] }));
+    const call = { db: s.db, llm: () => fake.client, settings: getLlmSettings(s.db) };
+    await writePromptSections({ db: s.db, projectId: s.project.id, call }, at(2), '');
+    expect(JSON.stringify(fake.requests[0]!.messages)).toContain('S1-C2, Two');
   });
 
   it('rewrites a prompt made for a cut instead of keeping its opening view', async () => {

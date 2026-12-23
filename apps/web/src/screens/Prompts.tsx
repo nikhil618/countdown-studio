@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearch } from '@tanstack/react-router';
 import type { PromptInfo, PromptPurpose } from '@studio/shared';
 import { api } from '../api';
+import { lineDiff } from '../linediff';
 import { useCurrent } from '../state';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, mono, select } from '../components/ui';
 
@@ -53,6 +54,9 @@ export function PromptsScreen() {
               {p.active_version === 0 ? 'Built-in' : `v${p.active_version}`}
               {p.project_override ? ', this project only' : ''}
             </span>
+            {p.builtin_change !== 'none' && (
+              <span className="text-[12px] text-warn">Compare with the built-in</span>
+            )}
           </button>
         ))}
       </nav>
@@ -92,11 +96,14 @@ function Editor({
   const nextVersion = Math.max(0, ...info.versions.map((v) => v.version)) + 1;
   const usesShot = info.variables.some((v) => v.name.startsWith('shot.'));
 
-  const done = (p: PromptInfo) => {
+  const store = (p: PromptInfo) => {
     qc.setQueryData<PromptInfo[]>(['prompts', projectId ?? ''], (old) =>
       old?.map((o) => (o.purpose === p.purpose ? p : o)),
     );
     void qc.invalidateQueries({ queryKey: ['prompts'] });
+  };
+  const done = (p: PromptInfo) => {
+    store(p);
     setText(p.active_text);
   };
   const save = useMutation({
@@ -155,6 +162,16 @@ function Editor({
         <h2 className="m-0 text-xl font-medium">{info.name}</h2>
         <p className="m-0 text-sm text-muted">{info.when}</p>
       </header>
+
+      {info.builtin_change !== 'none' && (
+        <BehindBuiltin
+          key={info.active_version}
+          info={info}
+          projectId={info.project_override ? projectId : undefined}
+          onKept={store}
+          onSwitched={done}
+        />
+      )}
 
       <div className="flex flex-wrap gap-x-8 gap-y-5">
         <section aria-label="Edit" className="flex min-w-0 flex-[1_1_420px] flex-col gap-3">
@@ -329,5 +346,95 @@ function Editor({
         </ul>
       </section>
     </div>
+  );
+}
+
+/** Says that a custom prompt may lack what the built-in has gained, and shows the two together. */
+function BehindBuiltin({
+  info,
+  projectId,
+  onKept,
+  onSwitched,
+}: {
+  info: PromptInfo;
+  /** Set when the version in use is the project's own. */
+  projectId?: string;
+  onKept: (p: PromptInfo) => void;
+  onSwitched: (p: PromptInfo) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const mine = `v${info.active_version}`;
+  const saved = info.versions.find((v) => v.version === info.active_version)?.created_at;
+  const keep = useMutation({
+    mutationFn: () => api.keepPrompt(info.purpose, projectId),
+    onSuccess: onKept,
+  });
+  const use = useMutation({
+    mutationFn: () => api.activatePrompt(info.purpose, 0, projectId),
+    onSuccess: onSwitched,
+  });
+  const rows = useMemo(
+    () => (open ? lineDiff(info.active_text, info.builtin) : []),
+    [open, info.active_text, info.builtin],
+  );
+  const busy = keep.isPending || use.isPending;
+  const cell = 'min-w-0 px-3 py-1 whitespace-pre-wrap [overflow-wrap:anywhere]';
+
+  return (
+    <section
+      aria-label="Newer built-in"
+      className="flex flex-col gap-3 rounded-lg border border-warn/50 bg-warn/5 p-4"
+    >
+      <p className="m-0 text-sm text-ink">
+        {info.builtin_change === 'changed'
+          ? `The built-in prompt has changed since you saved ${mine}, and ${mine} doesn’t have those changes.`
+          : `You saved ${mine}${saved ? ` on ${new Date(saved).toLocaleDateString()}` : ''}, before the studio kept track of changes to the built-in. It may be missing newer rules.`}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className={btnQuiet}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Hide the comparison' : 'Compare them'}
+        </button>
+        <button type="button" className={btnQuiet} disabled={busy} onClick={() => use.mutate()}>
+          Use the built-in
+        </button>
+        <button type="button" className={btnLink} disabled={busy} onClick={() => keep.mutate()}>
+          Keep {mine}
+        </button>
+        <ErrorText error={keep.error ?? use.error} />
+      </div>
+      {open && (
+        <div className="max-h-[480px] overflow-auto rounded-lg border border-line bg-ground">
+          <table className={`w-full table-fixed border-collapse text-left ${mono}`}>
+            <thead className="sticky top-0 bg-ground text-muted">
+              <tr>
+                <th className="w-1/2 border-b border-line px-3 py-2 font-medium">Yours, {mine}</th>
+                <th className="w-1/2 border-b border-l border-line px-3 py-2 font-medium">
+                  Built-in now
+                </th>
+              </tr>
+            </thead>
+            <tbody className="align-top leading-relaxed">
+              {rows.map((r, i) => (
+                <tr key={i} className={r.same ? 'text-faint' : 'text-ink'}>
+                  <td className={`${cell} ${!r.same && r.mine ? 'bg-warn/10' : ''}`}>
+                    {r.mine || '\u00a0'}
+                  </td>
+                  <td
+                    className={`${cell} border-l border-line ${!r.same && r.theirs ? 'bg-accent/15' : ''}`}
+                  >
+                    {r.theirs || '\u00a0'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }

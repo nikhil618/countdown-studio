@@ -1,7 +1,14 @@
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type Anthropic from '@anthropic-ai/sdk';
 import { PromptInfo, ProjectDetail, Shot } from '@studio/shared';
+import { promptVersions } from '../src/db/schema.js';
+import { openDb } from '../src/db/index.js';
+import { keepPrompt, listPrompts, savePrompt, setBuiltinPromptsDir } from '../src/store/prompts.js';
 import { makeApp } from './helpers.js';
 
 let app: FastifyInstance;
@@ -113,5 +120,39 @@ describe('cloud model', () => {
     const t = (await inject('POST', '/api/director/model/test')).json();
     expect(t.ok).toBe(true);
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('custom prompts and the built-in', () => {
+  it('says when the built-in moved on, until the version is kept', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'prompts-'));
+    const builtin = (text: string) => writeFile(path.join(dir, 'compaction.md'), text);
+    const db = openDb(path.join(dir, 'studio.db'));
+    const change = () => listPrompts(db).find((p) => p.purpose === 'compaction')!.builtin_change;
+    setBuiltinPromptsDir(dir);
+    await builtin('One.');
+    expect(change()).toBe('none');
+    savePrompt(db, 'compaction', 'Mine.');
+    expect(change()).toBe('none');
+
+    await builtin('One. Two.');
+    expect(change()).toBe('changed');
+    // Another edit of the same version is still behind.
+    savePrompt(db, 'compaction', 'Mine, edited.');
+    expect(change()).toBe('changed');
+    expect(keepPrompt(db, 'compaction').builtin_change).toBe('none');
+    await builtin('One. Two. Three.');
+    expect(change()).toBe('changed');
+
+    // Saved before the studio kept track.
+    db.update(promptVersions)
+      .set({ builtinHash: null })
+      .where(eq(promptVersions.purpose, 'compaction'))
+      .run();
+    expect(change()).toBe('unknown');
+    // The same words as the built-in are never behind it.
+    await builtin('Mine, edited.');
+    expect(change()).toBe('none');
+    db.$client.close();
   });
 });

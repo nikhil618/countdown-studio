@@ -23,6 +23,7 @@ import { projectPlaces } from '../store/places.js';
 import { joinedSides, setJoin, unpromptedJoins } from '../store/joins.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
+import { cutBrief } from './cutbrief.js';
 import { joinBrief } from './joinbrief.js';
 import { PlacesBusy, planShot } from './places.js';
 import { createProposal, savePrompt, type NewProposal } from './proposals.js';
@@ -187,12 +188,16 @@ export async function writePromptSections(
   const keep = joined
     ? 'Keep every other part word for word, unless it breaks the rules below for the shared frames.'
     : 'Keep every other part word for word.';
-  const ask =
+  const task =
     current && forCut
       ? `Write a new prompt for ${shot.code}. The old one below was written before this shot joined another in one take, so its views are wrong now. Take only what happens and the sounds from it, never its opening view, its framing or what it says of the place.\n\nNotes: ${notes}\n\nThe old prompt:\n${current}`
       : current
         ? `Change the prompt for ${shot.code} as the notes say. ${keep}\n\nNotes: ${notes}\n\nThe prompt now:\n${current}`
         : `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`;
+  const cuts = cutBrief(env.db, shot);
+  // A small change stays small: the neighbours only guide what the notes touch.
+  const only = current && !forCut ? ' Change nothing for their sake beyond the notes.' : '';
+  const ask = cuts ? `${task}\n\n${cuts}${only}` : task;
   type Content = Anthropic.Beta.Messages.BetaUserMessageParam['content'];
   let pictures = joined?.pictures ?? [];
   const opening = (): Content =>

@@ -10,6 +10,7 @@ import { jobs } from '../db/schema.js';
 import { attachmentBlock, attachmentStore } from '../lib/attachments.js';
 import { saveFrame } from '../render/ffmpeg.js';
 import { heldTakes, joinedSides } from '../store/joins.js';
+import { aboutShot } from './cutbrief.js';
 
 type Picture = ReturnType<typeof attachmentBlock>;
 
@@ -30,8 +31,6 @@ export async function joinBrief(
     // No take to look at yet: the neighbour's words have to do.
   }
   const pictures: Picture[] = [];
-  const about = (s: Shot) =>
-    `${s.code}, ${s.title}: ${s.description}${s.prompt_sections?.description ? `\nIts prompt says: ${s.prompt_sections.description}` : ''}`;
   const text = [
     'This shot is part of one unbroken camera take. These rules come before the usual ones for the opening frame.',
   ];
@@ -47,7 +46,7 @@ export async function joinBrief(
         )),
       );
     text.push(
-      `It carries on from ${about(after)}
+      `It carries on from ${aboutShot(db, after)}
 
 - Its first second is the end of ${after.code}, already filmed and locked. Open [Shot 1] on exactly that view: the same shot size, angle, lens, place in the frame and light${h ? ', as in the pictures' : ''}. Say how the camera was moving there and that it keeps moving the same way.
 - For the first two seconds only small things move, like rain, breath or cloth. Then this shot's own action begins, seen by the same camera.
@@ -68,7 +67,7 @@ export async function joinBrief(
         )),
       );
     text.push(
-      `It runs into ${about(before)}
+      `It runs into ${aboutShot(db, before)}
 
 - Its last second is the start of ${before.code}, already filmed and locked. End [Shot 1] on exactly that view: the same shot size, angle, lens, place in the frame, light and sounds${h ? ', as in the pictures' : ''}.
 - Bring everyone and the camera to those places by smooth, continuous movement, there at least a second before the end. This takes the place of the held pose at the end.

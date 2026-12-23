@@ -414,4 +414,8 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE project_assets ADD COLUMN names TEXT NOT NULL DEFAULT '[]';
   `,
+  // Which built-in text a saved prompt was last compared with. NULL: saved before this was kept.
+  `
+  ALTER TABLE prompt_versions ADD COLUMN builtin_hash TEXT;
+  `,
 ];
