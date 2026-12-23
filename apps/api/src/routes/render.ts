@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  DeleteTakesBody,
   CreatePodBody,
   CutBody,
   RedoBody,
@@ -42,6 +43,7 @@ import {
   setCut,
   listJobs,
   queueCounts,
+  deleteTakes,
   listTakes,
   patchJob,
   previewShot,
@@ -175,6 +177,9 @@ export async function renderRoutes(
     return reply.status(202).send(list);
   });
   app.get('/shots/:id/takes', async (req) => listTakes(db, parse(Id, req.params).id));
+  app.delete('/shots/:id/takes', async (req) =>
+    deleteTakes(db, parse(Id, req.params).id, parse(DeleteTakesBody, req.body).job_ids),
+  );
   app.get('/jobs', async (req) => {
     const q = parse(
       z.object({

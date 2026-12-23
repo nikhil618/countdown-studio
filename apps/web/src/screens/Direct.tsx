@@ -860,7 +860,7 @@ function ShotPane({
               onClick={() => setDeleting(true)}
               className={`${btnLink} text-warn!`}
             >
-              Delete
+              Delete shot
             </button>
           </div>
         </div>

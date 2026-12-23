@@ -307,6 +307,9 @@ export const api = {
   setMaterials: (id: string, body: ShotMaterialsBody) =>
     call('PUT', `/api/shots/${id}/materials`, Shot, body),
   takes: (shotId: string) => call('GET', `/api/shots/${shotId}/takes`, z.array(Job)),
+  /** Deletes finished takes for good; the shot stays. */
+  deleteTakes: (shotId: string, job_ids: string[]) =>
+    call('DELETE', `/api/shots/${shotId}/takes`, Shot, { job_ids }),
   assistShot: (id: string, request: string) =>
     call('POST', `/api/shots/${id}/assist`, z.object({ description: z.string() }), { request }),
   writePrompt: (id: string, notes = '') =>

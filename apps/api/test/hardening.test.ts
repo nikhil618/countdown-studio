@@ -195,6 +195,37 @@ describe('problems', () => {
     expect((await problems()).items).toHaveLength(0);
   });
 
+  it('deletes takes and keeps the shot, but not a render under way', async () => {
+    const { shot, project } = await setup();
+    const render = async () =>
+      Job.parse((await inject('POST', `/api/shots/${shot.id}/submit`, {})).json());
+    const remove = (...job_ids: string[]) =>
+      inject('DELETE', `/api/shots/${shot.id}/takes`, { job_ids });
+    const takes = async () =>
+      (await inject('GET', `/api/shots/${shot.id}/takes`)).json().map((j: Job) => j.id);
+    const one = await render();
+    for (let i = 0; i < 5; i++) await round();
+    const two = await render();
+    for (let i = 0; i < 5; i++) await round();
+    await inject('PUT', `/api/shots/${shot.id}/cut`, { job_id: one.id });
+
+    const kept = Shot.parse((await remove(one.id)).json());
+    expect(kept).toMatchObject({ status: 'succeeded', cut_job_id: null, revision: shot.revision });
+    expect(await takes()).toEqual([two.id]);
+
+    fake!.pollsToFinish = 1000;
+    const busy = await render();
+    for (let i = 0; i < 3; i++) await round();
+    // All or nothing: a render under way is not a take.
+    expect((await remove(two.id, busy.id)).statusCode).toBe(404);
+    expect(await takes()).toEqual([two.id]);
+    await inject('POST', `/api/jobs/${busy.id}/cancel`, {});
+
+    expect(Shot.parse((await remove(two.id)).json()).status).toBe('approved');
+    const left = ProjectDetail.parse((await inject('GET', `/api/projects/${project.id}`)).json());
+    expect(left.shots.map((s) => [s.id, s.title])).toEqual([[shot.id, 'Run']]);
+  });
+
   it('deletes a shot with its takes, waiting renders and problems, but not off a pod', async () => {
     const { shot, project } = await setup();
     const other = Shot.parse(

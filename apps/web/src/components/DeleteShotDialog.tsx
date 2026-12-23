@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import type { ProjectDetail, Shot } from '@studio/shared';
 import { api } from '../api';
 import { Modal } from './ProjectDialogs';
@@ -68,6 +69,15 @@ export function DeleteShotDialog({
       {renumbers(detail.shots, shot) && (
         <p className="m-0 text-[13px] text-muted">
           Shots after it get new numbers, so an old chat message may name a shot by its old one.
+        </p>
+      )}
+      {takes > 0 && (
+        <p className="m-0 text-[13px] text-muted">
+          To delete only a rendered video and keep the shot, go to{' '}
+          <Link to="/direct/$shotId/takes" params={{ shotId: shot.id }}>
+            Takes and prompt
+          </Link>
+          .
         </p>
       )}
       <ErrorText error={remove.error} />

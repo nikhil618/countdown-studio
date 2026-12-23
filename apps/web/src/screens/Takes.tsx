@@ -13,6 +13,7 @@ import {
 } from '@studio/shared';
 import { ApiError, api } from '../api';
 import { useCurrent } from '../state';
+import { DeleteTakesDialog } from '../components/DeleteTakesDialog';
 import { ClipFlag, ClipReport } from '../components/ClipCheck';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono } from '../components/ui';
 
@@ -65,14 +66,16 @@ function Takes({
   const [picked, setPicked] = useState<string[]>([]);
   /** Counts renders refused because the prompt no longer fits; each one asks for a new prompt. */
   const [refused, setRefused] = useState(0);
+  const [deleting, setDeleting] = useState<Job[] | null>(null);
   const list = takes.data ?? [];
-  const shown = (picked.length ? picked : list.slice(0, 2).map((t) => t.id))
+  const chosen = picked.filter((id) => list.some((t) => t.id === id));
+  const shown = (chosen.length ? chosen : list.slice(0, 2).map((t) => t.id))
     .map((id) => list.find((t) => t.id === id))
     .filter((t): t is Job => !!t);
   const n = (j: Job) => list.length - list.findIndex((t) => t.id === j.id);
   const toggle = (id: string) =>
     setPicked((p) => {
-      const cur = p.length ? p : shown.map((t) => t.id);
+      const cur = chosen.length ? p : shown.map((t) => t.id);
       return cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2);
     });
   const refresh = () => {
@@ -127,6 +130,7 @@ function Takes({
                 n={n(t)}
                 inCut={shot.cut_job_id === t.id}
                 onCut={refresh}
+                onDelete={() => setDeleting([t])}
               />
             ))}
           </div>
@@ -162,7 +166,28 @@ function Takes({
               );
             })}
           </div>
+          {list.length > 1 && (
+            <div>
+              <button
+                type="button"
+                className={`${btnLink} px-0! text-warn!`}
+                onClick={() => setDeleting(list)}
+              >
+                Delete all {list.length} takes
+              </button>
+            </div>
+          )}
         </>
+      )}
+      {deleting && (
+        <DeleteTakesDialog
+          shot={shot}
+          takes={deleting}
+          name={deleting.length === 1 ? `take ${n(deleting[0]!)}` : `all ${deleting.length} takes`}
+          renumbers={deleting.length === 1 && n(deleting[0]!) < list.length}
+          onDeleted={refresh}
+          onClose={() => setDeleting(null)}
+        />
       )}
 
       <div className="flex flex-wrap gap-6 border-t border-line pt-5">
@@ -184,11 +209,13 @@ function TakePane({
   n,
   inCut,
   onCut,
+  onDelete,
 }: {
   take: Job;
   n: number;
   inCut: boolean;
   onCut: () => void;
+  onDelete: () => void;
 }) {
   const qc = useQueryClient();
   const cut = useMutation({
@@ -231,15 +258,25 @@ function TakePane({
           Take {n}
           {inCut && <span className="font-normal text-accent">, in the cut</span>}
         </h2>
-        <button
-          type="button"
-          aria-pressed={inCut}
-          className={inCut ? btnLink : btnQuiet}
-          disabled={cut.isPending}
-          onClick={() => cut.mutate()}
-        >
-          {inCut ? 'Take out of the cut' : 'Use in the cut'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            aria-pressed={inCut}
+            className={inCut ? btnLink : btnQuiet}
+            disabled={cut.isPending}
+            onClick={() => cut.mutate()}
+          >
+            {inCut ? 'Take out of the cut' : 'Use in the cut'}
+          </button>
+          <button
+            type="button"
+            aria-label={`Delete take ${n}`}
+            className={`${btnLink} text-warn!`}
+            onClick={onDelete}
+          >
+            Delete
+          </button>
+        </div>
       </div>
       <ErrorText error={cut.error} />
       <p className="m-0 text-[13px] text-muted tabular-nums">{facts.join(', ')}</p>
