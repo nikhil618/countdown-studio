@@ -4,6 +4,7 @@ import {
   ACTIVE_JOB_STATUSES,
   JOB_GROUP_STATUSES,
   SIZE_PRESETS,
+  fitsH3,
   type JobGroup,
   type JobType,
   type QueueCounts,
@@ -511,6 +512,14 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
   problems.push(...guide.problems);
   warnings.push(...guide.warnings);
   if (plan) {
+    const { width, height } = plan.values;
+    if (!fitsH3({ width, height }))
+      warnings.push({
+        code: 'SIZE_NOT_32',
+        message: plan.joins
+          ? `${width}×${height} isn't in multiples of 32, which H3 expects. ${shot.code} keeps it because it joins a take of that size; render that take again at a size like 1344×768 to change both.`
+          : `${width}×${height} isn't in multiples of 32, which H3 expects. Pick a size like 1344×768.`,
+      });
     const slots = plan.workflow.mapping;
     if (pictures.length > slots.pictures.length)
       warnings.push({

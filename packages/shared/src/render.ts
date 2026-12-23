@@ -552,17 +552,21 @@ export type MakeMusicBody = z.input<typeof MakeMusicBody>;
 
 export const PatchJobBody = z.object({ note: z.string().max(2000) });
 
-/** Render sizes offered for each frame shape; the first is the default. */
+/**
+ * Render sizes offered for each frame shape; the first is the default. H3 wants both sides in
+ * multiples of 32, and its native 16:9 canvas is 1344×768 (a bigger canvas costs render time
+ * without adding detail, per ComfyUI's H3 guide).
+ */
 export const SIZE_PRESETS: Record<FrameShape, { width: number; height: number; label: string }[]> =
   {
     '16:9': [
-      { width: 1280, height: 720, label: '720p' },
-      { width: 1920, height: 1080, label: '1080p' },
+      { width: 1344, height: 768, label: 'H3 native' },
+      { width: 1920, height: 1088, label: '1080p' },
       { width: 832, height: 480, label: '480p draft' },
     ],
     '9:16': [
-      { width: 720, height: 1280, label: '720p' },
-      { width: 1080, height: 1920, label: '1080p' },
+      { width: 768, height: 1344, label: 'H3 native' },
+      { width: 1088, height: 1920, label: '1080p' },
       { width: 480, height: 832, label: '480p draft' },
     ],
     '1:1': [
@@ -573,6 +577,18 @@ export const SIZE_PRESETS: Record<FrameShape, { width: number; height: number; l
     '2.39:1': [
       { width: 1536, height: 640, label: '640p' },
       { width: 1920, height: 800, label: '800p' },
-      { width: 1024, height: 432, label: '432p draft' },
+      { width: 1056, height: 448, label: '448p draft' },
     ],
   };
+
+/** The film's exported size for each frame shape: a standard video size. */
+export const EXPORT_SIZES: Record<FrameShape, { width: number; height: number }> = {
+  '16:9': { width: 1280, height: 720 },
+  '9:16': { width: 720, height: 1280 },
+  '1:1': { width: 960, height: 960 },
+  '2.39:1': { width: 1536, height: 640 },
+};
+
+/** True when both sides are multiples of 32, as H3 expects. */
+export const fitsH3 = (size: { width: number; height: number }) =>
+  size.width % 32 === 0 && size.height % 32 === 0;

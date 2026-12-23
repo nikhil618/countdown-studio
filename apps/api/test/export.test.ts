@@ -115,6 +115,22 @@ it('joins trimmed clips and title cards in order, with picture and sound the sam
   );
 }, 60_000);
 
+it('fills the frame with a clip at H3’s native 1344×768, with no side bars', async () => {
+  s = await filmApp(['Rain'], 1);
+  // 1344×768 scaled down, the same shape.
+  await s.take(0, await makeClip({ frames: 24, picture: 'color=c=red:s=336x192:r=24:d=1' }));
+  await start();
+  const e = await finish();
+  expect(e.status).toBe('done');
+  const file = path.join(s.dataDir, 'exports', e.name);
+  expect(await ffmpeg(['-i', file], { okCodes: [1] })).toMatch(/1280x720/);
+  // The leftmost column of the first frame is the clip's red, not a black bar.
+  const args = ['-v', 'error', '-i', file, '-frames:v', '1', '-vf', 'crop=2:2:0:360'];
+  args.push('-f', 'rawvideo', '-pix_fmt', 'rgb24', '-');
+  const { stdout } = await run(ffmpegPath(), args, { encoding: 'buffer' });
+  expect(stdout[0]).toBeGreaterThan(150);
+}, 30_000);
+
 it('exports a film with no clips at all, in the project’s shape', async () => {
   s = await filmApp(['Rain', 'The claw'], 1, '9:16');
   await start();
