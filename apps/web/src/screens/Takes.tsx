@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
   NEEDS_NEW_PROMPT,
   SIZE_PRESETS,
-  isLegacyPrompt,
+  isOldLayout,
   joinPromptSections,
   sectionsFor,
   type Job,
@@ -351,7 +351,9 @@ function PromptBox({
   const sections = edit ?? shot.prompt_sections ?? {};
   const list = sectionsFor(sections);
   const text = joinPromptSections(sections);
-  const missing = list.filter((s) => !sections[s.key]?.trim()).map((s) => s.header.toLowerCase());
+  const missing = list
+    .filter((s) => s.by !== 'studio' && !sections[s.key]?.trim())
+    .map((s) => s.header.toLowerCase());
   const status = !text
     ? 'Not written yet. The shot can’t render until it is.'
     : missing.length
@@ -415,9 +417,9 @@ function PromptBox({
         </p>
       )}
       {edit && <p className="m-0 text-[13px] text-muted">Not saved until you press Save prompt.</p>}
-      {!edit && text && isLegacyPrompt(shot.prompt_sections) && (
+      {!edit && text && isOldLayout(shot.prompt_sections) && (
         <p className="m-0 text-[13px] text-muted">
-          Written in the older layout. Write it again to get the prompt guide’s layout.
+          Written in an older layout. Write it again to get H3’s reference layout.
         </p>
       )}
       {!edit && check.data && <GuideList check={check.data} />}

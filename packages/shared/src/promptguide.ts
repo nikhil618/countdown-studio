@@ -2,14 +2,30 @@
  * The studio's asset and prompt guide as code: how a shot prompt is laid out, and the checks
  * every prompt must pass before a render is staged or queued.
  *
- * Layout (the guide's slot order): references, identity, action, camera, look, sound,
- * negatives. The studio writes references and identity itself from the shot's refs and each
- * asset's exact words; the cloud LLM writes the rest. Prompts written before this layout
- * (output, look, characters, props, timeline, negative) still join and check.
+ * Layout: MiniMax's full-reference (R2V) rewrite format, six labelled fields in order
+ * (https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md).
+ * The studio writes subject_definitions from the shot's refs and each asset's exact words; the
+ * cloud LLM writes the rest. Two older layouts still join, edit and check: plain paragraphs
+ * (refmap, identity, action, camera, look, sound, negative) and the first six bracketed
+ * sections (output, look, characters, props, timeline, negative).
  */
 
-/** The sections of a shot prompt, in the order they are sent. */
+/** The sections of a shot prompt, in the order they are sent. The header is H3's field name. */
 export const H3_SECTIONS = [
+  { key: 'subjects', header: 'subject_definitions', by: 'studio' },
+  { key: 'summary', header: 'summary', by: 'llm' },
+  { key: 'retention', header: 'retention_analysis', by: 'llm' },
+  { key: 'description', header: 'detailed_description', by: 'llm' },
+  { key: 'soundscape', header: 'overall_soundscape', by: 'llm' },
+  { key: 'music', header: 'non_diegetic_music', by: 'llm' },
+] as const;
+export type H3SectionKey = (typeof H3_SECTIONS)[number]['key'];
+
+/** The sections the LLM fills. */
+export const LLM_SECTIONS = H3_SECTIONS.filter((s) => s.by === 'llm').map((s) => s.key);
+
+/** The plain-paragraph layout used before the official one. Kept so its prompts still work. */
+export const PARAGRAPH_SECTIONS = [
   { key: 'refmap', header: 'REFERENCES', by: 'studio' },
   { key: 'identity', header: 'IDENTITY', by: 'studio' },
   { key: 'action', header: 'ACTION', by: 'llm' },
@@ -18,10 +34,7 @@ export const H3_SECTIONS = [
   { key: 'sound', header: 'SOUND', by: 'llm' },
   { key: 'negative', header: 'MUST STAY THE SAME', by: 'llm' },
 ] as const;
-export type H3SectionKey = (typeof H3_SECTIONS)[number]['key'];
-
-/** The sections the LLM fills. */
-export const LLM_SECTIONS = H3_SECTIONS.filter((s) => s.by === 'llm').map((s) => s.key);
+const PARAGRAPH_LLM = PARAGRAPH_SECTIONS.filter((s) => s.by === 'llm').map((s) => s.key);
 
 /** The six-section layout used before the guide. Kept so older prompts still join and edit. */
 export const LEGACY_H3_SECTIONS = [
@@ -34,36 +47,60 @@ export const LEGACY_H3_SECTIONS = [
 ] as const;
 
 const LEGACY_ONLY = ['output', 'characters', 'props', 'timeline'];
-const GUIDE_ONLY = ['refmap', 'identity', 'action', 'camera', 'sound'];
+const PARAGRAPH_ONLY = ['refmap', 'identity', 'action', 'camera', 'sound'];
+const R2V_KEYS: string[] = H3_SECTIONS.map((s) => s.key);
 
-/** True when the sections use the older six-section layout. */
-export function isLegacyPrompt(sections: Record<string, string> | null | undefined): boolean {
-  if (!sections) return false;
+export type PromptLayout = 'r2v' | 'paragraphs' | 'legacy';
+
+/** Which layout a prompt is written in. An empty prompt counts as the current one. */
+export function promptLayout(sections: Record<string, string> | null | undefined): PromptLayout {
+  if (!sections) return 'r2v';
   const filled = (k: string) => !!sections[k]?.trim();
-  return LEGACY_ONLY.some(filled) && !GUIDE_ONLY.some(filled);
+  if (R2V_KEYS.some(filled)) return 'r2v';
+  if (LEGACY_ONLY.some(filled) && !PARAGRAPH_ONLY.some(filled)) return 'legacy';
+  if (Object.keys(sections).some(filled)) return 'paragraphs';
+  return 'r2v';
+}
+
+/** True when the sections use the first, six-section layout. */
+export function isLegacyPrompt(sections: Record<string, string> | null | undefined): boolean {
+  return promptLayout(sections) === 'legacy';
+}
+
+/** True when a written prompt uses either older layout, so "Write it again" would update it. */
+export function isOldLayout(sections: Record<string, string> | null | undefined): boolean {
+  return promptLayout(sections) !== 'r2v';
 }
 
 /** The section list a prompt uses, for showing and editing it. */
 export function sectionsFor(
   sections: Record<string, string> | null | undefined,
-): readonly { key: string; header: string }[] {
-  return isLegacyPrompt(sections) ? LEGACY_H3_SECTIONS : H3_SECTIONS;
+): readonly { key: string; header: string; by?: 'studio' | 'llm' }[] {
+  const layout = promptLayout(sections);
+  return layout === 'legacy'
+    ? LEGACY_H3_SECTIONS
+    : layout === 'paragraphs'
+      ? PARAGRAPH_SECTIONS
+      : H3_SECTIONS;
 }
 
 /**
- * Joins prompt sections into the text sent to the workflow. Guide prompts go as plain
- * paragraphs, the way H3 reads them; older prompts keep their bracketed headers. Unknown keys
- * follow, in order.
+ * Joins prompt sections into the text sent to the workflow. Current prompts go as H3's labelled
+ * fields ("summary:" on its own line, then the text); plain-paragraph prompts as paragraphs;
+ * the first layout keeps its bracketed headers. Unknown keys follow, in order.
  */
 export function joinPromptSections(sections: Record<string, string> | null): string {
   if (!sections) return '';
-  const legacy = isLegacyPrompt(sections);
-  const list = legacy ? LEGACY_H3_SECTIONS : H3_SECTIONS;
+  const layout = promptLayout(sections);
+  const list = sectionsFor(sections);
   const known: string[] = list.map((s) => s.key);
   const parts: string[] = [];
   for (const s of list) {
     const t = sections[s.key]?.trim();
-    if (t) parts.push(legacy ? `[${s.header}]\n${t}` : t);
+    if (!t) continue;
+    parts.push(
+      layout === 'r2v' ? `${s.header}:\n${t}` : layout === 'legacy' ? `[${s.header}]\n${t}` : t,
+    );
   }
   for (const [k, v] of Object.entries(sections)) {
     if (!known.includes(k) && v.trim()) parts.push(v.trim());
@@ -71,7 +108,7 @@ export function joinPromptSections(sections: Record<string, string> | null): str
   return parts.join('\n\n');
 }
 
-// ---------- References and identity, written by the studio ----------
+// ---------- Subject definitions, written by the studio ----------
 
 export type GuideRef = {
   name: string;
@@ -102,8 +139,45 @@ const sentence = (s: string) => {
   return /[.!?]$/.test(t) ? t : `${t}.`;
 };
 
-/** The reference map and identity paragraphs for a shot, from its refs. */
-export function studioSections(shot: GuideShot): { refmap: string; identity: string } {
+const VOICE_ROLE = ', a voice-timbre reference.';
+
+/**
+ * subject_definitions for a shot: one line per reference, in load order. A picture's line
+ * carries its exact words from the library unchanged.
+ */
+export function studioSections(shot: GuideShot): { subjects: string } {
+  const lines = shot.pictures.map((p, i) => {
+    const head = `<Subject ${i + 1}> is ${KIND_WORD[p.kind] ?? 'the reference'} ${p.name}`;
+    return p.exact_words.trim() ? `${head}: ${sentence(p.exact_words)}` : `${head}.`;
+  });
+  shot.voices.forEach((v, i) => lines.push(`<Audio ${i + 1}> is the voice ${v.name}${VOICE_ROLE}`));
+  return { subjects: lines.join('\n') };
+}
+
+/**
+ * The retention_analysis lines the writer starts from: each reference keeps its look, while
+ * pose, framing and background come from the shot. This is how the reference pictures, which
+ * are plain studio shots facing the camera, are kept from setting the framing.
+ */
+export function retentionFor(shot: GuideShot): string {
+  const lines = shot.pictures.map((p, i) => {
+    const tag = `<Subject ${i + 1}> (appears in [Shot 1]): fully_preserved - `;
+    if (p.kind === 'scene')
+      return `${tag}the materials, colors and light of ${p.name} are kept; the camera position and framing come from this shot.`;
+    if (p.kind === 'prop')
+      return `${tag}the shape, colors and markings of ${p.name} are kept; how it is held and framed comes from this shot.`;
+    return `${tag}the face, hair, build and clothes of ${p.name} are kept; the pose, framing and background come from this shot, not the reference picture.`;
+  });
+  shot.voices.forEach((v, i) =>
+    lines.push(
+      `<Audio ${i + 1}>: reference - the voice timbre and delivery of ${v.name} are followed without copying its original words.`,
+    ),
+  );
+  return lines.join('\n');
+}
+
+/** The plain-paragraph layout's reference map and identity, for repairing its prompts. */
+export function paragraphSections(shot: GuideShot): { refmap: string; identity: string } {
   const secs = Number.isInteger(shot.duration_s) ? shot.duration_s : shot.duration_s.toFixed(1);
   const map = [`Create a ${secs}-second ${shot.frame_shape} video.`];
   shot.pictures.forEach((p, i) =>
@@ -117,7 +191,7 @@ export function studioSections(shot: GuideShot): { refmap: string; identity: str
   return { refmap: map.join(' '), identity: identityFor(shot.pictures) };
 }
 
-/** The identity paragraph: each picture's exact words from the library, in slot order. */
+/** The plain-paragraph identity: each picture's exact words from the library, in slot order. */
 export function identityFor(pictures: Pick<GuideRef, 'exact_words'>[]): string {
   return pictures
     .map((p, i) => (p.exact_words.trim() ? `<Subject ${i + 1}> is ${sentence(p.exact_words)}` : ''))
@@ -126,16 +200,14 @@ export function identityFor(pictures: Pick<GuideRef, 'exact_words'>[]): string {
 }
 
 /**
- * A guide-layout prompt with its identity paragraph rebuilt from the library as it is now.
- * Identity belongs to the library, so exact words saved or changed after the prompt was
- * written still reach the render. Older-layout prompts come back unchanged.
+ * A plain-paragraph prompt with its identity paragraph rebuilt from the library as it is now.
+ * Prompts in other layouts come back unchanged (repairPrompt rebuilds current ones).
  */
 export function withLibraryIdentity(
   sections: Record<string, string> | null,
   pictures: Pick<GuideRef, 'exact_words'>[],
 ): Record<string, string> | null {
-  if (!sections || isLegacyPrompt(sections)) return sections;
-  if (!Object.values(sections).some((v) => v.trim())) return sections;
+  if (!sections || promptLayout(sections) !== 'paragraphs') return sections;
   const identity = identityFor(pictures);
   return sections.identity === identity ? sections : { ...sections, identity };
 }
@@ -183,11 +255,71 @@ function renumber(old: Map<number, MapEntry>, now: MapEntry[]): Map<number, numb
   return to;
 }
 
+/** Reads subject_definitions the studio wrote. Undefined when a line was written by hand. */
+function readSubjects(subjects: string) {
+  const pictures = new Map<number, MapEntry>();
+  const voices = new Map<number, MapEntry>();
+  for (const line of subjects
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean)) {
+    const m =
+      /^<(Subject|Audio) (\d+)> is (the [a-z]+) (.+?)(?:: .*|, a voice-timbre reference\.|\.)$/s.exec(
+        line,
+      );
+    if (!m) return undefined;
+    (m[1] === 'Audio' ? voices : pictures).set(Number(m[2]), { kind: m[3]!, name: m[4]! });
+  }
+  return { pictures, voices };
+}
+
+/** Moves each tag in the model's sections to its asset's slot now. */
+function moveTags(
+  out: Record<string, string>,
+  keys: readonly string[],
+  old: { pictures: Map<number, MapEntry>; voices: Map<number, MapEntry> },
+  shot: GuideShot,
+): boolean {
+  const subject = renumber(
+    old.pictures,
+    shot.pictures.map((p) => ({ kind: KIND_WORD[p.kind] ?? 'the reference', name: p.name })),
+  );
+  const audio = renumber(
+    old.voices,
+    shot.voices.map((v) => ({ kind: 'the voice', name: v.name })),
+  );
+  let moved = false;
+  for (const key of keys) {
+    const text = out[key];
+    if (!text) continue;
+    const fixed = text
+      .replace(TAG, (tag, n: string) => {
+        const to = subject.get(Number(n));
+        return to === undefined || to === Number(n) ? tag : `<Subject ${to}>`;
+      })
+      .replace(AUDIO, (tag, n: string) => {
+        const to = audio.get(Number(n));
+        return to === undefined || to === Number(n) ? tag : `<Audio ${to}>`;
+      });
+    if (fixed === text) continue;
+    out[key] = fixed;
+    moved = true;
+  }
+  return moved;
+}
+
+const sameMap = (a: Map<number, MapEntry>, b: MapEntry[]) =>
+  a.size === b.length &&
+  b.every((e, i) => {
+    const o = a.get(i + 1);
+    return !!o && o.kind === e.kind && norm(o.name) === norm(e.name);
+  });
+
 /**
- * Makes a saved prompt fit its shot as it is now: the opening line and reference map are written
- * again, tags follow their asset to its new slot, and identity comes from the library. The
- * filmmaker's and the model's own words are never changed. A prompt in the older layout, or
- * one whose reference map was written by hand, only gets what is safe.
+ * Makes a saved prompt fit its shot as it is now: the studio's lines are written again, tags
+ * follow their asset to its new slot, and each look comes from the library. The filmmaker's and
+ * the model's own words are never changed. A prompt in the first layout, or one whose studio
+ * lines were written by hand, only gets what is safe.
  */
 export function repairPrompt(
   sections: Record<string, string> | null,
@@ -197,33 +329,29 @@ export function repairPrompt(
     return { sections, repairs: [] };
   const repairs: PromptRepair[] = [];
   const out = { ...sections };
-  const studio = studioSections(shot);
+
+  if (promptLayout(sections) === 'r2v') {
+    const fresh = studioSections(shot).subjects;
+    const old = readSubjects(sections.subjects ?? '');
+    if (!old || norm(sections.subjects ?? '') === norm(fresh)) return { sections, repairs };
+    const now = [
+      ...shot.pictures.map((p) => ({ kind: KIND_WORD[p.kind] ?? 'the reference', name: p.name })),
+    ];
+    const voicesNow = shot.voices.map((v) => ({ kind: 'the voice', name: v.name }));
+    if (sameMap(old.pictures, now) && sameMap(old.voices, voicesNow)) {
+      repairs.push('EXACT_WORDS');
+    } else {
+      if (moveTags(out, LLM_SECTIONS, old, shot)) repairs.push('TAGS_RENUMBERED');
+      repairs.push('OPENING_LINE');
+    }
+    out.subjects = fresh;
+    return { sections: out, repairs };
+  }
+
+  const studio = paragraphSections(shot);
   const old = readRefmap(sections.refmap ?? '');
   if (old && norm(sections.refmap!) !== norm(studio.refmap)) {
-    const subject = renumber(
-      old.pictures,
-      shot.pictures.map((p) => ({ kind: KIND_WORD[p.kind] ?? 'the reference', name: p.name })),
-    );
-    const audio = renumber(
-      old.voices,
-      shot.voices.map((v) => ({ kind: 'the voice', name: v.name })),
-    );
-    for (const key of LLM_SECTIONS) {
-      const text = out[key];
-      if (!text) continue;
-      const fixed = text
-        .replace(TAG, (tag, n: string) => {
-          const to = subject.get(Number(n));
-          return to === undefined || to === Number(n) ? tag : `<Subject ${to}>`;
-        })
-        .replace(AUDIO, (tag, n: string) => {
-          const to = audio.get(Number(n));
-          return to === undefined || to === Number(n) ? tag : `<Audio ${to}>`;
-        });
-      if (fixed === text) continue;
-      out[key] = fixed;
-      if (!repairs.includes('TAGS_RENUMBERED')) repairs.push('TAGS_RENUMBERED');
-    }
+    if (moveTags(out, PARAGRAPH_LLM, old, shot)) repairs.push('TAGS_RENUMBERED');
     out.refmap = studio.refmap;
     repairs.push('OPENING_LINE');
   }
@@ -270,6 +398,13 @@ export const REWRITE_CODES = new Set([
   'SHORT_BEATS',
   'BAN_LIST',
   'PLACE_NOT_SHOWN',
+  'SHOT_LAYOUT',
+  'MULTI_SHOT',
+  'RETENTION_MISSING',
+  'NO_MUSIC_FIELD',
+  'SUMMARY_TYPE',
+  'CAMERA_MOVE',
+  'DESCRIPTION_LENGTH',
 ]);
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -294,7 +429,19 @@ const LOOK_WORDS =
   /\b(red|blue|green|gr[ae]y|black|white|brown|amber|crimson|gold(en)?|silver|slate|olive|pink|purple|yellow|orange|hair|eyes|freckles|scar|jacket|hoodie|coat|shirt|t-shirt|jeans|trousers|pants|sneakers|boots|dress|skirt|scarf|cloak|armou?r|uniform)\b/i;
 const SCENERY =
   /\b(building|buildings|sky|skyline|street|streets|city|cityscape|clouds?|trees?|forest|road|alley|horizon|plaza|landscape|weather|rain|snow|fog|mist|sunset|sunrise|moon|stars)\b/i;
-const CUTS = /\b(cut to|cuts to|smash cut|hard cut|next shot|\[shot \d+\]|shot 2)\b/i;
+const CUTS = /\b(cut to|cuts to|smash cut|hard cut|next shot|shot 2)\b|\[shot (?:[2-9]|\d{2,})\]/i;
+/** H3's camera vocabulary, written as an action ("the camera pushes in"). */
+const CAMERA_MOVES =
+  /\b(zoom(?:s|ing)? (?:in|out)|push(?:es|ing)? in|pull(?:s|ing)? out|pan(?:s|ning)? (?:left|right)|truck(?:s|ing)? (?:left|right)|tilt(?:s|ing)? (?:up|down)|pedestal(?:s|ing)? (?:up|down)|arc shot|tracking shot|static shot|shak(?:e|es|ing) (?:slightly|strongly)|pov|roll(?:s|ing)? (?:clockwise|counterclockwise))\b/i;
+const PICTURE_MARKERS = /^(fully_preserved|partially_preserved|attribute_transfer|weak_reference)$/;
+const AUDIO_MARKERS = /^(fully_copy|partially_copy|reference|weak_reference)$/;
+/** Dialogue, language tags and cut times, which may use colons and dashes by design. */
+const plainText = (s: string) =>
+  s
+    .replace(/:\s*(?=<d>)/g, ', ')
+    .replace(/<d>[\s\S]*?<\/d>/g, '')
+    .replace(/<(?:cutoff|scenetrans)>/g, '')
+    .replace(/\d{1,2}:\d{2}(?:\.\d+)?/g, '');
 const TIME_RANGE =
   /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?\s*(?:to|–|—|-)\s*(\d+(?:\.\d+)?)\s*(?:s\b|sec|secs|seconds)/gi;
 
@@ -330,10 +477,12 @@ export function checkPrompt(
   const problems: GuideIssue[] = [];
   const warnings: GuideIssue[] = [];
   if (!sections || !Object.values(sections).some((v) => v.trim())) return { problems, warnings };
-  const legacy = isLegacyPrompt(sections);
+  const layout = promptLayout(sections);
+  const legacy = layout === 'legacy';
+  const r2v = layout === 'r2v';
   const full = joinPromptSections(sections);
-  const actionKey = legacy ? 'timeline' : 'action';
-  const action = sections[actionKey] ?? '';
+  const actionKey = legacy ? 'timeline' : r2v ? 'description' : 'action';
+  const action = r2v ? plainText(sections.description ?? '') : (sections[actionKey] ?? '');
 
   // Identity: every picture's exact words, unchanged.
   const fullNorm = norm(full);
@@ -346,7 +495,7 @@ export function checkPrompt(
     } else if (!fullNorm.includes(norm(p.exact_words))) {
       problems.push({
         code: 'IDENTITY_MISMATCH',
-        section: legacy ? 'characters' : 'identity',
+        section: legacy ? 'characters' : r2v ? 'subjects' : 'identity',
         message: `The prompt doesn't carry ${p.name}'s exact words unchanged (<Subject ${i + 1}>). Retyped looks drift. Press Write it again: the new layout takes each look from the library automatically.`,
       });
     }
@@ -439,7 +588,9 @@ export function checkPrompt(
         excerpt: cut(mixed),
         message: `Looks of one subject ("${LOOK_WORDS.exec(mixed)![0]}") in a sentence about two. Keep each subject's details in its own sentence.`,
       });
-    const scenery = actionSentences.find((s) => SCENERY.test(s));
+    // The current layout's description sets the place on purpose; the place has its own field
+    // only in the older layouts.
+    const scenery = r2v ? undefined : actionSentences.find((s) => SCENERY.test(s));
     if (scenery)
       warnings.push({
         code: 'SCENERY_IN_ACTION',
@@ -483,19 +634,21 @@ export function checkPrompt(
     });
 
   // A list of things to avoid can bring them in; say what should be there instead.
-  const negative = sections.negative ?? '';
+  const negative = (r2v ? sections.retention : sections.negative) ?? '';
   const bans = negative.match(/\b(no|not|never|without|avoid|don't|doesn't)\b/gi) ?? [];
   if (bans.length >= 3)
     warnings.push({
       code: 'BAN_LIST',
-      section: 'negative',
+      section: r2v ? 'retention' : 'negative',
       excerpt: cut(negative),
       message: `${bans.length} "no ..." phrases. Lists of things to avoid can bring them in; say what must stay the same instead, like "the face of <Subject 1> matches the reference throughout".`,
     });
 
   // A place reference pulls the whole background toward its picture, so the shot must use it.
   if (!legacy) {
-    const body = ['action', 'camera', 'look', 'sound'].map((k) => sections[k] ?? '').join(' ');
+    const body = (r2v ? ['description', 'soundscape'] : ['action', 'camera', 'look', 'sound'])
+      .map((k) => sections[k] ?? '')
+      .join(' ');
     shot.pictures.forEach((p, i) => {
       if (p.kind !== 'scene') return;
       if (new RegExp(`<Subject\\s+${i + 1}>`, 'i').test(body)) return;
@@ -505,6 +658,13 @@ export function checkPrompt(
       });
     });
   }
+
+  if (r2v) r2vChecks(sections, shot, warnings);
+  if (full.length > 7000)
+    warnings.push({
+      code: 'PROMPT_TOO_LONG',
+      message: `The prompt is ${full.length.toLocaleString('en-US')} characters, over H3's 7,000.`,
+    });
 
   // Length rules.
   const characters = shot.pictures.filter((p) => p.kind === 'character').length;
@@ -526,6 +686,79 @@ export function checkPrompt(
     });
 
   return { problems, warnings };
+}
+
+/** The official layout's own rules: fields, retention markers, music and camera words. */
+function r2vChecks(sections: Record<string, string>, shot: GuideShot, warnings: GuideIssue[]) {
+  const description = sections.description ?? '';
+  if (description.trim()) {
+    const at = description.search(/\[Shot 1\]/i);
+    if (at < 0 || !description.slice(0, at).trim())
+      warnings.push({
+        code: 'SHOT_LAYOUT',
+        section: 'description',
+        message:
+          'detailed_description opens with one or two sentences on the style, then [Shot 1]. Write it that way.',
+      });
+    const more = /\[Shot (?:[2-9]|\d{2,})\]/i.exec(description);
+    if (more)
+      warnings.push({
+        code: 'MULTI_SHOT',
+        section: 'description',
+        excerpt: more[0],
+        message: `${more[0]} starts a second shot, and H3 cuts there. Each studio shot is one continuous take: keep everything in [Shot 1] and move the camera instead.`,
+      });
+    if (!CAMERA_MOVES.test(description))
+      warnings.push({
+        code: 'CAMERA_MOVE',
+        section: 'description',
+        message:
+          'No camera move in H3\'s words. Write one as an action, like "the camera pushes in with small amplitude at slow speed" or "the camera holds a static shot".',
+      });
+    const words = description.split(/\s+/).filter(Boolean).length;
+    if (words < 200 || words > 650)
+      warnings.push({
+        code: 'DESCRIPTION_LENGTH',
+        section: 'description',
+        message: `detailed_description is ${words} words. H3's guide asks for about 350 to 500: the composition, each subject's look and place in the frame, the light, the action, the camera and the sound.`,
+      });
+  }
+
+  // One retention line, with a valid marker, for every reference the shot loads.
+  const marked = new Map<string, string>();
+  for (const line of (sections.retention ?? '').split(/\n+/)) {
+    const m = /^\s*<(Subject|Audio)\s+(\d+)>[^:]*:\s*([a-z_]+)/i.exec(line);
+    if (m) marked.set(`${m[1]!.toLowerCase()} ${m[2]}`, m[3]!.toLowerCase());
+  }
+  const missing: string[] = [];
+  shot.pictures.forEach((_, i) => {
+    const m = marked.get(`subject ${i + 1}`);
+    if (!m || !PICTURE_MARKERS.test(m)) missing.push(`<Subject ${i + 1}>`);
+  });
+  shot.voices.forEach((_, i) => {
+    const m = marked.get(`audio ${i + 1}`);
+    if (!m || !AUDIO_MARKERS.test(m)) missing.push(`<Audio ${i + 1}>`);
+  });
+  if (missing.length)
+    warnings.push({
+      code: 'RETENTION_MISSING',
+      section: 'retention',
+      message: `retention_analysis needs one line for ${missing.join(', ')}, each with a marker like "fully_preserved" (pictures) or "reference" (voices).`,
+    });
+
+  if (!(sections.music ?? '').trim())
+    warnings.push({
+      code: 'NO_MUSIC_FIELD',
+      section: 'music',
+      message:
+        'non_diegetic_music is empty, which leaves the score up to H3. Write N/A for no music, or describe the score.',
+    });
+  if ((sections.summary ?? '').trim() && !/^\s*\[[a-z +]+\]/i.test(sections.summary ?? ''))
+    warnings.push({
+      code: 'SUMMARY_TYPE',
+      section: 'summary',
+      message: 'The summary starts with its task type in brackets, like "[reference generation]".',
+    });
 }
 
 /** One line per issue, for the LLM or a log. */

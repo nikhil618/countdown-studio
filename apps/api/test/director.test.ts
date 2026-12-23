@@ -11,15 +11,29 @@ afterEach(async () => app?.close());
 const inject = (method: string, url: string, payload?: unknown) =>
   app.inject({ method: method as 'GET', url, payload: payload as object });
 
-/** What the model writes; the studio adds the reference map and identity. */
+/** What the model writes; the studio adds subject_definitions. */
+const DESCRIPTION = [
+  'The target video is a live-action cinematic film at night, with neon light, heavy rain and wet reflections in a cold blue and magenta palette.',
+  '[Shot 1] A wide shot at street level frames a narrow city street slick with rain, neon signs glowing on both sides and puddles rippling across the asphalt.',
+  'A lone runner in a dark rain jacket enters from the left edge of the frame at full sprint, feet splashing through the shallow puddles.',
+  'The runner keeps a low, driving stride across the middle of the frame, arms pumping and breath clouding in the cold air.',
+  'Rain streaks through the neon light in long silver lines, and the wet street mirrors every color behind the runner.',
+  'Halfway across, the runner glances back over one shoulder without slowing, then faces forward again and pushes harder.',
+  'The camera holds a static shot from the curb at hip height, so the runner crosses the whole frame from left to right while the street stays still.',
+  'Steam drifts up from a grate in the lower right corner and catches the magenta light as the runner passes through the haze.',
+  'The runner exits the right edge of the frame, and the shot holds on the empty street as the puddles settle and the rain keeps falling.',
+  'Footsteps slap the wet asphalt in a fast rhythm and fade as the runner leaves, while the rain hisses on the street and drums on the awnings above.',
+  'The neon signs buzz softly, a distant siren rises and falls far away, and water runs steadily from a broken gutter near the corner of the frame.',
+  'The light, the rain and the wet reflections stay the same from the first frame to the last, and the street keeps its layout and colors for the whole take.',
+].join(' ');
 const SECTIONS = {
-  action: 'A runner sprints across the frame.',
-  camera: 'Wide shot, static.',
-  look: 'Neon rain at night.',
-  sound: 'Footsteps and rain.',
-  negative: 'No subtitles.',
+  summary: '[reference generation] A runner sprints across a rainy neon street at night.',
+  retention: '',
+  description: DESCRIPTION,
+  soundscape: 'Footsteps and rain.',
+  music: 'N/A',
 };
-const WRITTEN = { refmap: 'Create a 6-second 16:9 video.', identity: '', ...SECTIONS };
+const WRITTEN = { subjects: '', ...SECTIONS };
 
 const toolUse = (id: string, name: string, input: unknown) => ({
   type: 'tool_use',
@@ -159,9 +173,9 @@ describe('director', () => {
     const accept = (pid: string, prompt_sections: Record<string, string>) =>
       inject('POST', `/api/projects/${id}/chat/proposals/${pid}/accept`, { prompt_sections });
     // The filmmaker can change the words before accepting them, but not blank them.
-    expect((await accept(first1!.id, { action: ' ' })).json().detail.code).toBe('BAD_EDIT');
-    expect((await accept(revise!.id, { action: 'x' })).json().detail.code).toBe('BAD_EDIT');
-    const mine = { ...WRITTEN, action: 'A boy sprints.' };
+    expect((await accept(first1!.id, { description: ' ' })).json().detail.code).toBe('BAD_EDIT');
+    expect((await accept(revise!.id, { description: 'x' })).json().detail.code).toBe('BAD_EDIT');
+    const mine = { ...WRITTEN, description: 'A boy sprints.' };
     const ok = await accept(first1!.id, mine);
     expect(Shot.parse(ok.json().shot).prompt_sections).toEqual(mine);
     expect(ok.json().proposal.after).toEqual({ prompt_sections: mine, edited: true });
@@ -489,8 +503,38 @@ describe('model jobs', () => {
     expect(last.fallbacks).toBeUndefined();
   });
 
+  it("gives the writer H3's rules, and the prompt as it is now for a change", async () => {
+    const fake = fakeLlm(() => ({ content: [{ type: 'text', text: JSON.stringify(SECTIONS) }] }));
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const shot = Shot.parse(
+      (
+        await inject('POST', `/api/projects/${id}/shots`, {
+          request_id: 'x',
+          shots: [{ title: 'Kai runs', duration_s: 6 }],
+        })
+      ).json().shots[0],
+    );
+    await inject('POST', `/api/shots/${shot.id}/write-prompt`, {});
+    const fresh = fake.requests[0]!;
+    expect(fresh.system).toContain('non_diegetic_music');
+    expect(fresh.system).toContain('pushes in with small amplitude at slow speed');
+    expect(JSON.stringify(fresh.messages)).not.toContain('The prompt now');
+    const saved = await inject('PATCH', `/api/shots/${shot.id}`, {
+      expected_revision: shot.revision,
+      prompt_sections: WRITTEN,
+    });
+    expect(saved.statusCode).toBe(200);
+    await inject('POST', `/api/shots/${shot.id}/write-prompt`, { notes: 'No music' });
+    const change = JSON.stringify(fake.requests[1]!.messages);
+    expect(change).toContain('Keep every other part word for word');
+    expect(change).toContain('No music');
+    expect(change).toContain('non_diegetic_music:');
+    expect(change).toContain('A lone runner in a dark rain jacket');
+  });
+
   it('writes a prompt again once when the first try breaks the prompt guide', async () => {
-    const bad = { ...SECTIONS, action: 'Camera: he runs past the buildings.' };
+    const bad = { ...SECTIONS, description: 'Camera: he runs past the buildings.' };
     const fake = fakeLlm((p, n) => {
       if ((p.system as string).startsWith('You write MiniMax'))
         return {
@@ -516,7 +560,7 @@ describe('model jobs', () => {
     const retry = JSON.stringify(fake.requests[1]!.messages);
     expect(retry).toContain("breaks the studio's prompt guide");
     expect(retry).toContain('A colon in the action');
-    expect(retry).toContain('Scenery');
+    expect(retry).toContain('[Shot 1]');
   });
 
   it('reports a missing key without calling out', async () => {

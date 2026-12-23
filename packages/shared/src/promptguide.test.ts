@@ -4,6 +4,9 @@ import {
   isLegacyPrompt,
   joinPromptSections,
   sectionsFor,
+  paragraphSections,
+  promptLayout,
+  retentionFor,
   studioSections,
   repairPrompt,
   withLibraryIdentity,
@@ -26,7 +29,7 @@ const shot: GuideShot = {
 
 /** The guide's own single-character root shot, in the studio's sections. */
 const good = () => ({
-  ...studioSections(shot),
+  ...paragraphSections(shot),
   action:
     "<Subject 1> lies face down on cracked stone, then pushes up onto one knee. <Subject 1> turns his head toward the sword <Subject 2> lying an arm's length away. <Subject 1> reaches out and closes his right hand around the grip of the sword <Subject 2>. <Subject 1> rises to his feet holding the sword <Subject 2> low at his side.",
   camera: 'Low-angle medium shot, slow dolly in, focus stays on the face of <Subject 1>.',
@@ -43,7 +46,7 @@ const codes = (c: ReturnType<typeof checkPrompt>) => ({
 
 describe('prompt guide', () => {
   it('writes the reference map and identity from the refs', () => {
-    const s = studioSections({ ...shot, voices: [{ name: 'Hero voice' }] });
+    const s = paragraphSections({ ...shot, voices: [{ name: 'Hero voice' }] });
     expect(s.refmap).toBe(
       'Create a 8-second 16:9 video. <Subject 1> is the character Hero. <Subject 2> is the prop Sword. <Audio 1> is the voice Hero voice. Use the references only for how each one looks, not for pose, framing or background.',
     );
@@ -91,7 +94,7 @@ describe('prompt guide', () => {
       ...more,
     });
     const written = (action: string, was = at([kai, tunnel, bag])) => ({
-      ...studioSections(was),
+      ...paragraphSections(was),
       action,
     });
 
@@ -104,7 +107,7 @@ describe('prompt guide', () => {
       const shot = at([kai, bag, grate]);
       const r = repairPrompt(written('<Subject 1> drops <Subject 3>.'), shot);
       expect(r.sections!.action).toBe('<Subject 1> drops <Subject 2>.');
-      expect(r.sections!.refmap).toBe(studioSections(shot).refmap);
+      expect(r.sections!.refmap).toBe(paragraphSections(shot).refmap);
       expect(r.sections!.identity).toContain('<Subject 3> is Grate From Below words.');
       expect(checkPrompt(r.sections, shot).problems).toEqual([]);
       // Saving the repaired prompt and reading it again changes nothing.
@@ -158,7 +161,7 @@ describe('prompt guide', () => {
   it('blocks tags that describe a different picture slot than the job sends', () => {
     // Slots: 1 Hero, 2 Sword. A prompt written when the refs were the other way round.
     const swapped: GuideShot = { ...shot, pictures: [shot.pictures[1]!, shot.pictures[0]!] };
-    const p = { ...studioSections(swapped), action: good().action };
+    const p = { ...paragraphSections(swapped), action: good().action };
     const c = checkPrompt(p, shot);
     expect(codes(c).problems).toEqual(['REF_ORDER_MISMATCH', 'REF_ORDER_MISMATCH']);
     expect(c.problems[0]!.message).toBe(
@@ -220,7 +223,7 @@ describe('prompt guide', () => {
       pictures: [...shot.pictures, { name: 'Sewer Tunnel', kind: 'scene', exact_words: '' }],
     };
     const p = {
-      ...studioSections(place),
+      ...paragraphSections(place),
       action:
         'From 0 to 1 seconds <Subject 1> steps onto the grate. From 1 to 3 seconds <Subject 1> lifts the sword <Subject 2>. From 3 to 6 seconds <Subject 1> holds still.',
       camera: 'Low angle.',
@@ -253,7 +256,7 @@ describe('prompt guide', () => {
       pictures: [...shot.pictures, { name: 'Rival', kind: 'character', exact_words: 'a rival' }],
     };
     const q = {
-      ...studioSections(two),
+      ...paragraphSections(two),
       action: `${p.action} Cut to <Subject 3> watching.`,
     };
     expect(codes(checkPrompt(q, two)).warnings).toEqual(['MULTI_CUT']);
@@ -283,11 +286,157 @@ describe('prompt guide', () => {
       ...shot,
       pictures: [{ name: 'Tunnel', kind: 'scene', exact_words: '' }],
     };
-    const c = checkPrompt({ ...studioSections(s), action: '<Subject 1> drips.' }, s);
+    const c = checkPrompt({ ...paragraphSections(s), action: '<Subject 1> drips.' }, s);
     expect(codes(c)).toEqual({ problems: [], warnings: ['NO_EXACT_WORDS'] });
   });
 
   it('checks nothing when no prompt is written', () => {
     expect(codes(checkPrompt(null, shot))).toEqual({ problems: [], warnings: [] });
+  });
+});
+
+/** The Hero shot in H3's official reference layout. */
+const DESCRIPTION = [
+  'The target video is a live-action cinematic film shot at dusk, with smoke in the air, warm rim light and a muted palette with red accents.',
+  "[Shot 1] A low-angle medium shot frames a ruined city plaza of cracked gray stone, with drifting smoke and broken pillars fading into haze behind. <Subject 1> lies face down in the center of the frame, his charcoal high-collar jacket with red piping streaked with dust. The sword <Subject 2> lies on the stone an arm's length to the right, its black wrapped grip and red tassel catching the low orange light.",
+  '<Subject 1> presses both palms against the stone and pushes up onto one knee, breathing hard. <Subject 1> turns his head toward the sword <Subject 2> as smoke drifts between them. The amber eyes of <Subject 1> narrow. <Subject 1> reaches out with his right hand and closes his fingers around the grip of the sword <Subject 2>. The red tassel of the sword <Subject 2> swings once as it leaves the ground.',
+  '<Subject 1> rises to his feet in one steady motion and holds the sword <Subject 2> low at his side, the blade angled toward the stone. Dust slides off the shoulders of <Subject 1> as he settles into a still, guarded stance. The final frame holds on <Subject 1> standing in the smoke with the sword <Subject 2> lowered and the plaza quiet behind him.',
+  'The camera pushes in with small amplitude at slow speed from the start of the shot to the end, keeping the face of <Subject 1> in focus and the sword <Subject 2> in the lower part of the frame. The warm rim light outlines <Subject 1> against the haze, and small embers drift through the smoke above the plaza.',
+  'Distant sirens wail beyond the plaza while loose debris falls and clatters on the stone. A sharp metallic scrape rings out as <Subject 1> lifts the sword <Subject 2> from the ground. The jacket of <Subject 1> rustles softly as he stands. The breathing of <Subject 1> slows and steadies as the shot holds on his guarded stance at the end.',
+  'The camera keeps the same low angle throughout, and the plaza, the smoke and the warm light stay consistent from the first frame to the last. The face, scar and spiky black hair of <Subject 1> stay clearly visible in the light for the whole take. The sword <Subject 2> keeps its straight single edge, black grip and red tassel unchanged.',
+].join(' ');
+
+const r2v = (over: Record<string, string> = {}) => ({
+  ...studioSections(shot),
+  summary:
+    '[reference generation] <Subject 1> wakes on a ruined plaza after an explosion and takes up the sword <Subject 2>.',
+  retention: retentionFor(shot),
+  description: DESCRIPTION,
+  soundscape: 'Distant sirens, falling debris and drifting smoke over a quiet ruined plaza.',
+  music: 'N/A',
+  ...over,
+});
+
+describe("H3's official reference layout", () => {
+  it('defines each subject with its exact words, one line each', () => {
+    const s = studioSections({ ...shot, voices: [{ name: 'Hero voice' }] });
+    expect(s.subjects).toBe(
+      [
+        `<Subject 1> is the character Hero: ${HERO}.`,
+        `<Subject 2> is the prop Sword: ${SWORD}.`,
+        '<Audio 1> is the voice Hero voice, a voice-timbre reference.',
+      ].join('\n'),
+    );
+  });
+
+  it('passes a prompt written to the guide', () => {
+    expect(codes(checkPrompt(r2v(), shot))).toEqual({ problems: [], warnings: [] });
+  });
+
+  it('joins the fields with their labels, in order', () => {
+    const text = joinPromptSections(r2v());
+    expect(text.startsWith('subject_definitions:\n<Subject 1> is the character Hero')).toBe(true);
+    const at = [
+      'subject_definitions:',
+      'summary:',
+      'retention_analysis:',
+      'detailed_description:',
+      'overall_soundscape:',
+      'non_diegetic_music:\nN/A',
+    ].map((l) => text.indexOf(l));
+    expect(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1]!))).toBe(true);
+    expect(promptLayout(r2v())).toBe('r2v');
+    expect(promptLayout(good())).toBe('paragraphs');
+    expect(sectionsFor(r2v())[3]!.header).toBe('detailed_description');
+  });
+
+  it('flags missing music, markers, shot layout and camera words', () => {
+    const c = checkPrompt(
+      r2v({
+        music: '',
+        retention: '<Subject 1> (appears in [Shot 1]): fully_preserved - kept.',
+        summary: 'Hero takes the sword <Subject 2>.',
+        description: DESCRIPTION.replace(
+          'The camera pushes in with small amplitude at slow speed',
+          'The view drifts',
+        )
+          .replace('[Shot 1] ', '')
+          .concat(' [Shot 2] At 00:06.000, the camera cuts to the face of <Subject 1>.'),
+      }),
+      shot,
+    );
+    expect(codes(c).warnings).toEqual(
+      expect.arrayContaining([
+        'SHOT_LAYOUT',
+        'MULTI_SHOT',
+        'CAMERA_MOVE',
+        'RETENTION_MISSING',
+        'NO_MUSIC_FIELD',
+        'SUMMARY_TYPE',
+      ]),
+    );
+    expect(c.warnings.find((w) => w.code === 'RETENTION_MISSING')!.message).toContain(
+      '<Subject 2>',
+    );
+  });
+
+  it('warns when the description is far off the guide length', () => {
+    const c = checkPrompt(
+      r2v({
+        description:
+          'A style line. [Shot 1] <Subject 1> lifts the sword <Subject 2>. The camera holds a static shot.',
+      }),
+      shot,
+    );
+    expect(codes(c).warnings).toEqual(['DESCRIPTION_LENGTH']);
+  });
+
+  it('lets dialogue keep its own punctuation', () => {
+    const c = checkPrompt(
+      r2v({
+        description: DESCRIPTION.replace(
+          'breathing hard.',
+          'breathing hard. <Subject 1> (S1) says: <d>[English] Not yet - not like this.</d>',
+        ),
+      }),
+      shot,
+    );
+    expect(codes(c)).toEqual({ problems: [], warnings: [] });
+  });
+
+  it('still blocks swapped definitions and retyped looks', () => {
+    const swapped = { ...shot, pictures: [shot.pictures[1]!, shot.pictures[0]!] };
+    expect(codes(checkPrompt(r2v(), swapped)).problems).toContain('REF_ORDER_MISMATCH');
+    const retyped = r2v({
+      subjects: studioSections(shot).subjects.replace('amber eyes', 'brown eyes'),
+    });
+    expect(codes(checkPrompt(retyped, shot)).problems).toContain('IDENTITY_MISMATCH');
+  });
+
+  describe('repair', () => {
+    it('fills in exact words saved later', () => {
+      const before = {
+        ...shot,
+        pictures: [shot.pictures[0]!, { ...shot.pictures[1]!, exact_words: '' }],
+      };
+      const r = repairPrompt(r2v({ subjects: studioSections(before).subjects }), shot);
+      expect(r.repairs).toEqual(['EXACT_WORDS']);
+      expect(r.sections!.subjects).toBe(studioSections(shot).subjects);
+      expect(repairPrompt(r.sections, shot).repairs).toEqual([]);
+    });
+
+    it('moves tags when the refs are reordered', () => {
+      const now = { ...shot, pictures: [shot.pictures[1]!, shot.pictures[0]!] };
+      const r = repairPrompt(r2v(), now);
+      expect(r.repairs).toEqual(['TAGS_RENUMBERED', 'OPENING_LINE']);
+      expect(r.sections!.summary).toContain('<Subject 2> wakes');
+      expect(r.sections!.retention!.startsWith('<Subject 2> (appears')).toBe(true);
+      expect(codes(checkPrompt(r.sections, now)).problems).toEqual([]);
+    });
+
+    it('leaves hand-written definitions alone', () => {
+      const mine = r2v({ subjects: 'Subject one is our hero.' });
+      expect(repairPrompt(mine, shot).sections).toBe(mine);
+    });
   });
 });

@@ -7,6 +7,7 @@ import {
   type PromptPurpose,
   PromptPurpose as PurposeSchema,
   joinPromptSections,
+  retentionFor,
   studioSections,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
@@ -42,7 +43,10 @@ export const VARIABLES: Record<string, VarDef> = {
   },
   'shot.voices': { about: 'Its voices, each with its <Audio N> tag' },
   'shot.references': {
-    about: 'The reference map and identity paragraphs the studio puts at the top of the prompt',
+    about: 'The subject_definitions lines the studio puts at the top of the prompt',
+  },
+  'shot.retention': {
+    about: 'The retention_analysis lines to start from: each reference keeps its look',
   },
   'asset.name': { about: 'The asset being built' },
   'asset.description': { about: 'What you told the Director about it' },
@@ -106,6 +110,7 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'shot.pictures',
       'shot.voices',
       'shot.references',
+      'shot.retention',
     ],
   },
   asset_character: {
@@ -385,8 +390,8 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
         .join('\n') || '(none)';
     v['shot.prompt'] = joinPromptSections(s.prompt_sections) || '(not written)';
     v['shot.voices'] = g.voices.map((r, i) => `<Audio ${i + 1}> ${r.name}`).join('\n') || '(none)';
-    const studio = studioSections(g);
-    v['shot.references'] = [studio.refmap, studio.identity].filter(Boolean).join('\n\n');
+    v['shot.references'] = studioSections(g).subjects || '(no references)';
+    v['shot.retention'] = retentionFor(g) || '(no references)';
   }
   return { ...v, ...ctx.extra };
 }

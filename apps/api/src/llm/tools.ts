@@ -4,6 +4,7 @@ import {
   LLM_SECTIONS,
   REWRITE_CODES,
   describeIssues,
+  isOldLayout,
   joinPromptSections,
   studioSections,
   wrongPlaces,
@@ -154,8 +155,8 @@ const needsRewrite = (c: GuideCheck) =>
   [...c.problems, ...c.warnings].some((i) => REWRITE_CODES.has(i.code));
 
 /**
- * Writes a shot's H3 prompt in the guide's layout. The studio writes the reference map and
- * identity from the shot's refs; the model writes action, camera, look, sound and negatives.
+ * Writes a shot's H3 prompt in H3's reference layout. The studio writes subject_definitions
+ * from the shot's refs; the model writes the summary, retention, description, sound and music.
  * If the model's part breaks the guide, it gets the list and one more try.
  */
 export async function writePromptSections(
@@ -170,7 +171,14 @@ export async function writePromptSections(
   const schema = z.toJSONSchema(PromptOut) as Record<string, unknown>;
   delete schema.$schema;
   const studio = studioSections(guideShot(env.db, shot));
-  const ask = `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`;
+  // A change asked for in the chat keeps the rest of a current prompt as it is.
+  const current =
+    notes && shot.prompt_sections && !isOldLayout(shot.prompt_sections)
+      ? joinPromptSections(shot.prompt_sections)
+      : '';
+  const ask = current
+    ? `Change the prompt for ${shot.code} as the notes say. Keep every other part word for word.\n\nNotes: ${notes}\n\nThe prompt now:\n${current}`
+    : `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`;
   const once = async (messages: { role: 'user' | 'assistant'; content: string }[]) => {
     const msg = await callModel(
       { ...env.call, purpose: 'shot_prompt', promptVersion: sys.version, shotId: shot.id },
@@ -196,7 +204,7 @@ export async function writePromptSections(
     { role: 'assistant', content: first.raw },
     {
       role: 'user',
-      content: `That breaks the studio's prompt guide:\n${describeIssues(first.check)}\n\nWrite all five sections again with these fixed. Change nothing else.`,
+      content: `That breaks the studio's prompt guide:\n${describeIssues(first.check)}\n\nWrite all five fields again with these fixed. Change nothing else.`,
     },
   ]);
   return { ...second, rewritten: true };

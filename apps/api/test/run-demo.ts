@@ -49,13 +49,32 @@ function png(name: string, w = 64, h = 36) {
 }
 
 const SECTIONS = {
-  action:
-    '<Subject 1> runs left to right with the pharmacy bag swinging from the right hand of <Subject 1>. <Subject 1> stops and looks down at the grate.',
-  camera: 'Wide, low angle, slow dolly in.',
-  look: '2D donghua animation, cold blue streetlight, heavy rain, wet asphalt reflections.',
-  sound: 'Rain and distant traffic.',
-  negative:
-    'No subtitles, watermarks, logos, extra characters or props, no identity drift, only one pharmacy bag.',
+  summary:
+    '[reference generation] <Subject 1> walks across a wet street grate at night carrying the pharmacy bag <Subject 2>, seen at curb height from the knees down.',
+  retention: [
+    '<Subject 1> (appears in [Shot 1]): fully_preserved - only the legs, jeans and worn canvas high-top sneakers of Kai Mercer are seen, and they are kept; the pose, framing and background come from this shot, not the reference picture.',
+    '<Subject 2> (appears in [Shot 1]): fully_preserved - the brown kraft paper, green cross print and wet dark bottom of Pharmacy Bag are kept; how it is held and framed comes from this shot. The bag <Subject 2> is still in the hand of <Subject 1> and dripping at the end.',
+  ].join('\n'),
+  description: [
+    'The target video is a photoreal live-action film at night, shot like a feature film, with cold wet blue-gray light, heavy rain and a faint amber streetlamp glow on wet iron and asphalt.',
+    "[Shot 1] A low-angle close shot sits on the wet street at curb height, a hand's width above the asphalt, looking across a rusted cast-iron street grate set into the road.",
+    'Rain bounces off the asphalt and runs between the grate bars, and faint steam rises through the gaps into the amber light.',
+    'Only the lower legs of <Subject 1> are in frame, from the knees down.',
+    'The dark worn jeans and gray-white canvas high-top sneakers of <Subject 1> are soaked through.',
+    '<Subject 1> walks into frame from the left and steps onto the grate.',
+    'The bag <Subject 2> hangs low from the right hand of <Subject 1> at the top of the frame, swinging with each step.',
+    'The soaked dark bottom of the bag <Subject 2> drips onto the iron.',
+    'Each sneaker of <Subject 1> lands flat on the bars one step after another, and water splashes up off the iron with every step.',
+    'Halfway across the grate, <Subject 1> slows and stops with one sneaker planted flat on the bars and the other just behind it.',
+    'The bag <Subject 2> swings forward once more, settles, and hangs still beside the knee of <Subject 1>, water dripping from its bottom onto the grate.',
+    'The camera holds a static shot for the whole take, with focus on the wet grate bars and the sneakers of <Subject 1>, and a faint handheld tremor.',
+    'The streetlamp glow slides across the wet iron as the rain keeps falling, and the frame holds on the still legs of <Subject 1> and the dripping bag <Subject 2> at the end.',
+    'Rain hisses on the asphalt and rings on the iron bars, and each step of <Subject 1> slaps the wet metal with a heavy, hollow clank.',
+    'The paper of the bag <Subject 2> rustles as it swings, and a low drip echoes from the sewer below the grate.',
+  ].join(' '),
+  soundscape:
+    'Steady rain hisses on the asphalt and rings on the iron grate. Wet sneaker steps clank on the bars, the paper bag rustles, and a low drip echoes from the sewer below.',
+  music: 'N/A',
 };
 const tu = (id: string, name: string, input: unknown) => ({ type: 'tool_use', id, name, input });
 let n = 0;
