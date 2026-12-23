@@ -31,7 +31,16 @@ import type { ComfyGraph } from '../comfy/graph.js';
 import { recordRepairs } from './issues.js';
 import { recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
-import { blobs, jobs, pods, projects, shotRefs, shots, workflows } from '../db/schema.js';
+import {
+  blobs,
+  jobs,
+  pods,
+  projects,
+  proposals,
+  shotRefs,
+  shots,
+  workflows,
+} from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { shotCodes } from './codes.js';
@@ -417,11 +426,25 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
       code: 'PROMPT_TOO_LONG',
       message: `The prompt is ${text.length.toLocaleString('en-US')} characters; H3 takes ${H3.maxChars.toLocaleString('en-US')}.`,
     });
-  if (!text)
+  if (!text) {
+    const suggested = db
+      .select({ id: proposals.id })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.shotId, shotId),
+          eq(proposals.kind, 'set_prompt'),
+          eq(proposals.status, 'pending'),
+        ),
+      )
+      .get();
     problems.push({
       code: 'NO_PROMPT',
-      message: 'No H3 prompt is written yet. Write it before rendering.',
+      message: suggested
+        ? 'The Director’s prompt is waiting for your approval. Accept it in the chat before rendering.'
+        : 'No H3 prompt is written yet. Write it before rendering.',
     });
+  }
   // The prompt guide: identity, reference labels and the action-slot rules.
   // Tags are checked against the files the job sends, slot by slot.
   const guide = checkShotPrompt(

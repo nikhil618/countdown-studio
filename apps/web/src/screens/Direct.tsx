@@ -214,6 +214,12 @@ function Chat({
     } else el.scrollTop = el.scrollHeight;
   }, [history.data, live, turnAsked]);
 
+  /** Shots with a prompt from the Director still waiting for a yes or no. */
+  const awaiting = new Set(
+    [...(history.data?.turns ?? []).flatMap((t) => t.proposals), ...(live?.proposals ?? [])]
+      .filter((p) => p.kind === 'set_prompt' && p.status === 'pending')
+      .map((p) => p.shot_id),
+  );
   const files = useAttachments();
   const busyIn = live ? null : (history.data?.busy_in ?? null);
   const canSend =
@@ -378,6 +384,7 @@ function Chat({
               turn={t}
               pid={pid}
               shots={detail.shots}
+              awaiting={awaiting}
               have={have}
               debug={!!llm.data?.debug}
               onSend={live || busyIn ? undefined : send}
@@ -396,6 +403,7 @@ function Chat({
           <Turn
             pid={pid}
             shots={detail.shots}
+            awaiting={awaiting}
             have={have}
             live
             turn={{
@@ -498,6 +506,7 @@ function Turn({
   turn,
   pid,
   shots,
+  awaiting,
   live,
   have,
   debug,
@@ -506,6 +515,7 @@ function Turn({
   turn: ChatTurn;
   pid: string;
   shots: Shot[];
+  awaiting: Set<string>;
   live?: boolean;
   have: Set<string>;
   debug?: boolean;
@@ -546,6 +556,7 @@ function Turn({
           p={p}
           pid={pid}
           shot={shots.find((s) => s.id === p.shot_id)}
+          awaiting={awaiting.has(p.shot_id)}
           onSend={onSend}
         />
       ))}
@@ -647,7 +658,8 @@ function show(p: Proposal, side: 'before' | 'after'): string {
   const v = p[side];
   if (p.kind === 'set_prompt') {
     const t = joinPromptSections(v.prompt_sections as Record<string, string> | null);
-    return t.length > 600 ? `${t.slice(0, 600)}…` : t;
+    // The new prompt shows in full: it is what gets approved.
+    return side === 'before' && t.length > 600 ? `${t.slice(0, 600)}…` : t;
   }
   if (p.kind === 'set_refs') {
     const r = v as { pictures: string[]; voices: string[] };
@@ -670,12 +682,15 @@ function ProposalCard({
   p,
   pid,
   shot,
+  awaiting,
   onSend,
 }: {
   p: Proposal;
   pid: string;
   /** The shot as it is now; missing once it is deleted. */
   shot?: Shot;
+  /** The shot has a suggested prompt that isn't decided yet. */
+  awaiting: boolean;
   onSend?: (text: string) => void;
 }) {
   const qc = useQueryClient();
@@ -708,12 +723,16 @@ function ProposalCard({
         <span className={`text-[13px] ${mark[1]}`}>{mark[0]}</span>
       </div>
       {p.reason && <p className="m-0 text-[13px] text-muted">{p.reason}</p>}
-      {p.status !== 'accepted' && (
+      {p.status !== 'accepted' && !(p.kind === 'set_prompt' && !show(p, 'before')) && (
         <p className="m-0 text-sm whitespace-pre-wrap text-faint line-through decoration-[#75798c]">
           {show(p, 'before') || '(empty)'}
         </p>
       )}
-      <p className="m-0 text-sm whitespace-pre-wrap">{show(p, 'after')}</p>
+      <p
+        className={`m-0 text-sm whitespace-pre-wrap ${p.kind === 'set_prompt' ? 'max-h-[360px] overflow-y-auto' : ''}`}
+      >
+        {show(p, 'after')}
+      </p>
       {p.status === 'pending' && (
         <div className="flex flex-wrap gap-2">
           <button
@@ -737,16 +756,20 @@ function ProposalCard({
       {p.status === 'accepted' && shot && !written && (
         <div className="flex flex-col items-start gap-2">
           <p className="m-0 text-[13px] text-muted">
-            {shot.code} has no H3 prompt yet, so it can’t render.
+            {awaiting
+              ? `Accept the suggested prompt for ${shot.code} to render it.`
+              : `${shot.code} has no H3 prompt yet, so it can’t render.`}
           </p>
-          <button
-            type="button"
-            className={btnQuiet}
-            disabled={!onSend}
-            onClick={() => onSend?.(`Write the prompt for ${shot.code}`)}
-          >
-            Write the prompt
-          </button>
+          {!awaiting && (
+            <button
+              type="button"
+              className={btnQuiet}
+              disabled={!onSend}
+              onClick={() => onSend?.(`Write the prompt for ${shot.code}`)}
+            >
+              Write the prompt
+            </button>
+          )}
         </div>
       )}
       {p.status === 'accepted' && written && (
@@ -851,7 +874,7 @@ function ShotPane({
       !!prompt,
       prompt
         ? `Prompt written, ${prompt.length.toLocaleString()} characters`
-        : 'No prompt yet. Write it before rendering',
+        : 'No approved prompt yet',
     ],
     [prompt.length <= 7000, 'Under H3’s 7,000 characters'],
   ] as const;
@@ -1122,7 +1145,7 @@ function Strip({
             <span role="status" className="text-[13px] text-[#cfd3e5]">
               Batch {stage.data.batch.number}: {stage.data.batch.counts.staged} staged
               {stage.data.skipped.length ? `, ${stage.data.skipped.length} left out` : ''}
-              {unwritten ? ` (${unwritten} without a prompt)` : ''}.{' '}
+              {unwritten ? ` (${unwritten} without an approved prompt)` : ''}.{' '}
               <Link to="/render">Send it from Render</Link>
             </span>
           )}
