@@ -24,6 +24,11 @@ export const FilmClip = Trim.extend({
   chosen: z.boolean(),
   /** The whole clip's length, before trimming. */
   clip_s: z.number(),
+  /** The trims as you set them. A joined end is trimmed to the join instead. */
+  own_trim: Trim,
+  /** What the start and end meet: one take with the neighbour, or a join that no longer fits. */
+  join_start: z.enum(['joined', 'stale']).nullable(),
+  join_end: z.enum(['joined', 'stale']).nullable(),
 });
 export type FilmClip = z.infer<typeof FilmClip>;
 

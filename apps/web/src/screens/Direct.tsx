@@ -20,6 +20,8 @@ import { api, streamChat } from '../api';
 import { useCurrent } from '../state';
 import { ChatResizer } from '../components/ChatResizer';
 import { Markdown } from '../components/Markdown';
+import { AddShotDialog } from '../components/AddShotDialog';
+import { ShotJoins } from '../components/ShotJoins';
 import { DeleteShotDialog } from '../components/DeleteShotDialog';
 import { PromptSections } from '../components/PromptSections';
 import { DebugPrompts } from '../components/DebugPrompts';
@@ -969,6 +971,7 @@ function ShotPane({
   const [desc, setDesc] = useState(shot.description);
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [adding, setAdding] = useState<'before' | 'after' | null>(null);
   const takes = useQuery({ queryKey: ['takes', shot.id], queryFn: () => api.takes(shot.id) });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['project', pid] });
@@ -1027,7 +1030,7 @@ function ShotPane({
             <h1 className="m-0 text-2xl font-medium tracking-tight">{shot.title}</h1>
             <span className="text-sm text-muted">{shot.code}</span>
           </div>
-          <div className="flex">
+          <div className="flex flex-wrap">
             <button
               type="button"
               aria-label="Previous shot"
@@ -1046,6 +1049,11 @@ function ShotPane({
             >
               ›
             </button>
+            {(['before', 'after'] as const).map((side) => (
+              <button key={side} type="button" className={btnLink} onClick={() => setAdding(side)}>
+                Add shot {side}
+              </button>
+            ))}
             <button
               type="button"
               aria-label={`Delete ${shot.code}`}
@@ -1056,6 +1064,15 @@ function ShotPane({
             </button>
           </div>
         </div>
+        {adding && (
+          <AddShotDialog
+            detail={detail}
+            shot={shot}
+            side={adding}
+            onAdded={onPick}
+            onClose={() => setAdding(null)}
+          />
+        )}
         {deleting && (
           <DeleteShotDialog
             detail={detail}
@@ -1099,6 +1116,7 @@ function ShotPane({
           />
           <ErrorText error={save.error} />
         </div>
+        <ShotJoins shots={detail.shots} shot={shot} />
         <Staging shot={shot} />
       </div>
 
@@ -1302,11 +1320,20 @@ function Strip({
                   key={s.id}
                   type="button"
                   aria-pressed={s.id === current}
-                  aria-label={`${s.code}, ${s.title}, ${s.duration_s} seconds`}
+                  aria-label={`${s.code}, ${s.title}, ${s.duration_s} seconds${s.join ? ', one take with the shot before' : ''}`}
                   onClick={() => onPick(s.id)}
                   style={{ width: `${Math.max(36, s.duration_s * 9)}px` }}
-                  className="flex flex-none flex-col gap-1.5 text-left"
+                  className="relative flex flex-none flex-col gap-1.5 text-left"
                 >
+                  {s.join && (
+                    <span
+                      aria-hidden="true"
+                      title="One take with the shot before"
+                      className="absolute top-4.5 left-1 text-sm text-accent"
+                    >
+                      ↔
+                    </span>
+                  )}
                   <span
                     className={`block h-14 w-full rounded ${s.status === 'succeeded' ? 'bg-accent/60' : s.status === 'queued' || s.status === 'running' ? 'bg-accent/25' : 'border border-muted/50'} ${s.id === current ? 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]' : ''}`}
                   />

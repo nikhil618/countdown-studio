@@ -2,7 +2,7 @@ import { and, eq, inArray, notInArray, type SQL } from 'drizzle-orm';
 import type { JobType } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { assetBuilds, batches, jobs, pods, shots, workflows } from '../db/schema.js';
-import { podFitsWorkflow, podsWithRoom } from './pods.js';
+import { NO_STUDIO_NODES, podFitsJob, podFitsWorkflow, podsWithRoom } from './pods.js';
 
 type JobRow = typeof jobs.$inferSelect;
 type PodRow = typeof pods.$inferSelect;
@@ -178,7 +178,7 @@ function reason(
     if (pin) return `Waiting for ${pin.name}, the only pod it may use: ${stateWord(pin)}.`;
     return `No pod is answering (${allowed.map((p) => `${p.name}: ${stateWord(p)}`).join('; ')}). It goes out once one is back and passes Check.`;
   }
-  const fits = answering.map((p) => ({ p, fit: podFitsWorkflow(p, r.workflowId) }));
+  const fits = answering.map((p) => ({ p, fit: podFitsJob(p, r) }));
   const good = fits.filter((f) => f.fit === true).map((f) => f.p);
   if (good.length) {
     if (good.some((p) => withRoom.has(p.id))) return 'Going to a pod in a moment.';
@@ -187,6 +187,7 @@ function reason(
   const unchecked = fits.filter((f) => f.fit === undefined).map((f) => f.p);
   if (unchecked.length)
     return `Waiting for ${list(unchecked.map((p) => p.name))} to pass Check for ${wf}.`;
+  if (answering.some((p) => podFitsWorkflow(p, r.workflowId))) return NO_STUDIO_NODES;
   return r.error ?? `No pod has everything ${wf} needs. Add it to a pod, then check the pod again.`;
 }
 

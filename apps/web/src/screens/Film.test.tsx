@@ -12,7 +12,8 @@ let sent: { call: string; body: unknown }[];
 let frames: FrameRequestCallback[];
 
 beforeEach(() => {
-  const clip = { trim_start_s: 0, trim_end_s: 0, clip_s: 4 };
+  const own_trim = { trim_start_s: 0, trim_end_s: 0 };
+  const clip = { ...own_trim, own_trim, clip_s: 4, join_start: null, join_end: null };
   const shot = { description: 'Rain falls.', takes: 0, clip: null, length_s: 2 };
   film = {
     project_id: 'prj_1',
@@ -49,7 +50,7 @@ beforeEach(() => {
       if (path.endsWith('/film')) return Response.json(film);
       if (path === '/api/jobs/job_b/trim') {
         const t = sent.at(-1)!.body as { trim_start_s: number; trim_end_s: number };
-        Object.assign(film.shots[1]!.clip!, t);
+        Object.assign(film.shots[1]!.clip!, t, { own_trim: t });
         film.shots[1]!.length_s = 4 - t.trim_start_s - t.trim_end_s;
         return Response.json(t);
       }
@@ -130,4 +131,19 @@ it('shows a card in place of a clip the browser can’t play', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /S1-C2, Kai/ }));
   fireEvent.error(screen.getByLabelText('S1-C2, Kai'));
   expect(await screen.findByText('S1-C2 · This clip can’t be played')).toBeVisible();
+});
+
+it('leaves the ends a join cuts alone, and saves only the user’s own trims', async () => {
+  Object.assign(film.shots[1]!.clip!, {
+    ...{ trim_start_s: 1, join_start: 'joined', own_trim: { trim_start_s: 0.5, trim_end_s: 0 } },
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /S1-C2, Kai/ }));
+  expect(await screen.findByText(/plays as one take with the shot before it/)).toBeVisible();
+  expect(screen.getByLabelText('Cut at the start (s)')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Start here' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Undo trims' })).toBeNull();
+  const end = screen.getByLabelText('Cut at the end (s)');
+  fireEvent.change(end, { target: { value: '0.25' } });
+  fireEvent.blur(end);
+  await waitFor(() => expect(sent[0]?.body).toEqual({ trim_start_s: 0.5, trim_end_s: 0.25 }));
 });

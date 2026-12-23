@@ -15,6 +15,8 @@ export function setAttachmentStore(blobs: BlobStore) {
   store = blobs;
 }
 
+export const attachmentStore = () => store;
+
 /** Longest text file sent as is; longer ones are cut with a note. */
 const MAX_TEXT = 200_000;
 

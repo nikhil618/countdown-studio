@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 import type {
   AssetKind,
   CreateShotsBody,
   PatchShotBody,
   Shot,
   ShotMaterialsBody,
+  ShotJoin,
   ShotStaging,
   ShotStatus,
 } from '@studio/shared';
@@ -27,6 +28,7 @@ import { newId } from '../lib/ids.js';
 import { isAnswering } from '../llm/director.js';
 import { codesFor } from './codes.js';
 import { deleteConversation, directorKey } from './conversations.js';
+import { shotJoins } from './joins.js';
 import { fileUrl } from './library.js';
 import { touch } from './projects.js';
 
@@ -67,12 +69,14 @@ export function shotDtos(db: Db, projectId: string): Shot[] {
     .orderBy(asc(shotRefs.position))
     .all();
   const frameShape = frameShapeOf(db, projectId);
+  const joins = shotJoins(db, rows, codes);
   return rows.map((r) =>
     toDto(
       r,
       codes.get(r.id)!,
       frameShape,
       refs.filter((x) => x.ref.shotId === r.id),
+      joins.get(r.id) ?? null,
     ),
   );
 }
@@ -111,6 +115,7 @@ function toDto(
   code: string,
   frameShape: string,
   refs: (RefRow & { version: typeof assetVersions.$inferSelect })[],
+  join: ShotJoin | null,
 ): Shot {
   return {
     id: r.id,
@@ -134,6 +139,7 @@ function toDto(
       url: fileUrl(x.version.sha256),
     })),
     cut_job_id: r.cutJobId ?? null,
+    join,
     revision: r.revision,
     created_at: r.createdAt,
     updated_at: r.updatedAt,
@@ -189,7 +195,14 @@ export function createShots(
 ) {
   const key = `${projectId}:shots:${body.request_id}`;
   const fingerprint = createHash('sha256')
-    .update(JSON.stringify({ a: body.after_shot_id ?? null, s: body.shots }))
+    .update(
+      JSON.stringify({
+        a: body.after_shot_id ?? null,
+        s: body.shots,
+        ...(body.before_shot_id && { b: body.before_shot_id }),
+        ...(body.one_take && { t: true }),
+      }),
+    )
     .digest('hex');
   const ids = db.transaction((tx) => {
     const prior = tx.select().from(idempotency).where(eq(idempotency.key, key)).get();
@@ -211,6 +224,17 @@ export function createShots(
       if (i < 0) throw badRequest('after_shot_id is not a shot in this project');
       at = i + 1;
     }
+    if (body.before_shot_id) {
+      const i = order.indexOf(body.before_shot_id);
+      if (i < 0) throw badRequest('before_shot_id is not a shot in this project');
+      if (body.after_shot_id && i !== at)
+        throw badRequest('before_shot_id must be the shot right after after_shot_id');
+      at = i;
+    }
+    const besideId = body.after_shot_id ?? body.before_shot_id;
+    if (body.one_take && !besideId)
+      throw badRequest('Name the shot to play as one take with, before or after');
+    const beside = body.one_take ? shotRow(tx as unknown as Db, besideId!) : undefined;
     const t = now();
     const created = body.shots.map((s) => {
       const id = newId('shot');
@@ -219,7 +243,7 @@ export function createShots(
           id,
           projectId,
           position: 0,
-          part: s.part,
+          part: s.part || (beside?.part ?? ''),
           title: s.title,
           description: s.description,
           durationS: s.duration_s,
@@ -231,6 +255,7 @@ export function createShots(
     });
     order.splice(at, 0, ...created);
     writeOrder(tx as unknown as Db, order);
+    if (beside) oneTake(tx as unknown as Db, created, beside, body);
     tx.insert(idempotency).values({ key, fingerprint, response: created, createdAt: t }).run();
     touch(tx as unknown as Db, projectId);
     return { ids: created, deduplicated: false };
@@ -240,6 +265,53 @@ export function createShots(
     shots: ids.ids.map((id) => all.find((s) => s.id === id)!),
     deduplicated: ids.deduplicated,
   };
+}
+
+/**
+ * Joins new shots into one take with the shots around them, and gives them that shot's
+ * references. Its place picture stays off: the joined frames already show the place.
+ */
+function oneTake(
+  db: Db,
+  created: string[],
+  beside: ShotRow,
+  at: { after_shot_id?: string; before_shot_id?: string },
+) {
+  const join = (id: string, prev: string, kind: 'continues' | 'led_into', prompted = true) =>
+    db.update(shots).set({ join: { prev, kind, prompted } }).where(eq(shots.id, id)).run();
+  const { after_shot_id: after, before_shot_id: before } = at;
+  // Each new shot is made from the finished one, so before a shot the chain runs backwards.
+  created.forEach((id, i) => {
+    const prev = created[i - 1] ?? after;
+    if (prev) join(id, prev, after ? 'continues' : 'led_into');
+  });
+  if (before) join(before, created.at(-1)!, 'led_into');
+  const refs = db
+    .select({ assetId: shotRefs.assetId, role: shotRefs.role })
+    .from(shotRefs)
+    .innerJoin(assets, eq(assets.id, shotRefs.assetId))
+    .where(and(eq(shotRefs.shotId, beside.id), ne(assets.kind, 'scene')))
+    .orderBy(asc(shotRefs.position))
+    .all();
+  if (refs.length)
+    db.insert(shotRefs)
+      .values(created.flatMap((shotId) => refs.map((r, position) => ({ shotId, position, ...r }))))
+      .run();
+}
+
+/** A shot's new prompt was written with its joins in mind. */
+function markPrompted(db: Db, r: ShotRow) {
+  const order = orderedIds(db, r.projectId);
+  const next = order[order.indexOf(r.id) + 1];
+  const mark = (s: ShotRow, kind: string) => {
+    if (s.join?.kind === kind && !s.join.prompted)
+      db.update(shots)
+        .set({ join: { ...s.join, prompted: true } })
+        .where(eq(shots.id, s.id))
+        .run();
+  };
+  mark(r, 'continues');
+  if (next) mark(shotRow(db, next), 'led_into');
 }
 
 export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
@@ -262,6 +334,7 @@ export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
       })
       .where(eq(shots.id, id))
       .run();
+    if (body.prompt_sections) markPrompted(tx as unknown as Db, r);
     if (body.position !== undefined) {
       const order = orderedIds(tx as unknown as Db, r.projectId).filter((x) => x !== id);
       order.splice(Math.min(body.position, order.length), 0, id);

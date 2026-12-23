@@ -19,8 +19,10 @@ import { createShots, getShot, setMaterials, shotDtos } from '../store/shots.js'
 import { stageShots } from '../store/batches.js';
 import { systemPrompt } from '../store/prompts.js';
 import { projectPlaces } from '../store/places.js';
+import { joinedSides, setJoin } from '../store/joins.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
+import { joinBrief } from './joinbrief.js';
 import { PlacesBusy, planShot } from './places.js';
 import { createProposal, type NewProposal } from './proposals.js';
 
@@ -101,6 +103,7 @@ function describeShot(s: Shot) {
   const r = refNames(s);
   return [
     `${s.code} ${s.title} (${s.duration_s}s, ${s.status})${s.part ? ` part: ${s.part}` : ''}`,
+    ...(s.join ? [`Join with the shot before: ${s.join.kind}. ${s.join.note}`] : []),
     `Description: ${s.description || '(none)'}`,
     s.staging
       ? `Plan: action in ${s.staging.action_in}; camera in ${s.staging.camera_in}; the camera sees ${s.staging.camera_sees}`
@@ -176,10 +179,17 @@ export async function writePromptSections(
     notes && shot.prompt_sections && !isOldLayout(shot.prompt_sections)
       ? joinPromptSections(shot.prompt_sections)
       : '';
+  const joined = await joinBrief(env.db, shot);
   const ask = current
     ? `Change the prompt for ${shot.code} as the notes say. Keep every other part word for word.\n\nNotes: ${notes}\n\nThe prompt now:\n${current}`
     : `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`;
-  const once = async (messages: { role: 'user' | 'assistant'; content: string }[]) => {
+  type Content = Anthropic.Beta.Messages.BetaUserMessageParam['content'];
+  let pictures = joined?.pictures ?? [];
+  const opening = (): Content =>
+    joined
+      ? ([{ type: 'text', text: `${ask}\n\n${joined.text}` }, ...pictures] as unknown as Content)
+      : ask;
+  const once = async (messages: { role: 'user' | 'assistant'; content: Content }[]) => {
     const msg = await callModel(
       { ...env.call, purpose: 'shot_prompt', promptVersion: sys.version, shotId: shot.id },
       {
@@ -197,10 +207,19 @@ export async function writePromptSections(
     const sections: Record<string, string> = { ...studio, ...parsed.data };
     return { raw, sections, check: checkShotPrompt(env.db, shot, sections) };
   };
-  const first = await once([{ role: 'user', content: ask }]);
+  let first: Awaited<ReturnType<typeof once>>;
+  try {
+    first = await once([{ role: 'user', content: opening() }]);
+  } catch (e) {
+    // Not every model takes pictures; the words alone still say where the other shot stops.
+    const refused = [400, 404, 415, 422].includes((e as { status?: number })?.status ?? 0);
+    if (!pictures.length || !refused) throw e;
+    pictures = [];
+    first = await once([{ role: 'user', content: opening() }]);
+  }
   if (!needsRewrite(first.check)) return { ...first, rewritten: false };
   const second = await once([
-    { role: 'user', content: ask },
+    { role: 'user', content: opening() },
     { role: 'assistant', content: first.raw },
     {
       role: 'user',
@@ -258,7 +277,7 @@ export const TOOLS = [
       const all = shotDtos(env.db, env.projectId);
       const lines = all.map((s) => {
         const r = refNames(s);
-        return `${s.code} | ${s.title} | ${s.duration_s}s | ${s.status} | part ${s.part || '-'} | pictures: ${r.pictures.join(', ') || '-'} | voices: ${r.voices.join(', ') || '-'} | prompt: ${s.prompt_sections ? 'yes' : 'no'}`;
+        return `${s.code} | ${s.title} | ${s.duration_s}s | ${s.status} | part ${s.part || '-'} | pictures: ${r.pictures.join(', ') || '-'} | voices: ${r.voices.join(', ') || '-'} | prompt: ${s.prompt_sections ? 'yes' : 'no'}${s.join ? ' | one take with the shot before' : ''}`;
       });
       return { result: lines.join('\n') || 'No shots yet.', label: 'Read the storyboard' };
     },
@@ -288,6 +307,15 @@ export const TOOLS = [
       'Adds new shots to the storyboard, applied straight away. Each shot is 4 to 15 whole seconds with one clear action beat. Pictures and voices are asset names from the project, in the order they should load. Leave places out: each shot gets its place with plan_shot and set_refs.',
     input: z.object({
       after: ShotCode.optional().describe('Insert after this shot; leave out to add at the end'),
+      before: ShotCode.optional().describe(
+        'Insert before this shot. With after too, the new shot goes between the two',
+      ),
+      one_take: z
+        .boolean()
+        .default(false)
+        .describe(
+          'True when the new shots and the shot named in after or before play as one unbroken camera take, with no cut. Describe only what happens next (or just before), from the same camera',
+        ),
       shots: z
         .array(
           z.object({
@@ -303,7 +331,14 @@ export const TOOLS = [
         .max(40),
     }),
     run: async (env, i) => {
-      const after = i.after ? findShot(env.db, env.projectId, i.after).id : undefined;
+      const after = i.after ? changeable(env, i.after).id : undefined;
+      const before = i.before
+        ? (after ? findShot(env.db, env.projectId, i.before) : changeable(env, i.before)).id
+        : undefined;
+      if (env.onlyShotId && !after && !before)
+        throw new ToolError(
+          'Say which side of this shot it goes: name this shot in after or before.',
+        );
       // Which place fits depends on where the camera is, so places wait for plan_shot.
       const places = new Set(projectPlaces(env.db, env.projectId).map((p) => p.asset_id));
       let left = false;
@@ -316,6 +351,8 @@ export const TOOLS = [
       const { shots } = createShots(env.db, env.projectId, {
         request_id: `${env.turnId}:${env.toolUseId}`,
         after_shot_id: after,
+        before_shot_id: before,
+        one_take: i.one_take,
         shots: i.shots.map((s) => ({
           part: s.part,
           title: s.title,
@@ -324,16 +361,35 @@ export const TOOLS = [
         })),
       });
       shots.forEach((s, n) => {
-        if (refs[n]!.length)
-          setMaterials(env.db, s.id, { expected_revision: s.revision, refs: refs[n]! });
+        // One take already has the refs of the shot it joins; add any others.
+        const have = s.refs.map((r) => ({ asset_id: r.asset_id, role: r.role }));
+        const more = refs[n]!.filter((r) => !have.some((h) => h.asset_id === r.asset_id));
+        if (more.length)
+          setMaterials(env.db, s.id, { expected_revision: s.revision, refs: [...have, ...more] });
       });
       env.onShotsChanged();
       const codes = shotDtos(env.db, env.projectId)
         .filter((s) => shots.some((x) => x.id === s.id))
         .map((s) => s.code);
       return {
-        result: `Added ${codes.join(', ')}.${left ? ' Places were left off: call plan_shot for each shot, then set_refs.' : ''}`,
+        result: `Added ${codes.join(', ')}.${left ? ' Places were left off: call plan_shot for each shot, then set_refs.' : ''}${i.one_take ? ` They play as one take with ${i.after ?? i.before}, whose characters, props and voices they have. They need no place picture. Each is rendered once the shot it joins has a take in the cut.` : ''}`,
         label: `Added ${shots.length} ${shots.length === 1 ? 'shot' : 'shots'}`,
+      };
+    },
+  }),
+  tool({
+    name: 'join_shot',
+    description:
+      'Sets how a shot meets the one before it, applied straight away. "continues": one unbroken take, this shot is rendered from the last frames of the one before. "led_into": one unbroken take, the shot before is rendered so it ends on the first frames of this one; use it when this shot already has the take to keep. "cut": a new view, the usual. Join only shots seen by the same camera, and at most three in a row.',
+    input: z.object({ shot: ShotCode, join: z.enum(['continues', 'led_into', 'cut']) }),
+    run: async (env, i) => {
+      const s = setJoin(env.db, changeable(env, i.shot).id, i.join);
+      env.onShotsChanged();
+      return {
+        result: s.join
+          ? `${s.join.note} The place picture can come off the shot that is rendered second, and its prompt has to be written again now if it had one.`
+          : `${s.code} starts on a new view.`,
+        label: s.join ? `Joined ${s.code} to the shot before` : `${s.code} starts with a cut`,
       };
     },
   }),
@@ -426,8 +482,10 @@ export const TOOLS = [
       const taken = projectAssetList(env.db, env.projectId).some(
         (a) => a.name.trim().toLowerCase() === i.place_name.toLowerCase(),
       );
+      // Joined shots already show the place in the frames they share.
+      const { after, before } = joinedSides(env.db, planned);
       const needs: AssetNeed[] =
-        st.places && !st.places.some((p) => p.fits)
+        !after && !before && st.places && !st.places.some((p) => p.fits)
           ? [
               {
                 name: taken ? `${i.place_name} (${s.code} view)` : i.place_name,
@@ -439,7 +497,7 @@ export const TOOLS = [
           : [];
       return {
         result:
-          `Planned ${s.code}. ${placeAdvice(planned)}` +
+          `Planned ${s.code}. ${after || before ? `It is one take with ${[after, before].flatMap((x) => (x ? [x.code] : [])).join(' and ')}, whose frames already show the place. Leave place pictures off.` : placeAdvice(planned)}` +
           (needs.length
             ? ` The filmmaker now sees a button to build ${needs[0]!.name}, so don't call request_assets for it. Don't suggest refs with it or write the prompt until it is built.`
             : '') +
@@ -640,8 +698,8 @@ const TOOL_PARAMS: Anthropic.Beta.Messages.BetaTool[] = TOOLS.map((t) => {
   };
 });
 
-/** Whole film has the story and the storyboard in its instructions; a shot's chat adds no shots. */
-const NOT_IN = { film: ['read_story'], shot: ['get_storyboard', 'add_shots'] };
+/** Whole film has the story and the storyboard in its instructions already. */
+const NOT_IN = { film: ['read_story'], shot: ['get_storyboard'] };
 const allowed = (name: string, oneShot: boolean) =>
   !NOT_IN[oneShot ? 'shot' : 'film'].includes(name);
 

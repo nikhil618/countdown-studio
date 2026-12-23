@@ -217,6 +217,39 @@ the automatic retry on a declined request.
 
 Clips are saved under `DATA_DIR` as soon as the pod finishes.
 
+### Carry a shot on without a cut
+
+H3 makes one clip at a time. To play two shots as one unbroken take, the studio renders one of
+them onto the saved latent data of the other: 22 frames, picture and sound, are locked, and H3
+makes the rest from there. This works in both directions, so you can continue a clip or make what
+happens just before it.
+
+**Once per pod**, add the studio's two ComfyUI nodes. Upload the `pod/countdown_continuity` folder
+to `ComfyUI/custom_nodes` and restart ComfyUI. There is nothing to install with it and no
+workflow to change: the studio adds the nodes to your H3 shot workflow as it sends it. The
+workflow's mapping needs a frame count in steps of 17 plus 5, which is what H3 makes.
+
+From then on every finished H3 take keeps its data next to the clip. Takes made before that have
+none. Render them again with the same seed, and use the new take in the cut.
+
+On **Direct**:
+
+1. **Add shot before** and **Add shot after** put a new shot beside the open one, as one take with
+   it, as one take with the shots on both sides, or on a new view. The Director can do the same.
+2. **Start** and **End** under a shot say how it meets its neighbours, and what to do next.
+   _Carries on from_ renders the later shot from the end of the earlier one. _Leads into_ renders
+   the earlier shot so it ends on the start of the later one. Pick the one that keeps the take you
+   like.
+3. A shot is joined to its neighbour's take **in the cut**, at the same size. Write its prompt
+   after you join it: the writer sees the frames it has to match.
+
+The new clip repeats the 22 shared frames, and a shot that carries on leaves out the last 17 of
+the one before, where H3 slows down. **Film** cuts both for you, and exports do the same. If you
+change a take in the cut, the join shows as out of date until you render the other shot again.
+
+Each join can copy a little of H3's own softness into the next clip, so keep a chain to about three
+shots, then cut to a new view.
+
 ### Watch the film
 
 **Film** plays every shot of the open project in order. A shot plays the take you chose; if you

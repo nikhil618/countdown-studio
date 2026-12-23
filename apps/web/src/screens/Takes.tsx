@@ -43,6 +43,15 @@ export function TakesScreen() {
   );
 }
 
+/** The shots a shot's next take is rendered onto. */
+function joinedWith(shots: Shot[], shot: Shot): Shot[] {
+  const i = shots.findIndex((s) => s.id === shot.id);
+  return [
+    shots[i]?.join?.kind === 'continues' ? shots[i - 1] : undefined,
+    shots[i + 1]?.join?.kind === 'led_into' ? shots[i + 1] : undefined,
+  ].filter((s): s is Shot => !!s);
+}
+
 function clipOf(j: Job) {
   return j.outputs.find((o) => o.mime.startsWith('video/')) ?? j.outputs[0];
 }
@@ -197,6 +206,7 @@ function Takes({
         <NextTake
           shot={shot}
           frame={frame}
+          joined={joinedWith(shots, shot)}
           takes={list}
           onQueued={refresh}
           onStalePrompt={() => setRefused((n) => n + 1)}
@@ -282,6 +292,23 @@ function TakePane({
       </div>
       <ErrorText error={cut.error} />
       <p className="m-0 text-[13px] text-muted tabular-nums">{facts.join(', ')}</p>
+      {take.joins && (
+        <p className="m-0 text-[13px] text-muted">
+          {[
+            take.joins.after && 'The first 22 frames repeat the end of the shot before.',
+            take.joins.before && 'The last 22 frames repeat the start of the shot after.',
+          ]
+            .filter(Boolean)
+            .join(' ')}{' '}
+          The Film page cuts them out.
+        </p>
+      )}
+      {!take.has_data && (
+        <p className="m-0 text-[13px] text-muted">
+          No take data was saved, so no shot can be joined to this take. Render it again with the
+          same seed on a pod that has the studio’s nodes.
+        </p>
+      )}
       <ClipReport job={take} onSeek={seek} />
       <label className="flex flex-col gap-1 text-[13px] text-muted">
         Your note
@@ -485,12 +512,15 @@ function PromptBox({
 function NextTake({
   shot,
   frame,
+  joined,
   takes,
   onQueued,
   onStalePrompt,
 }: {
   shot: Shot;
   frame: keyof typeof SIZE_PRESETS;
+  /** The shots this one is rendered onto. */
+  joined: Shot[];
   takes: Job[];
   onQueued: () => void;
   onStalePrompt: () => void;
@@ -502,7 +532,10 @@ function NextTake({
     mutationFn: () =>
       api.submitShot(shot.id, {
         ...(seed !== 'new' && { seed }),
-        size: { width: sizes[size]!.width, height: sizes[size]!.height },
+        // A joined shot takes the size of the take it joins.
+        ...(!joined.length && {
+          size: { width: sizes[size]!.width, height: sizes[size]!.height },
+        }),
       }),
     onSuccess: onQueued,
     onError: (e) => {
@@ -545,7 +578,16 @@ function NextTake({
           </label>
         ))}
       </fieldset>
-      <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
+      {joined.length > 0 && (
+        <p className="m-0 text-[13px] text-muted">
+          Made as one take with {joined.map((s) => s.code).join(' and ')}, at the same size. The
+          clip repeats about a second of it, which the Film page cuts out.
+        </p>
+      )}
+      <fieldset
+        hidden={joined.length > 0}
+        className={`m-0 flex-col gap-1 border-0 p-0 ${joined.length ? 'hidden' : 'flex'}`}
+      >
         <legend className="pb-1 text-[13px] text-muted">Size</legend>
         {sizes.map((s, i) => (
           <label key={s.label} className={radio}>

@@ -223,6 +223,7 @@ describe('pods', () => {
         name: 'Text to video v1',
         missing_nodes: ['StartFrameEncode'],
         missing_models: ['model.safetensors'],
+        studio_nodes: false,
       },
     ]);
     const health = (await inject('GET', '/api/health')).json();

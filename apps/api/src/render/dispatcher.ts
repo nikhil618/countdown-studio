@@ -1,6 +1,14 @@
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { ON_POD_STATUSES } from '@studio/shared';
-import { ComfyClient, ComfyError, historyError, outputFiles } from '../comfy/client.js';
+import {
+  ComfyClient,
+  ComfyError,
+  historyError,
+  outputFiles,
+  savedTake,
+  type HistoryEntry,
+} from '../comfy/client.js';
+import { wireTakes, type HeldTakes } from '../comfy/joins.js';
 import { createHash } from 'node:crypto';
 import { applyMapping, needsBlank, outputsFor, runInputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
@@ -21,8 +29,11 @@ import {
   checkPod,
   clientFor,
   forgetPodFiles,
+  hasStudioNodes,
   markPodDown,
+  NO_STUDIO_NODES,
   pingPod,
+  podFitsJob,
   podFitsWorkflow,
   podRow,
   podsWithRoom,
@@ -46,6 +57,8 @@ export type DispatcherOptions = {
   healthMs?: number;
   /** How often to ping a pod that stopped answering, to see if it is back. */
   downPingMs?: number;
+  /** How often to look again for the studio's nodes on a pod without them. */
+  nodeCheckMs?: number;
   /** How long a pod may stay silent before its jobs move on or are marked lost. */
   lostAfterMs?: number;
   /** Times a job is put back in the queue after pods go away, before it fails. */
@@ -80,6 +93,7 @@ export class Dispatcher {
   /** Uploads under way, by pod and file, so two jobs never send the same file at once. */
   private uploads = new Map<string, Promise<string>>();
   private lastDownPing = new Map<string, number>();
+  private lastNodeCheck = new Map<string, number>();
   private ticking?: Promise<void>;
   private stopped = false;
   /** Models of the job last handed out, so its group finishes before another starts. */
@@ -240,14 +254,25 @@ export class Dispatcher {
     this.log.warn({ job: id }, 'job lost with its pod');
   }
 
-  /** Has every pod with room been checked for the workflows that are waiting? */
-  private async ensureChecks(workflowIds: string[]) {
+  /**
+   * Has every pod with room been checked for the workflows that are waiting? One that lacked the
+   * studio's nodes is looked at again now and then, as they are added while the studio runs.
+   */
+  private async ensureChecks(waiting: JobRow[]) {
+    const workflowIds = [...new Set(waiting.map((j) => j.workflowId))];
+    const shots = new Set(waiting.filter((j) => j.kind === 'shot_video').map((j) => j.workflowId));
     const work: Promise<unknown>[] = [];
     for (const p of podsWithRoom(this.db)) {
-      const need = workflowIds.filter((w) => podFitsWorkflow(p, w) === undefined);
+      const again =
+        Date.now() - (this.lastNodeCheck.get(p.id) ?? 0) >= (this.opts.nodeCheckMs ?? 60_000);
+      const need = workflowIds.filter(
+        (w) =>
+          podFitsWorkflow(p, w) === undefined || (again && shots.has(w) && !hasStudioNodes(p, w)),
+      );
       if (need.length === 0) continue;
       let c = this.checking.get(p.id);
       if (!c) {
+        this.lastNodeCheck.set(p.id, Date.now());
         c = checkPod(this.db, p.id, need)
           .catch((e) => this.log.warn({ err: e, pod: p.id }, 'pod check failed'))
           .finally(() => this.checking.delete(p.id));
@@ -275,7 +300,7 @@ export class Dispatcher {
       this.lastGroup,
     );
     if (queued.length === 0) return;
-    await this.ensureChecks([...new Set(queued.map((j) => j.workflowId))]);
+    await this.ensureChecks(queued);
     // Could a waiting job of this model group go to this pod? (As of the start of this pass;
     // jobs handed out meanwhile are seen on the next tick.)
     const seen = new Map<string, boolean>();
@@ -288,7 +313,7 @@ export class Dispatcher {
             (key.get(q.workflowId) ?? '') === group &&
             (!q.pinnedPodId || q.pinnedPodId === p.id) &&
             q.avoidPodId !== p.id &&
-            podFitsWorkflow(p, q.workflowId) === true,
+            podFitsJob(p, q) === true,
         );
         seen.set(k, v);
       }
@@ -331,9 +356,7 @@ export class Dispatcher {
   ): PodRow | undefined {
     const allowed = (p: PodRow) =>
       (!j.pinnedPodId || p.id === j.pinnedPodId) && p.id !== j.avoidPodId;
-    const fit = podsWithRoom(this.db).filter(
-      (p) => allowed(p) && podFitsWorkflow(p, j.workflowId) === true,
-    );
+    const fit = podsWithRoom(this.db).filter((p) => allowed(p) && podFitsJob(p, j) === true);
     const loads = podLoads(
       this.db,
       fit.map((p) => p.id),
@@ -343,7 +366,12 @@ export class Dispatcher {
     if (fit.length) return undefined; // a pod could take it once it finishes its current models
     // Say why it waits when no pod could ever take it as things stand.
     const ready = this.db.select().from(pods).where(eq(pods.state, 'ready')).all().filter(allowed);
-    if (ready.length && ready.every((p) => podFitsWorkflow(p, j.workflowId) === false)) {
+    if (ready.length && ready.every((p) => podFitsJob(p, j) === false)) {
+      if (ready.some((p) => podFitsWorkflow(p, j.workflowId))) {
+        if (j.error !== NO_STUDIO_NODES)
+          this.db.update(jobs).set({ error: NO_STUDIO_NODES }).where(eq(jobs.id, j.id)).run();
+        return undefined;
+      }
       const w = loadWorkflow(this.db, j.workflowId);
       const check = (
         (ready[0]!.checks as {
@@ -467,12 +495,21 @@ export class Dispatcher {
             BLANK_PNG,
           )
         : undefined;
+      const held: HeldTakes = {};
+      const { after, before } = j.inputs.joins ?? {};
+      if (after)
+        held.start = { name: await upload(after.file), drop: after.drop, sound: after.sound };
+      if (before) held.end = { name: await upload(before.file), skip: before.skip };
       if (!this.still(j.id, 'uploading', podId)) return;
-      const graph = applyMapping(
+      const filled = applyMapping(
         w.graph,
         w.mapping,
         runInputsFor(j, w.purpose, { pictures, audios, blank }),
       );
+      const graph =
+        j.kind === 'shot_video'
+          ? wireTakes(filled, { save: hasStudioNodes(podRow(this.db, podId), w.id), held })
+          : filled;
       const promptId = await client.queuePrompt(graph, CLIENT_ID);
       if (!this.still(j.id, 'uploading', podId)) {
         await client.cancel(promptId).catch(() => {});
@@ -563,14 +600,32 @@ export class Dispatcher {
         ensureBlob(this.db, { sha256, bytes, mime, filename: f.filename });
         outputs.push({ sha256, bytes, mime, filename: f.filename, name: f.name });
       }
+      const takeData = await this.takeData(client, h);
       if (!still('downloading')) return;
-      finishJob(this.db, j.id, 'succeeded', { outputs });
+      finishJob(this.db, j.id, 'succeeded', { outputs, takeData });
       this.log.info({ job: j.id, pod: podId, files: outputs.length }, 'job finished');
     } catch (e) {
       if (still('downloading')) {
         this.db.update(jobs).set({ status: 'running' }).where(eq(jobs.id, j.id)).run();
       }
       this.podProblem(podId, e);
+    }
+  }
+
+  /** Keeps the take's latent. A clip is still good without it, so a pod that lost it only warns. */
+  private async takeData(client: ComfyClient, h: HistoryEntry) {
+    const f = savedTake(h);
+    if (!f) return null;
+    try {
+      const { stream } = await client.view(f);
+      const { sha256, bytes } = await this.blobs.put(stream);
+      const file = { sha256, mime: 'application/octet-stream', filename: f.filename };
+      ensureBlob(this.db, { ...file, bytes });
+      return file;
+    } catch (e) {
+      if (!(e instanceof ComfyError) || !e.status || e.status >= 500) throw e;
+      this.log.warn({ err: e }, 'take data missing on the pod');
+      return null;
     }
   }
 

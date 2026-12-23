@@ -101,7 +101,7 @@ describe('shot chats', () => {
       expect(rain).not.toContain(other);
     const tools = s.fake.requests.at(-1)!.tools as { name: string }[];
     expect(tools.map((t) => t.name)).toContain('read_story');
-    expect(tools.map((t) => t.name)).not.toContain('add_shots');
+    expect(tools.map((t) => t.name)).not.toContain('get_storyboard');
 
     // Whole film keeps the story and the storyboard, and hears nothing from the shots.
     await s.tell('FILM-TALK again', s.shots[0], 'film');
@@ -130,13 +130,24 @@ describe('shot chats', () => {
           : last.includes('mine')
             ? revise('S1-C1')
             : last.includes('add')
-              ? use('add_shots', { shots: [] })
+              ? use('add_shots', {
+                  ...(last.includes('next') && { after: 'S1-C1', one_take: true }),
+                  ...(last.includes('far') && { after: 'S1-C2' }),
+                  shots: [{ title: 'More rain', description: 'It pours.', duration_s: 4 }],
+                })
               : say('Noted.'),
     );
     await s.tell('change the other', s.shots[0]);
     expect(s.sent()).toContain('This chat only works on S1-C1');
+    // It can add a shot beside its own, and nowhere else.
     await s.tell('add one', s.shots[0]);
-    expect(s.sent()).toContain('There is no tool add_shots');
+    expect(s.sent()).toContain('name this shot in after or before');
+    await s.tell('add one far off', s.shots[0]);
+    expect(s.sent()).toContain('Tell the filmmaker to open the chat of S1-C2');
+    await s.tell('add one next', s.shots[0]);
+    const now = ProjectDetail.parse((await inject('GET', `/api/projects/${s.id}`)).json()).shots;
+    expect(now.map((x) => x.title).slice(0, 3)).toEqual(['Rain', 'More rain', 'Claw']);
+    expect(now[1]).toMatchObject({ join: { kind: 'continues', state: 'waiting' } });
 
     const events = await s.tell('change mine', s.shots[0]);
     const p = events.find((e) => e.type === 'proposal')!.proposal as { id: string };

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JobJoins } from './join.js';
 import { FrameShape } from './models.js';
 
 // ---------- Pods ----------
@@ -14,6 +15,8 @@ export const WorkflowCheck = z.object({
   name: z.string(),
   missing_nodes: z.array(z.string()),
   missing_models: z.array(z.string()),
+  /** The pod has the studio's own nodes, which save take data and join shots. */
+  studio_nodes: z.boolean().optional(),
 });
 export type WorkflowCheck = z.infer<typeof WorkflowCheck>;
 
@@ -384,6 +387,10 @@ export const Job = z.object({
   waiting_reason: z.string().nullable(),
   /** What the clip check found, for shot clips; null until it has run. */
   clip_check: ClipCheck.nullable(),
+  /** Its take data is saved, so other shots can be joined to it. */
+  has_data: z.boolean(),
+  /** The takes it was built onto; null for a shot that stands alone. */
+  joins: JobJoins.nullable(),
 });
 export type Job = z.infer<typeof Job>;
 
@@ -422,6 +429,8 @@ export const JobDetails = z.object({
   comfy_prompt_id: z.string().nullable(),
   pictures: z.array(JobSentFile),
   audios: z.array(JobSentFile),
+  /** Data of the takes it joins: which end each one holds, and its name on the pod. */
+  takes: z.array(z.object({ end: z.enum(['start', 'end']), pod_filename: z.string() })),
   /** Music jobs: the track name, lyrics and length. */
   music: z.object({ name: z.string(), lyrics: z.string(), duration_s: z.number() }).nullable(),
   /** Only these named outputs of the workflow are kept. */

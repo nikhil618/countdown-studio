@@ -1,5 +1,6 @@
 import type { ComfyGraph } from './graph.js';
 import { isLink } from './graph.js';
+import { STUDIO_NODES } from './joins.js';
 import type { Mapping } from './mapping.js';
 
 type ObjectInfo = Record<
@@ -12,6 +13,8 @@ export type WorkflowCheck = {
   name: string;
   missing_nodes: string[];
   missing_models: string[];
+  /** Has the nodes that save take data and join shots; unset in checks made before those. */
+  studio_nodes?: boolean;
 };
 
 /**
@@ -52,5 +55,6 @@ export function checkWorkflowOnPod(
     name: w.name,
     missing_nodes: [...missing_nodes].sort(),
     missing_models: [...missing_models].sort(),
+    studio_nodes: STUDIO_NODES.every((c) => !!info[c]),
   };
 }
