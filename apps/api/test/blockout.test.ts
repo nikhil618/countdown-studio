@@ -1,9 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  BlockoutPlay,
   Job,
   JobDetails,
   Preflight,
@@ -14,19 +16,25 @@ import {
   type BlockoutScene,
   type Shot,
 } from '@studio/shared';
+import { len, Set3D, shares, stage, sub, tidy } from '@studio/blockout';
 import { checkStage } from '../src/blockout/check.js';
-import { len, sub } from '../src/blockout/math.js';
-import { Raster } from '../src/blockout/raster.js';
-import { stage, tidy } from '../src/blockout/stage.js';
 import { cameraWords } from '../src/blockout/words.js';
 import { retime } from '../src/blockout/write.js';
 import { guideTag, wireGuide } from '../src/comfy/guide.js';
 import type { ComfyGraph } from '../src/comfy/graph.js';
+import { ffmpegPath } from '../src/render/clipcheck.js';
 import { pictureOf } from '../src/render/ffmpeg.js';
 import { STREET } from './blockout-scene.js';
 import { fakeLlm } from './fake-llm.js';
 import { H3_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { makeApp, writePrompt } from './helpers.js';
+
+/** The last frame of a clip as red, green and blue bytes. */
+const lastFrame = (file: string) =>
+  execFileSync(ffmpegPath(), [
+    ...['-loglevel', 'error', '-sseof', '-0.1', '-i', file, '-frames:v', '1'],
+    ...['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+  ]);
 
 const SHAPE = { w: 1344, h: 768 };
 const play = (s: BlockoutScene, seconds = 8) => stage(tidy(s, seconds).scene, seconds);
@@ -130,20 +138,19 @@ describe('the scene', () => {
     expect(checkStage(play(change(f)), SHAPE).join('\n')).toMatch(said);
   });
 
-  it('draws nearer things over farther ones, whatever the order', () => {
-    const st = play(
-      change((s) => {
-        s.things = [];
-        s.people = s.people.slice(0, 1);
-      }),
-    );
-    const r = new Raster(320, 180);
-    st.draw(r, st.moment(6));
-    const n = r.counts();
-    expect(n[1]! / r.inv.length).toBeGreaterThan(0.03);
-    const { color, depth } = r.shrink(2, 1, 0.01);
-    expect(color.length).toBe(160 * 90 * 3);
-    expect(Math.max(...depth)).toBeGreaterThan(60);
+  it('counts only what the camera can see', () => {
+    const plain = (fence: boolean) =>
+      play(
+        change((s) => {
+          s.things = [];
+          s.people = s.people.slice(0, 1);
+          if (fence) s.set.push({ ...s.set[0]!, x: 0, z: -2.6, w: 9, h: 3, d: 0.1, turn: 0 });
+        }),
+      );
+    const kai = (st: ReturnType<typeof play>) => shares(new Set3D(st, SHAPE), 6).get(1) ?? 0;
+    expect(kai(plain(false))).toBeGreaterThan(0.03);
+    expect(kai(plain(false))).toBeLessThan(0.5);
+    expect(kai(plain(true))).toBe(0);
   });
 });
 
@@ -237,7 +244,20 @@ describe('blockouts of a shot', () => {
       const file = path.join(os.tmpdir(), `${v!.id}.mp4`);
       await writeFile(file, (await app.inject({ url })).rawPayload);
       expect(await pictureOf(file)).toEqual({ frames: 107, fps: 24 });
+      // Kai is the only red thing in the color clip; the depth clip is gray, near and far.
+      const px = lastFrame(file);
+      const spread = Array.from({ length: px.length / 3 }, (_, i) => px[i * 3]! - px[i * 3 + 1]!);
+      const red = spread.filter((d) => d > 70).length / spread.length;
+      if (url === v!.video_url) expect(red).toBeGreaterThan(0.01);
+      else {
+        expect(red).toBe(0);
+        expect(Math.max(...px) - Math.min(...px)).toBeGreaterThan(120);
+      }
     }
+
+    const live = BlockoutPlay.parse((await inject('GET', `/blockouts/${v!.id}/scene`)).json());
+    expect(live).toMatchObject({ duration_s: 4, w: 896, h: 512 });
+    expect(live.scene.people[0]!.name).toBe('Kai');
 
     // Off until it is switched on; then it goes with the render and into its prompt.
     pod = await startFakeComfy();

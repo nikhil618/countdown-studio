@@ -1,5 +1,4 @@
-import { dot, len, sub } from './math.js';
-import { cast, type Stage } from './stage.js';
+import { cast, dot, len, sub, type Stage } from '@studio/blockout';
 
 const s1 = (t: number) => (Math.round(t * 10) / 10).toString();
 

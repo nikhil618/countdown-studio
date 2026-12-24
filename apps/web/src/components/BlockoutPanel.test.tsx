@@ -1,13 +1,32 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Blockout, Shot, ShotBlockouts } from '@studio/shared';
+import type { Blockout, BlockoutPlay, Shot, ShotBlockouts } from '@studio/shared';
 import { BlockoutPanel } from './BlockoutPanel';
+
+/** jsdom draws no 3D, so the player only notes what it is told. */
+const player = vi.hoisted(() => ({ looks: [] as string[], times: [] as number[], closed: 0 }));
+vi.mock('@studio/blockout/controls', () => ({
+  Player: class {
+    setLook = (l: string) => void player.looks.push(l);
+    seek = (t: number) => void player.times.push(t);
+    dispose = () => void player.closed++;
+  },
+}));
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+const aim = { at: 'point', x: 0, y: 1, z: 0 };
+const PLAY: BlockoutPlay = {
+  scene: {
+    ...{ summary: '', ground: true, set: [], people: [], things: [] },
+    camera: { style: 'smooth', x: 0, y: 2, z: 5, aim, lens: 35, moves: [] },
+  },
+  ...{ duration_s: 4, w: 896, h: 512 },
+};
 
 const version = (n: number, more: Partial<Blockout> = {}): Blockout => ({
   ...{ id: `blk_${n}`, shot_id: 'shot_1', number: n, request: 'Crane down.', from_number: null },
@@ -28,6 +47,7 @@ function mount(state: ShotBlockouts) {
         const body = init.body ? (JSON.parse(init.body as string) as unknown) : undefined;
         sent.push({ call: `${init.method} ${url}`, body });
       }
+      if (String(url).endsWith('/scene')) return Response.json(PLAY);
       return Response.json(state);
     }),
   );
@@ -93,4 +113,18 @@ it('shows how far it is, what the checks found, and how to fit it to the shot', 
   fireEvent.click(screen.getByRole('button', { name: '1 (guide)' }));
   expect(screen.getByText(/camera is inside the wall/)).toBeVisible();
   expect(screen.getByRole('checkbox')).toBeChecked();
+});
+
+it('plays the scene live, through the shot’s camera or a free one', async () => {
+  mount({ versions: [version(1)], guide_id: null, guide_problem: null });
+  fireEvent.click(await screen.findByRole('button', { name: 'Look around in 3D' }));
+  expect(await screen.findByLabelText('Blockout 1, live in 3D')).toBeVisible();
+  expect(player.looks.at(-1)).toBe('film');
+  fireEvent.click(screen.getByRole('button', { name: 'Free camera' }));
+  expect(player.looks.at(-1)).toBe('free');
+  fireEvent.change(screen.getByLabelText('Time in the shot'), { target: { value: '2.5' } });
+  expect(player.times.at(-1)).toBe(2.5);
+  fireEvent.click(screen.getByRole('button', { name: 'Color' }));
+  expect(screen.getByLabelText('Blockout 1, color')).toBeVisible();
+  expect(player.closed).toBe(1);
 });

@@ -1,8 +1,7 @@
 import type { BlockoutScene } from '@studio/shared';
-import { drawBody, drawShape, personAt, thingAt, type Body, type Placed } from './actors.js';
-import { cameraPath } from './camera.js';
+import { personAt, thingAt, type Body, type Placed } from './actors.js';
+import { cameraPath, type View } from './camera.js';
 import { add, clamp, turned, type V } from './math.js';
-import { Mesh, type Raster, type View } from './raster.js';
 
 /** Colors that stay apart from each other and from the gray set. */
 export const COLORS = [
@@ -18,7 +17,7 @@ export const COLORS = [
   { name: 'lime', rgb: [160, 206, 50] },
 ] as const;
 
-const TONE: Record<string, V> = {
+export const TONE: Record<string, V> = {
   dark: [92, 95, 100],
   mid: [138, 141, 146],
   light: [186, 188, 191],
@@ -144,7 +143,7 @@ export type Moment = {
   }[];
 };
 
-/** A tidied scene, ready to be looked at and drawn at any moment. */
+/** A tidied scene, ready to be looked at at any moment. */
 export function stage(scene: BlockoutScene, duration: number) {
   const colors = cast(scene);
   const people = scene.people.map((p) => ({ name: p.name, at: personAt(p, duration) }));
@@ -172,30 +171,6 @@ export function stage(scene: BlockoutScene, duration: number) {
     people.find((p) => p.name === name)?.at(t).root ?? props.get(name)?.(t).base;
   const camera = cameraPath(scene.camera, duration, base);
 
-  const set = new Mesh();
-  /** Tiles of 2 m on one grid for the whole scene, so a camera move shows on any floor. */
-  const tiles = (x0: number, x1: number, z0: number, z1: number, y: number) => {
-    for (let i = Math.floor(x0 / 2); i * 2 < x1; i++)
-      for (let j = Math.floor(z0 / 2); j * 2 < z1; j++) {
-        const [l, r] = [Math.max(x0, i * 2), Math.min(x1, i * 2 + 2)];
-        const [b, f] = [Math.max(z0, j * 2), Math.min(z1, j * 2 + 2)];
-        const c: V = (i + j) % 2 ? [128, 131, 134] : [118, 121, 125];
-        set.quad([l, y, b], [r, y, b], [r, y, f], [l, y, f], c);
-      }
-  };
-  if (scene.ground) {
-    const [w, y] = [900, -0.02];
-    set.quad([-w, y, -w], [w, y, -w], [w, y, w], [-w, y, w], [123, 126, 130]);
-    const at = scene.set[0] ?? scene.people[0]?.marks[0] ?? { x: 0, z: 0 };
-    tiles(at.x - 40, at.x + 40, at.z - 40, at.z + 40, 0);
-  }
-  for (const s of scene.set) {
-    drawShape(set, s.shape, s, { base: [s.x, s.y, s.z], turn: s.turn, tilt: 0 }, TONE[s.tone]!);
-    const floor = s.shape === 'box' && s.turn % 360 === 0 && s.h <= 0.5 && s.w * s.d >= 9;
-    const [w, d] = [Math.min(s.w, 80) / 2, Math.min(s.d, 80) / 2];
-    if (floor) tiles(s.x - w, s.x + w, s.z - d, s.z + d, s.y + s.h + 0.004);
-  }
-
   const moment = (time: number): Moment => {
     const t = clamp(time, 0, duration);
     return {
@@ -213,14 +188,6 @@ export function stage(scene: BlockoutScene, duration: number) {
       }),
     };
   };
-  const draw = (r: Raster, m: Moment) => {
-    const acting = new Mesh();
-    for (const b of m.bodies) drawBody(acting, b.body, b.rgb, b.id);
-    for (const p of m.things) drawShape(acting, p.thing.shape, p.thing, p.at, p.rgb, p.id);
-    r.clear();
-    r.draw(acting, m.view);
-    r.draw(set, m.view);
-  };
-  return { scene, duration, moment, draw, base };
+  return { scene, duration, moment, base };
 }
 export type Stage = ReturnType<typeof stage>;

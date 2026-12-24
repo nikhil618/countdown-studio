@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
+import { cast, stage, tidy } from '@studio/blockout';
 import { BlockoutScene, SIZE_PRESETS, type FrameShape, type Shot } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import type { BlockoutInfo } from '../db/schema.js';
@@ -8,7 +9,6 @@ import { getLlmSettings, type ClientFactory } from '../llm/settings.js';
 import { ToolError } from '../llm/tools.js';
 import { systemPrompt } from '../store/prompts.js';
 import { checkStage } from './check.js';
-import { cast, stage, tidy } from './stage.js';
 import { blockoutBrief, cameraWords } from './words.js';
 
 /** The size a blockout is drawn at: the film's shape, in H3's steps of 32. */

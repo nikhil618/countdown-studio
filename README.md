@@ -226,13 +226,16 @@ A blockout is the shot played with plain 3D shapes: colored people with arms and
 
 1. Open a shot on **Direct** and scroll to **Blockout**.
 2. Describe the scene and the camera, or tap camera moves like **Crane down**, **Orbit** or **FPV** to add them. Leave it empty to stage what the shot says. Press **Make the blockout**.
-3. The cloud model writes the scene, the studio checks it (a camera inside a wall, things that pass through each other, moves too fast to follow, a hidden subject) and asks for one correction if needed. Then your computer draws it. That needs no pod, and an 8-second shot takes well under a minute.
-4. Say what to change and press **Change blockout**. Every version is kept.
-5. Tick **Guide this shot’s renders** when you like it. The video then goes to H3 as a reference for the camera and staging, and the studio adds a line to the prompt that says who each colored figure is. Write the prompt again afterwards, so its words follow the same moves.
+3. The cloud model writes the scene, the studio checks it (a camera inside a wall, things that pass through each other, moves too fast to follow, a hidden subject) and asks for one correction if needed. Then your computer draws it with Three.js, in a hidden Edge or Chrome window. That needs no pod, and an 8-second shot takes about a minute or less.
+4. Press **Look around in 3D** to play the scene live. **Shot camera** shows what the clip shows; **Free camera** lets you drag to turn, scroll to zoom, and see the shot’s camera and its path from outside. Walls between you and the action are left out there. Looking around changes nothing in the clip.
+5. Say what to change and press **Change blockout**. Every version is kept.
+6. Tick **Guide this shot’s renders** when you like it. The video then goes to H3 as a reference for the camera and staging, and the studio adds a line to the prompt that says who each colored figure is. Write the prompt again afterwards, so its words follow the same moves.
 
 This needs a workflow with ComfyUI’s MiniMax H3 reference node (`MiniMaxH3ReferenceToVideo`) and a free video input. The studio adds the video as it sends the job; your workflow file stays as it is. If the shot’s length or its joins change, press **Fit to the shot** and it is drawn again without the cloud model.
 
 **Depth** shows the same shot as a depth video. You can download it for a depth ControlNet workflow of your own; the studio doesn’t send it.
+
+Drawing uses the Edge that comes with Windows, or Chrome. To use another browser, set `BROWSER_PATH` in `.env`.
 
 The instructions the model gets are under **Prompts**, **Blockout writer**.
 

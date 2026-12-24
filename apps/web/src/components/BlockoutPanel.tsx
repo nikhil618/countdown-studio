@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CAMERA_PICKS, type Blockout, type Shot, type ShotBlockouts } from '@studio/shared';
 import { api } from '../api';
 import { Chip, ErrorText, Working, btnLink, btnQuiet, field } from './ui';
+
+/** Three.js is large, so it loads the first time someone looks around. */
+const BlockoutView = lazy(() => import('./BlockoutView'));
 
 const busyNow = (v?: Blockout) => v?.status === 'writing' || v?.status === 'drawing';
 
@@ -183,7 +186,8 @@ function Version({
   onDraw: () => void;
   pending: boolean;
 }) {
-  const [depth, setDepth] = useState(false);
+  const [show, setShow] = useState<'color' | 'depth' | 'live'>('color');
+  const depth = show === 'depth';
   const url = depth ? v.depth_url : v.video_url;
   const name = `Blockout ${v.number}`;
   if (busyNow(v))
@@ -219,22 +223,31 @@ function Version({
       )}
       {v.status === 'ready' && url && (
         <>
-          <video
-            key={url}
-            src={url}
-            controls
-            loop
-            muted
-            playsInline
-            className="max-h-[44dvh] w-full max-w-[760px] rounded-lg bg-[#262837]"
-            aria-label={`${name}, ${depth ? 'depth' : 'color'}`}
-          />
+          {show === 'live' ? (
+            <Suspense fallback={<Working />}>
+              <BlockoutView id={v.id} name={name} />
+            </Suspense>
+          ) : (
+            <video
+              key={url}
+              src={url}
+              controls
+              loop
+              muted
+              playsInline
+              className="max-h-[44dvh] w-full max-w-[760px] rounded-lg bg-[#262837]"
+              aria-label={`${name}, ${depth ? 'depth' : 'color'}`}
+            />
+          )}
           <div className="flex flex-wrap items-center gap-2">
-            <Chip on={!depth} onClick={() => setDepth(false)}>
+            <Chip on={show === 'color'} onClick={() => setShow('color')}>
               Color
             </Chip>
-            <Chip on={depth} onClick={() => setDepth(true)}>
+            <Chip on={depth} onClick={() => setShow('depth')}>
               Depth
+            </Chip>
+            <Chip on={show === 'live'} onClick={() => setShow('live')}>
+              Look around in 3D
             </Chip>
             <a
               href={url}
