@@ -283,6 +283,24 @@ describe('Direct screen', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Play across the join' }));
     const player = screen.getByLabelText('The join between two takes');
     expect(player).toHaveAttribute('src', '/api/jobs/job_1/into/job_2');
+
+    // Two seconds on each side of the join, at 24 frames a second.
+    const video = player as HTMLVideoElement;
+    video.pause = vi.fn();
+    const press = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name }));
+      fireEvent.timeUpdate(video);
+      return Math.floor(video.currentTime * 24);
+    };
+    expect(press('Switch across the join')).toBe(47);
+    expect(video.pause).toHaveBeenCalled();
+    expect(screen.getByText('Last frame before the join')).toBeVisible();
+    expect(press('Switch across the join')).toBe(48);
+    expect(screen.getByText('First frame after the join')).toBeVisible();
+    expect(press('Frame forward')).toBe(49);
+    expect(press('Frame back')).toBe(48);
+    fireEvent.click(screen.getByLabelText('Loop'));
+    expect(video.loop).toBe(true);
     fireEvent.ended(player);
     expect(screen.queryByLabelText('The join between two takes')).toBeNull();
 
