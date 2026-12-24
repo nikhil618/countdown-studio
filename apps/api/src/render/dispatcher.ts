@@ -8,6 +8,7 @@ import {
   savedTake,
   type HistoryEntry,
 } from '../comfy/client.js';
+import { wireGuide } from '../comfy/guide.js';
 import { namedTakes, wireTakes } from '../comfy/joins.js';
 import { createHash } from 'node:crypto';
 import { applyMapping, needsBlank, outputsFor, runInputsFor } from '../comfy/mapping.js';
@@ -499,11 +500,11 @@ export class Dispatcher {
           )
         : undefined;
       const held = await namedTakes(j.inputs.joins, (f) => upload(f));
+      const guide = j.inputs.guide && (await upload(j.inputs.guide));
       if (!this.still(j.id, 'uploading', podId)) return;
-      const filled = applyMapping(
-        w.graph,
-        w.mapping,
-        runInputsFor(j, w.purpose, { pictures, audios, blank }),
+      const filled = wireGuide(
+        applyMapping(w.graph, w.mapping, runInputsFor(j, w.purpose, { pictures, audios, blank })),
+        guide,
       );
       const graph =
         j.kind === 'shot_video'

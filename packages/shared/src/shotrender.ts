@@ -57,6 +57,8 @@ export const ShotRender = z.object({
     ends: z.string(),
     /** Whose look the clip is pulled toward; null when that is off. */
     look: z.string().nullable(),
+    /** The blockout its camera and staging follow; null when none guides it. */
+    guide: z.string().nullish(),
     size: z.string().nullable(),
     workflow: z.string().nullable(),
     /** null: a new one is picked. */

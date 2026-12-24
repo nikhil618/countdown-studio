@@ -72,6 +72,7 @@ export function JobDetailsPanel({ jobId }: { jobId: string }) {
   const files = [
     ...d.pictures.map((f) => ({ ...f, word: 'Picture' })),
     ...d.audios.map((f) => ({ ...f, word: 'Audio' })),
+    ...(d.guide ? [{ ...d.guide, word: 'Blockout' }] : []),
   ];
   return (
     <section
@@ -121,6 +122,15 @@ export function JobDetailsPanel({ jobId }: { jobId: string }) {
                     src={f.url}
                     alt={`${f.word} ${f.slot}, ${f.filename}`}
                     className="aspect-square w-full rounded-md bg-surface object-cover"
+                  />
+                ) : f.mime.startsWith('video/') ? (
+                  <video
+                    src={f.url}
+                    controls
+                    muted
+                    preload="metadata"
+                    aria-label={`${f.word}, ${f.filename}`}
+                    className="aspect-square w-full rounded-md bg-surface"
                   />
                 ) : (
                   <audio src={f.url} controls preload="none" className="w-full" />

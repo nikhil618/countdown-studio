@@ -164,17 +164,25 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
       ? `the ${side === 'after' ? 'last' : 'first'} ${JOIN_FRAMES} frames of ${s.code}, ${named(s, joins[side]!.job_id)}`
       : undefined;
   const plan = (): ShotRender['plan'] => {
-    let sent: { width: number; height: number; frames?: number | null; joins?: Joins } | undefined;
+    let sent:
+      | {
+          width: number;
+          height: number;
+          frames?: number | null;
+          joins?: Joins;
+          guide?: { filename: string };
+        }
+      | undefined;
     let workflow: string | null = null;
     if (busyJob) {
       const w = db.select().from(workflows).where(eq(workflows.id, busyJob.workflowId)).get();
       workflow = w ? `${w.name}, v${w.version}` : null;
-      sent = { ...busyJob, joins: busyJob.inputs.joins };
+      sent = { ...busyJob, joins: busyJob.inputs.joins, guide: busyJob.inputs.guide };
     } else {
       try {
         const p = planShot(db, shotId, {});
         workflow = `${p.workflow.name}, v${p.workflow.version}`;
-        sent = { ...p.values, joins: p.joins };
+        sent = { ...p.values, joins: p.joins, guide: p.guide };
       } catch {
         // The checks and the notes on the joins say what is missing.
       }
@@ -202,6 +210,9 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
         : null,
       look: look
         ? `Held to ${whose ? `${whose.code}, ${named(whose, look.job_id)}` : 'an earlier take'}`
+        : null,
+      guide: sent?.guide
+        ? `Follows blockout ${/(\d+)\.mp4$/.exec(sent.guide.filename)?.[1] ?? ''}`.trim()
         : null,
       workflow,
       seed: busyJob?.seed ?? null,
@@ -318,6 +329,7 @@ function stepsOf(
     audios.length ? plural(audios.length, 'voice') : '',
     held.start ?? '',
     held.end ?? '',
+    j.inputs.guide ? 'the blockout' : '',
   ].filter(Boolean);
   const list = files.length > 1 ? `${files.slice(0, -1).join(', ')} and ${files.at(-1)}` : files[0];
   const sending = list ? `${list[0]!.toUpperCase()}${list.slice(1)}.` : 'Only the prompt.';

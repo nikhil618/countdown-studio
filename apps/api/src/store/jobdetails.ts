@@ -1,5 +1,6 @@
 import type { JobDetails, JobSentFile } from '@studio/shared';
 import { nodeTitle, type ComfyGraph } from '../comfy/graph.js';
+import { wireGuide } from '../comfy/guide.js';
 import { namedTakes, wireTakes } from '../comfy/joins.js';
 import { applyMapping, needsBlank, placements, runInputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
@@ -43,9 +44,10 @@ export async function jobDetails(db: Db, id: string): Promise<JobDetails> {
       node_title: slots[i] ? title(slots[i].node_id) : null,
     }));
   const held = await namedTakes(r.inputs.joins, podName);
+  const guide = r.inputs.guide && podName(r.inputs.guide);
   const graph: ComfyGraph =
     (r.sentGraph as ComfyGraph | null) ??
-    wireTakes(applyMapping(w.graph, w.mapping, values), {
+    wireTakes(wireGuide(applyMapping(w.graph, w.mapping, values), guide), {
       save: r.kind === 'shot_video',
       held,
     });
@@ -54,6 +56,9 @@ export async function jobDetails(db: Db, id: string): Promise<JobDetails> {
     comfy_prompt_id: r.comfyPromptId ?? null,
     pictures: sent(r.inputs.pictures, pictures, w.mapping.pictures),
     audios: sent(r.inputs.audios, audios, w.mapping.audios),
+    guide: r.inputs.guide
+      ? { ...sent([r.inputs.guide], [guide!], [])[0]!, node_title: 'the H3 node, as a video' }
+      : null,
     takes: [
       ...(['start', 'end', 'look'] as const).flatMap((end) =>
         held[end] ? [{ end, pod_filename: held[end].name }] : [],

@@ -18,6 +18,8 @@ import { fileRoutes } from './routes/files.js';
 import { libraryRoutes } from './routes/library.js';
 import { projectRoutes } from './routes/projects.js';
 import { renderRoutes } from './routes/render.js';
+import { BlockoutMaker } from './blockout/maker.js';
+import { blockoutRoutes } from './routes/blockouts.js';
 import { filmRoutes } from './routes/film.js';
 import { shotRenderRoutes } from './routes/shotrender.js';
 import { Stills } from './render/stills.js';
@@ -47,6 +49,8 @@ export async function buildApp(
     eventsMs?: number;
     /** false: no automatic backups (tests). */
     backups?: false;
+    /** The long side of blockout clips in pixels; tests draw them small. */
+    blockoutLong?: number;
   } = {},
 ): Promise<FastifyInstance> {
   const logStream =
@@ -73,6 +77,17 @@ export async function buildApp(
   const exporter = new FilmExporter(db, blobs, path.join(config.dataDir, 'exports'), app.log);
   if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => exporter.start());
   app.decorate('exporter', exporter);
+  const blockouts = new BlockoutMaker(
+    {
+      db,
+      llm,
+      blobs,
+      dir: path.join(config.dataDir, 'cache', 'blockouts'),
+      long: deps.blockoutLong,
+    },
+    app.log,
+  );
+  app.decorate('blockouts', blockouts);
   const backups = new BackupService(
     db.$client,
     backupDir(dbFile),
@@ -84,6 +99,7 @@ export async function buildApp(
   app.decorate('backups', backups);
   app.addHook('onClose', async () => {
     backups.stop();
+    await blockouts.stop();
     await exporter.stop();
     await clipChecker.stop();
     await dispatcher.stop();
@@ -134,6 +150,7 @@ export async function buildApp(
       await api.register(renderRoutes, { db, dispatcher, events });
       const stills = new Stills(path.join(config.dataDir, 'cache'));
       await api.register(shotRenderRoutes, { db, blobs, stills });
+      await api.register(blockoutRoutes, { db, blockouts });
       await api.register(filmRoutes, { db, blobs, exporter });
       await api.register(systemRoutes, { db, backups, config, version: VERSION });
       await api.register(llmRoutes, { db, llm, kick: () => void dispatcher.tick() });
@@ -162,6 +179,7 @@ declare module 'fastify' {
     events: EventHub;
     clipChecker: ClipChecker;
     exporter: FilmExporter;
+    blockouts: BlockoutMaker;
     backups: BackupService;
   }
 }

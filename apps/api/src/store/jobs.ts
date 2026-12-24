@@ -51,6 +51,7 @@ import {
 } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
+import { guideFor, guidePrompt, guidePromptStale } from './blockouts.js';
 import { shotCodes } from './codes.js';
 import {
   buildRefs,
@@ -250,6 +251,7 @@ export type ShotPlan = {
   pictures: FileRef[];
   audios: FileRef[];
   joins?: JobRow['inputs']['joins'];
+  guide?: FileRef;
   projectId: string;
 };
 
@@ -287,8 +289,8 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
   if (problems.length) {
     throw badRequest({ code: 'MAPPING_INCOMPLETE', message: problems.join('. '), problems });
   }
-  const prompt = promptText(shot.prompt_sections, shot.description);
-  if (!prompt) {
+  const written = promptText(shot.prompt_sections, shot.description);
+  if (!written) {
     throw badRequest({ code: 'NO_PROMPT', message: 'The shot has no prompt or description yet.' });
   }
   const held = heldTakes(db, shot);
@@ -321,6 +323,10 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
         message: `With the frames it shares, ${shot.code} is longer than H3 can make. Make it ${held.count} second${held.count === 1 ? '' : 's'} shorter.`,
       });
   }
+  const guide = guideFor(db, shot, workflow, frames);
+  const prompt = guide
+    ? promptText(guidePrompt(shot, guide), shot.description) || written
+    : written;
   return {
     workflow,
     projectId: project.id,
@@ -340,6 +346,7 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
       shot.refs.filter((r) => r.role === 'voice'),
     ).slice(0, workflow.mapping.audios.length),
     ...(held && { joins: held.joins }),
+    ...(guide && { guide: guide.file }),
   };
 }
 
@@ -403,6 +410,7 @@ export function createShotJob(
           pictures: plan.pictures,
           audios: plan.audios,
           ...(plan.joins && { joins: plan.joins }),
+          ...(plan.guide && { guide: plan.guide }),
         },
         outputs: [],
         batchId: opts.batchId ?? null,
@@ -521,6 +529,12 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
   );
   problems.push(...guide.problems);
   warnings.push(...guide.warnings);
+  if (text && guidePromptStale(db, shot))
+    warnings.push({
+      code: 'BLOCKOUT_PROMPT',
+      message:
+        'This prompt was written before the blockout, so its camera and staging may say something else. Write it again, or edit and save it.',
+    });
   if (plan) {
     const { width, height } = plan.values;
     if (!fitsH3({ width, height }))

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { reportPageError } from './report';
 import {
   JobDetails,
+  ShotBlockouts,
+  type MakeBlockoutBody,
   Backup,
   Backups,
   ProblemList,
@@ -325,6 +327,16 @@ export const api = {
     call('PUT', `/api/shots/${id}/materials`, Shot, body),
   /** How a shot meets the ones beside it, and how far its render is. */
   shotRender: (id: string) => call('GET', `/api/shots/${id}/render`, ShotRender),
+  blockouts: (shotId: string) => call('GET', `/api/shots/${shotId}/blockouts`, ShotBlockouts),
+  /** Describes a new version, or a change to one. It is written and drawn in the background. */
+  makeBlockout: (shotId: string, body: MakeBlockoutBody) =>
+    call('POST', `/api/shots/${shotId}/blockouts`, ShotBlockouts, body),
+  /** Draws a version again at the length its shot has now. */
+  fitBlockout: (id: string) => call('POST', `/api/blockouts/${id}/fit`, ShotBlockouts),
+  cancelBlockout: (id: string) => call('POST', `/api/blockouts/${id}/cancel`, ShotBlockouts),
+  /** The version the shot's renders follow, or none. */
+  setGuide: (shotId: string, blockout_id: string | null) =>
+    call('PUT', `/api/shots/${shotId}/guide`, ShotBlockouts, { blockout_id }),
   takes: (shotId: string) => call('GET', `/api/shots/${shotId}/takes`, z.array(Job)),
   /** Deletes finished takes for good; the shot stays. */
   deleteTakes: (shotId: string, job_ids: string[], reason?: TakeReason) =>
