@@ -274,7 +274,9 @@ On **Direct**:
 4. **This render** follows the job: waiting for a pod, sending, rendering with a time taken from up
    to five earlier renders of the same workflow, saving, and checking the join. The check compares
    the 22 shared frames in the new clip with the neighbour's take.
-5. **Play across the join** plays two seconds on each side of the join, as the film will.
+5. **Play across the join** plays two seconds on each side of the join, as the film will. Under the
+   player, **Loop** repeats it, **Frame back** and **Frame forward** step through it, and **Switch
+   across the join** flips between the last frame before the join and the first one after it.
 
 The new clip repeats the 22 shared frames, and a shot that carries on leaves out the last 17 of
 the one before, where H3 slows down. **Film** cuts both for you, and exports do the same. If you

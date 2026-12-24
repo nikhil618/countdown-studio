@@ -451,6 +451,12 @@ describe('joined takes in the film', () => {
     expect(cutBrief(s.db, at(1))).not.toContain('S1-C1, One');
     expect(cutBrief(s.db, at(1))).toContain('S1-C3, Three');
 
+    // The shot carried on from isn't cut, and its last frames are made again.
+    const first = cutBrief(s.db, at(0))!;
+    expect(first).toContain('S1-C2 carries on from the end of S1-C1 in one take');
+    expect(first).toContain('last 0.7 seconds');
+    expect(first).not.toContain('The film cuts');
+
     const words = { summary: '', retention: '', description: '', soundscape: '', music: '' };
     const fake = fakeLlm(() => ({ content: [{ type: 'text', text: JSON.stringify(words) }] }));
     const call = { db: s.db, llm: () => fake.client, settings: getLlmSettings(s.db) };

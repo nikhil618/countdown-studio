@@ -43,7 +43,7 @@ description: detailed_description, the main body, 350 to 500 words.
 - Dialogue: give each voice a speaker ID, (S1), (S2), the same in every line. Put the speaker, ID and delivery outside the tag and only the words inside, like `<Subject 1> (S1) says in a low, tired voice, <d>[English] We go now.</d>`. With a voice reference, say so in the same phrase: "in the voice referenced from <Audio 1>". End each line with one . ? or ! before </d>. Characters who never speak get no ID. Never add a line the shot doesn't have.
 - On-screen text goes in double quotes, word for word. Add none the shot doesn't have.
 
-soundscape: overall_soundscape, one to four sentences: the ambience, the physical sounds and the non-verbal sounds like breathing, across the whole shot. No dialogue here. Write N/A only when the shot is completely silent.
+soundscape: overall_soundscape, one to four sentences: the ambience, the physical sounds and the non-verbal sounds like breathing, across the whole shot. No dialogue here. When nobody speaks in the shot, never mention voices, talking, murmurs or lip movement in any field, not even to say there are none: H3 makes people mumble when it reads them. Write N/A only when the shot is completely silent.
 
 music: non_diegetic_music, the score that only the audience hears. Write N/A unless the shot's description or notes ask for music. When they do, describe the instruments, tempo and how it builds in one to three sentences, with no mood words.
 

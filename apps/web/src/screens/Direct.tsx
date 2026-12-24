@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import {
+  FILM_FPS,
   assetNamed,
   joinPromptSections,
   modelLabel,
@@ -26,6 +27,7 @@ import { ChatResizer } from '../components/ChatResizer';
 import { Markdown } from '../components/Markdown';
 import { AddShotDialog } from '../components/AddShotDialog';
 import { JoinMark } from '../components/JoinMark';
+import { JoinSteps } from '../components/JoinSteps';
 import { JoinTimeline, type Playing } from '../components/JoinTimeline';
 import { RenderPlan, RenderProgress } from '../components/RenderProgress';
 import { ShotSeams, Sweep } from '../components/ShotSeams';
@@ -1053,6 +1055,8 @@ function ShotPane({
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState<'before' | 'after' | null>(null);
   const [playing, setPlaying] = useState<Playing | null>(null);
+  const [loop, setLoop] = useState(false);
+  const joinVideo = useRef<HTMLVideoElement>(null);
   const takes = useQuery({ queryKey: ['takes', shot.id], queryFn: () => api.takes(shot.id) });
   const view = useQuery({
     queryKey: ['render', shot.id],
@@ -1210,6 +1214,8 @@ function ShotPane({
           {playing ? (
             <video
               key={playing.url}
+              ref={joinVideo}
+              loop={loop}
               src={playing.url}
               controls
               autoPlay
@@ -1253,6 +1259,21 @@ function ShotPane({
           )}
           {busy && <Sweep />}
         </div>
+        {playing && (
+          <JoinSteps
+            time={playing.time}
+            loop={loop}
+            onSeek={(s) => {
+              const v = joinVideo.current;
+              if (!v) return;
+              v.pause();
+              v.currentTime = Math.min(s, v.duration ? v.duration - 0.5 / FILM_FPS : s);
+              setPlaying((p) => p && { ...p, time: v.currentTime });
+            }}
+            onLoop={setLoop}
+            onClose={() => setPlaying(null)}
+          />
+        )}
         {view && (
           <>
             <ShotSeams shot={shot} view={view} onPick={onPick} />
