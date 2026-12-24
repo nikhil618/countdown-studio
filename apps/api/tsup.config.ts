@@ -6,6 +6,6 @@ export default defineConfig({
   target: 'node22',
   platform: 'node',
   clean: true,
-  // Bundle the workspace package (TypeScript source); keep npm deps external.
-  noExternal: ['@studio/shared'],
+  // Bundle the workspace packages (TypeScript source) and what only they use; keep npm deps external.
+  noExternal: ['@studio/shared', '@studio/blockout', 'three'],
 });

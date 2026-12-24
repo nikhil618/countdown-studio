@@ -2,7 +2,6 @@ import type { BlockoutScene } from '@studio/shared';
 import {
   add,
   clamp,
-  cross,
   facing,
   hermite,
   len,
@@ -13,11 +12,9 @@ import {
   smooth,
   speeds,
   sub,
-  turned,
   unit,
   type V,
 } from './math.js';
-import type { Mesh } from './raster.js';
 
 type Person = BlockoutScene['people'][number];
 type Thing = BlockoutScene['things'][number];
@@ -184,55 +181,6 @@ export function personAt(p: Person, duration: number) {
   };
 }
 
-const PALE: V = [236, 224, 208];
-const DARK: V = [58, 60, 66];
-
-export function drawBody(m: Mesh, b: Body, rgb: V, id: number) {
-  const s = b.scale;
-  const soft = mixV(rgb, [255, 255, 255], 0.25);
-  const deep = mixV(rgb, [0, 0, 0], 0.35);
-  const spine = unit(sub(b.chest, b.hip), [0, 1, 0]);
-  const waist = add(b.hip, mul(spine, 0.2 * s));
-  m.ball(b.hip, [0.15 * s, 0.13 * s, 0.13 * s], deep, id);
-  m.tube(b.hip, waist, 0.14 * s, 0.135 * s, rgb, id, 12);
-  m.tube(waist, b.chest, 0.135 * s, 0.17 * s, rgb, id, 12);
-  m.ball(b.chest, [0.17 * s, 0.12 * s, 0.17 * s], rgb, id);
-  m.tube(b.shoulders[0], b.shoulders[1], 0.075 * s, 0.075 * s, rgb, id);
-  m.tube(b.chest, b.head, 0.055 * s, 0.05 * s, PALE, id);
-  m.ball(b.head, [0.1 * s, 0.13 * s, 0.1 * s], PALE, id);
-  // Hair behind and a nose in front, so it is plain which way they look.
-  const lying = Math.abs(spine[1]) < 0.4;
-  const face = lying ? unit(cross(spine, cross(b.forward, spine)), [0, 1, 0]) : b.forward;
-  const front: V = lying ? [0, 1, 0] : face;
-  m.ball(
-    add(b.head, add(mul(front, -0.025 * s), mul(spine, 0.03 * s))),
-    [0.108 * s, 0.125 * s, 0.108 * s],
-    deep,
-    id,
-  );
-  const nose = add(b.head, mul(front, 0.09 * s));
-  m.tube(nose, add(nose, mul(front, 0.05 * s)), 0.028 * s, 0, PALE, id, 6);
-  for (const i of [0, 1] as const) {
-    m.tube(b.shoulders[i], b.elbows[i], 0.06 * s, 0.05 * s, soft, id);
-    m.ball(b.elbows[i], [0.05 * s, 0.05 * s, 0.05 * s], soft, id, 8);
-    m.tube(b.elbows[i], b.hands[i], 0.048 * s, 0.036 * s, soft, id);
-    m.ball(b.hands[i], [0.05 * s, 0.05 * s, 0.05 * s], PALE, id, 8);
-    m.tube(b.hips[i], b.knees[i], 0.09 * s, 0.065 * s, deep, id);
-    m.ball(b.knees[i], [0.065 * s, 0.065 * s, 0.065 * s], deep, id, 8);
-    m.tube(b.knees[i], b.ankles[i], 0.062 * s, 0.045 * s, deep, id);
-    const heel = sub(b.ankles[i], add(mul(front, 0.05 * s), [0, 0.02 * s, 0]));
-    m.tube(
-      heel,
-      add(b.ankles[i], add(mul(front, 0.17 * s), [0, -0.03 * s, 0])),
-      0.05 * s,
-      0.04 * s,
-      DARK,
-      id,
-      8,
-    );
-  }
-}
-
 export type Placed = { base: V; turn: number; tilt: number };
 
 /** Where a thing is, on its own marks or in someone's hold. */
@@ -273,80 +221,4 @@ export function thingAt(
     }
     return { base, turn: mixDeg(a.turn, b.turn, e), tilt: mix(a.tilt, b.tilt, e) };
   };
-}
-
-/** Draws a shape standing on `base`, turned and tipped about the middle of its underside. */
-export function drawShape(
-  m: Mesh,
-  shape: string,
-  size: { w: number; h: number; d: number },
-  at: Placed,
-  rgb: V,
-  id = 0,
-) {
-  const tip = (at.tilt * Math.PI) / 180;
-  const [ct, st] = [Math.cos(tip), Math.sin(tip)];
-  /** From the shape's own space (y up from its underside, -z in front) to the scene. */
-  const p = (x: number, y: number, z: number): V =>
-    add(at.base, turned([x, y * ct + z * st, z * ct - y * st], at.turn));
-  const { w, h, d } = size;
-  const box = (x: number, y: number, z: number, bw: number, bh: number, bd: number, c = rgb) => {
-    const [a, b, e, f] = [x - bw / 2, x + bw / 2, z - bd / 2, z + bd / 2];
-    const ring = (yy: number) => [p(a, yy, e), p(b, yy, e), p(b, yy, f), p(a, yy, f)];
-    m.hexa([...ring(y), ...ring(y + bh)], c, id);
-  };
-  const dark = mixV(rgb, [0, 0, 0], 0.4);
-  if (shape === 'box') return box(0, 0, 0, w, h, d);
-  if (shape === 'ramp') {
-    // Rises toward the back.
-    const c = [p(-w / 2, 0, d / 2), p(w / 2, 0, d / 2), p(w / 2, 0, -d / 2), p(-w / 2, 0, -d / 2)];
-    return m.hexa([...c, c[0]!, c[1]!, p(w / 2, h, -d / 2), p(-w / 2, h, -d / 2)], rgb, id);
-  }
-  if (shape === 'stairs') {
-    const n = clamp(Math.round(h / 0.18), 1, 60);
-    for (let i = 0; i < n; i++) box(0, 0, d / 2 - (d * (i + 0.5)) / n, w, (h * (i + 1)) / n, d / n);
-    return;
-  }
-  if (shape === 'grate') {
-    const n = clamp(Math.round(w / 0.14), 2, 80);
-    const t = clamp(w / n / 4, 0.01, 0.05);
-    for (let i = 0; i <= n; i++) box(-w / 2 + (w * i) / n, 0, 0, t, h, d);
-    for (const z of [-d / 2, 0, d / 2]) box(0, 0, z, w, h * 0.9, t);
-    return;
-  }
-  if (shape === 'car') {
-    // Its front is -z.
-    box(0, h * 0.18, 0, w, h * 0.42, d);
-    box(0, h * 0.6, d * 0.06, w * 0.86, h * 0.36, d * 0.5, dark);
-    box(0, h * 0.94, d * 0.06, w * 0.8, h * 0.06, d * 0.44);
-    for (const x of [-1, 1])
-      for (const z of [-0.31, 0.31])
-        m.tube(
-          p(x * w * 0.4, h * 0.22, z * d),
-          p(x * w * 0.52, h * 0.22, z * d),
-          h * 0.22,
-          h * 0.22,
-          DARK,
-          id,
-          14,
-        );
-    return;
-  }
-  if (shape === 'claw') {
-    // An arm that ends in a palm and four hooked fingers, reaching up.
-    const r = Math.min(w, d) / 2;
-    m.tube(p(0, 0, 0), p(0, h * 0.62, 0), r * 0.55, r * 0.4, rgb, id, 12);
-    m.tube(p(0, h * 0.62, 0), p(0, h * 0.72, 0), r * 0.4, r * 0.7, rgb, id, 12);
-    for (let i = 0; i < 4; i++) {
-      const a = (Math.PI * (i + 0.5)) / 2;
-      const f = (k: number, y: number) => p(Math.cos(a) * r * k, h * y, Math.sin(a) * r * k);
-      m.tube(f(0.55, 0.7), f(1, 0.84), r * 0.24, r * 0.19, rgb, id, 8);
-      m.tube(f(1, 0.84), f(0.72, 1), r * 0.19, 0, dark, id, 8);
-    }
-    return;
-  }
-  const r = (Math.min(w, d) || w) / 2;
-  if (shape === 'cylinder') return m.tube(p(0, 0, 0), p(0, h, 0), r, r, rgb, id, 20);
-  if (shape === 'cone') return m.tube(p(0, 0, 0), p(0, h, 0), r, 0, rgb, id, 20);
-  m.ball(p(0, h / 2, 0), [w / 2, h / 2, d / 2], rgb, id, 16);
 }

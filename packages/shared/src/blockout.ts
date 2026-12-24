@@ -153,6 +153,16 @@ export const Blockout = z.object({
 });
 export type Blockout = z.infer<typeof Blockout>;
 
+/** What the shot page needs to play a version live in 3D. */
+export const BlockoutPlay = z.object({
+  scene: BlockoutScene,
+  duration_s: z.number(),
+  /** The size of its clips. */
+  w: z.number().int(),
+  h: z.number().int(),
+});
+export type BlockoutPlay = z.infer<typeof BlockoutPlay>;
+
 export const ShotBlockouts = z.object({
   /** Newest first. */
   versions: z.array(Blockout),

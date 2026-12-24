@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { reportPageError } from './report';
 import {
   JobDetails,
+  BlockoutPlay,
   ShotBlockouts,
   type MakeBlockoutBody,
   Backup,
@@ -333,6 +334,8 @@ export const api = {
     call('POST', `/api/shots/${shotId}/blockouts`, ShotBlockouts, body),
   /** Draws a version again at the length its shot has now. */
   fitBlockout: (id: string) => call('POST', `/api/blockouts/${id}/fit`, ShotBlockouts),
+  /** The 3D scene of a version, to play it live. */
+  blockoutScene: (id: string) => call('GET', `/api/blockouts/${id}/scene`, BlockoutPlay),
   cancelBlockout: (id: string) => call('POST', `/api/blockouts/${id}/cancel`, ShotBlockouts),
   /** The version the shot's renders follow, or none. */
   setGuide: (shotId: string, blockout_id: string | null) =>

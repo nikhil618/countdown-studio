@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { MakeBlockoutBody, SetGuideBody } from '@studio/shared';
+import { MakeBlockoutBody, SetGuideBody, type BlockoutPlay } from '@studio/shared';
 import type { BlockoutMaker } from '../blockout/maker.js';
+import { drawSize } from '../blockout/write.js';
 import type { Db } from '../db/index.js';
-import { parse } from '../lib/http.js';
-import { setGuide, shotBlockouts } from '../store/blockouts.js';
+import { badRequest, parse } from '../lib/http.js';
+import { blockoutRow, setGuide, shotBlockouts } from '../store/blockouts.js';
 
 const Id = z.object({ id: z.string() });
 
@@ -28,6 +29,13 @@ export async function blockoutRoutes(
   app.post('/blockouts/:id/fit', async (req, reply) => {
     const row = blockouts.fit(parse(Id, req.params).id);
     return reply.status(202).send(shotBlockouts(db, row.shotId));
+  });
+  /** The scene itself, so the page can play it live and look around in it. */
+  app.get('/blockouts/:id/scene', async (req): Promise<BlockoutPlay> => {
+    const row = blockoutRow(db, parse(Id, req.params).id);
+    if (!row.scene)
+      throw badRequest({ code: 'NO_SCENE', message: 'This one has no scene. Make a new one.' });
+    return { scene: row.scene, duration_s: row.durationS, ...drawSize(row.frameShape) };
   });
   app.post('/blockouts/:id/cancel', async (req) => {
     const row = blockouts.cancel(parse(Id, req.params).id);

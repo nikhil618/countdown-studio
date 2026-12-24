@@ -1,0 +1,22 @@
+{
+  "name": "@studio/blockout",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./controls": "./src/controls.ts",
+    "./job": "./src/job.ts",
+    "./page": "./src/page.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@studio/shared": "workspace:*",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0"
+  }
+}

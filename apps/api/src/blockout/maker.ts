@@ -180,7 +180,6 @@ export class BlockoutMaker {
     const row = blockoutRow(db, id);
     const shot = getShot(db, row.shotId);
     const { lead_s, frames } = clipLength(db, shot);
-    const { st } = readScene(row.scene!, row.durationS, row.frameShape);
     await mkdir(dir, { recursive: true });
     const [color, depth] = ['color', 'depth'].map((k) => path.join(dir, `${id}-${k}.mp4`)) as [
       string,
@@ -188,7 +187,8 @@ export class BlockoutMaker {
     ];
     try {
       let shown = 0;
-      await drawVideo(st, {
+      await drawVideo({
+        ...{ scene: row.scene!, duration: row.durationS },
         ...{ ...drawSize(row.frameShape, this.deps.long), fps: FILM_FPS, frames, lead: lead_s },
         ...{ color, depth, signal },
         onProgress: (p) => {

@@ -1,7 +1,16 @@
 import type { BlockoutScene } from '@studio/shared';
-import { add, dot, len, sub, turned, type V } from './math.js';
-import { Raster } from './raster.js';
-import { cast, type Stage } from './stage.js';
+import {
+  add,
+  cast,
+  dot,
+  len,
+  Set3D,
+  shares,
+  sub,
+  turned,
+  type Stage,
+  type V,
+} from '@studio/blockout';
 
 /** The fastest each kind of camera goes (m/s) and turns (degrees/s) before a render can't follow. */
 const LIMITS = {
@@ -138,13 +147,11 @@ export function checkStage(st: Stage, shape: { w: number; h: number }): string[]
       `At ${sec(topTurn.t)} the camera turns ${topTurn.v.toFixed(0)} degrees a second; ${limit.turn} is the most for a ${scene.camera.style} camera. Turn it over a longer time.`,
     );
 
-  // Who is seen, drawn small.
-  const k = 160 / Math.max(shape.w, shape.h);
-  const r = new Raster(Math.round(shape.w * k), Math.round(shape.h * k));
+  // Who is seen, and how much of the frame they take up.
+  const set = new Set3D(st, shape);
   const share = (t: number) => {
-    st.draw(r, st.moment(t));
-    const count = r.counts();
-    return (id: number) => count[id]! / r.inv.length;
+    const seen = shares(set, t);
+    return (id: number) => seen.get(id) ?? 0;
   };
   const who = cast(scene);
   const seen = new Set<string>();
@@ -168,5 +175,6 @@ export function checkStage(st: Stage, shape: { w: number; h: number }): string[]
   for (const c of who)
     if (!seen.has(c.name))
       say(`unseen:${c.name}`, `${c.name} is never clearly in the frame. Bring them into view.`);
+  set.dispose();
   return [...found.values()];
 }

@@ -15,7 +15,9 @@ import {
   unit,
   type V,
 } from './math.js';
-import type { View } from './raster.js';
+
+/** Where the camera is, its axes and its lens (36 mm across the long side of the frame). */
+export type View = { eye: V; right: V; up: V; fwd: V; lens: number };
 
 type Camera = BlockoutScene['camera'];
 type Aim = Camera['aim'];
