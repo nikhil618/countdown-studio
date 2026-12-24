@@ -9,3 +9,4 @@ export * from './film.js';
 export * from './fps.js';
 export * from './join.js';
 export * from './shotrender.js';
+export * from './blockout.js';

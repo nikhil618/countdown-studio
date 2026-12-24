@@ -14,6 +14,7 @@ export function RenderPlan({ plan }: { plan: ShotRender['plan'] }) {
     ['Starts', plan.starts],
     ['Ends', plan.ends],
     ['Look', plan.look],
+    ['Guide', plan.guide ?? null],
     ['Size', plan.size],
     ['Workflow', plan.workflow],
     ['Seed', plan.seed ?? 'A new one'],

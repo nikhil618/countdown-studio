@@ -13,6 +13,7 @@ const JOB: Record<string, string> = {
   asset_prop: 'Asset builder, prop',
   story_analysis: 'Story analysis',
   shot_assist: 'Shot assist',
+  blockout: 'Blockout writer',
   compaction: 'Chat summary',
 };
 const ROLE: Record<string, string> = { user: 'User', assistant: 'Assistant' };

@@ -100,6 +100,7 @@ export const PromptPurpose = z.enum([
   'asset_prop',
   'story_analysis',
   'shot_assist',
+  'blockout',
   'compaction',
 ]);
 export type PromptPurpose = z.infer<typeof PromptPurpose>;

@@ -37,6 +37,7 @@ export const VARIABLES: Record<string, VarDef> = {
   'shot.title': { about: 'The shot’s title' },
   'shot.seconds': { about: 'How long the shot is' },
   'shot.description': { about: 'What happens in the shot' },
+  'shot.staging': { about: 'Where its action and camera are, if the Director set that' },
   'shot.prompt': { about: 'Its H3 prompt, if it has one' },
   'shot.before': { about: 'The shot before it: code, title and what happens' },
   'shot.after': { about: 'The shot after it: code, title and what happens' },
@@ -145,6 +146,22 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'shot.description',
       'shot.pictures',
       'shot.voices',
+      'request',
+    ],
+  },
+  blockout: {
+    name: 'Blockout writer',
+    when: 'Blockout on Direct. Turns what you describe into a 3D scene with camera moves.',
+    vars: [
+      'project.name',
+      'project.direction',
+      'project.frame_shape',
+      'shot.id',
+      'shot.title',
+      'shot.seconds',
+      'shot.description',
+      'shot.staging',
+      'shot.pictures',
       'request',
     ],
   },
@@ -418,6 +435,9 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
     const g = guideShot(db, s);
     v['shot.id'] = s.code;
     v['shot.title'] = s.title;
+    v['shot.staging'] = s.staging
+      ? `Action: ${s.staging.action_in}. Camera: ${s.staging.camera_in}. In view: ${s.staging.camera_sees}.`
+      : '(not set)';
     v['shot.seconds'] = String(s.duration_s);
     v['shot.description'] =
       (s.description || '(no description yet)') +

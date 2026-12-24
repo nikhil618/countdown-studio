@@ -7,6 +7,8 @@ import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
+import { retime } from '../src/blockout/write.js';
+import { DRAIN } from './blockout-scene.js';
 import { fakeLlm } from './fake-llm.js';
 import { SAMPLE_GRAPH, startFakeComfy } from './fake-comfy.js';
 
@@ -82,6 +84,10 @@ const fake = fakeLlm(async (p) => {
   await new Promise((r) => setTimeout(r, 600));
   const sys = String(p.system);
   const last = JSON.stringify(p.messages.at(-1)!.content);
+  if (sys.startsWith('You stage a shot')) {
+    const seconds = Number(/: ([\d.]+) seconds/.exec(sys)?.[1] ?? 8);
+    return { content: [{ type: 'text', text: JSON.stringify(retime(DRAIN, 8, seconds)) }] };
+  }
   if (p.output_config?.format)
     return { content: [{ type: 'text', text: JSON.stringify(SECTIONS) }] };
   if (sys.startsWith('You design')) {

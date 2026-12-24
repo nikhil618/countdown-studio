@@ -1,5 +1,8 @@
 import type {
   Attachment,
+  Blockout,
+  BlockoutScene,
+  BlockoutStatus,
   ClipCheck,
   ExportStatus,
   FrameShape,
@@ -57,11 +60,44 @@ export const shots = sqliteTable(
     join: text('join_prev', { mode: 'json' }).$type<SavedJoin | null>(),
     /** Its joined renders are pulled toward the look of the first take in their chain. */
     holdLook: integer('hold_look', { mode: 'boolean' }).notNull().default(false),
+    /** The blockout its renders follow, and the prompt it had when that was chosen. */
+    guide: text('guide', { mode: 'json' }).$type<{ blockout_id: string; prompt: string } | null>(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
   (t) => [index('shots_project').on(t.projectId, t.position)],
 );
+
+export type BlockoutInfo = Pick<Blockout, 'summary' | 'camera' | 'cast' | 'notes'> & {
+  /** What the prompt writer is told about it. */
+  brief: string;
+};
+
+export const blockouts = sqliteTable('blockouts', {
+  id: text('id').primaryKey(),
+  shotId: text('shot_id')
+    .notNull()
+    .references(() => shots.id, { onDelete: 'cascade' }),
+  number: integer('number').notNull(),
+  request: text('request').notNull(),
+  fromNumber: integer('from_number'),
+  status: text('status').$type<BlockoutStatus>().notNull(),
+  progress: real('progress').notNull().default(0),
+  error: text('error'),
+  /** Tidied and checked, so it can be drawn as it is. */
+  scene: text('scene', { mode: 'json' }).$type<BlockoutScene | null>(),
+  info: text('info', { mode: 'json' }).$type<BlockoutInfo | null>(),
+  /** The length its scene is timed for. */
+  durationS: real('duration_s').notNull(),
+  /** Seconds before the scene begins that belong to the take it carries on from. */
+  leadS: real('lead_s').notNull().default(0),
+  /** How many frames its clips have. */
+  frames: integer('frames'),
+  frameShape: text('frame_shape').notNull(),
+  colorSha: text('color_sha'),
+  depthSha: text('depth_sha'),
+  createdAt: text('created_at').notNull(),
+});
 
 export const blobs = sqliteTable('blobs', {
   sha256: text('sha256').primaryKey(),
@@ -234,6 +270,8 @@ export const jobs = sqliteTable('jobs', {
     only?: string[];
     /** Takes the clip starts or ends on. */
     joins?: { after?: StartTake; before?: EndTake; look?: HeldTake };
+    /** The blockout video it follows. */
+    guide?: TakeFile;
   }>(),
   comfyPromptId: text('comfy_prompt_id'),
   error: text('error'),

@@ -24,6 +24,7 @@ import { joinedSides, setJoin, unpromptedJoins } from '../store/joins.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
 import { cutBrief } from './cutbrief.js';
+import { guideBrief } from '../store/blockouts.js';
 import { joinBrief } from './joinbrief.js';
 import { PlacesBusy, planShot } from './places.js';
 import { createProposal, savePrompt, type NewProposal } from './proposals.js';
@@ -197,7 +198,8 @@ export async function writePromptSections(
   const cuts = cutBrief(env.db, shot);
   // A small change stays small: the neighbours only guide what the notes touch.
   const only = current && !forCut ? ' Change nothing for their sake beyond the notes.' : '';
-  const ask = cuts ? `${task}\n\n${cuts}${only}` : task;
+  const blockout = guideBrief(env.db, shot);
+  const ask = [task, cuts && `${cuts}${only}`, blockout].filter(Boolean).join('\n\n');
   type Content = Anthropic.Beta.Messages.BetaUserMessageParam['content'];
   let pictures = joined?.pictures ?? [];
   const opening = (): Content =>

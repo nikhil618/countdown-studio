@@ -422,4 +422,28 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE shots ADD COLUMN hold_look INTEGER NOT NULL DEFAULT 0;
   `,
+  // Blockouts: a shot played with plain shapes, and the one that guides the shot's renders.
+  `
+  CREATE TABLE blockouts (
+    id TEXT PRIMARY KEY,
+    shot_id TEXT NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL,
+    request TEXT NOT NULL,
+    from_number INTEGER,
+    status TEXT NOT NULL,
+    progress REAL NOT NULL DEFAULT 0,
+    error TEXT,
+    scene TEXT,
+    info TEXT,
+    duration_s REAL NOT NULL,
+    lead_s REAL NOT NULL DEFAULT 0,
+    frames INTEGER,
+    frame_shape TEXT NOT NULL,
+    color_sha TEXT,
+    depth_sha TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX blockouts_shot ON blockouts(shot_id, number);
+  ALTER TABLE shots ADD COLUMN guide TEXT;
+  `,
 ];

@@ -433,6 +433,8 @@ export const JobDetails = z.object({
   comfy_prompt_id: z.string().nullable(),
   pictures: z.array(JobSentFile),
   audios: z.array(JobSentFile),
+  /** The blockout video it follows. */
+  guide: JobSentFile.nullish(),
   /** Data of the takes it joins: which end each one holds, and its name on the pod. */
   takes: z.array(z.object({ end: z.enum(['start', 'end', 'look']), pod_filename: z.string() })),
   /** Music jobs: the track name, lyrics and length. */
