@@ -1,7 +1,8 @@
 import type { ComfyGraph } from './graph.js';
 import { isLink } from './graph.js';
-import { EXTRA_NODES, STUDIO_NODES } from './joins.js';
+import { EXTRA_NODES, PART_CLASS, STUDIO_NODES } from './joins.js';
 import type { Mapping } from './mapping.js';
+import { canSparse, mtVae } from './speed.js';
 
 type ObjectInfo = Record<
   string,
@@ -17,6 +18,12 @@ export type WorkflowCheck = {
   studio_nodes?: boolean;
   /** Has the ones added since, for joining finished videos and holding a look. */
   studio_extras?: boolean;
+  /** Has the one that makes part of a take again. */
+  studio_redo?: boolean;
+  /** Has ComfyUI's faster attention. */
+  sparse_attention?: boolean;
+  /** Its H3 video VAE with the retrained decoder, if it has one. */
+  mt_vae?: string | null;
 };
 
 /**
@@ -59,5 +66,8 @@ export function checkWorkflowOnPod(
     missing_models: [...missing_models].sort(),
     studio_nodes: STUDIO_NODES.every((c) => !!info[c]),
     studio_extras: EXTRA_NODES.every((c) => !!info[c]),
+    studio_redo: !!info[PART_CLASS],
+    sparse_attention: canSparse(info),
+    mt_vae: mtVae(info),
   };
 }

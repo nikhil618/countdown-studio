@@ -1,16 +1,25 @@
-import { eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   FILM_FPS,
   JOIN_FRAMES,
   PAST_HELD_FRAMES,
   TAIL_FRAMES,
   type JobJoins,
+  type JobStatus,
   type SetJoinBody,
   type Shot,
   type ShotJoin,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { jobs, shots, type HeldTake, type SavedJoin } from '../db/schema.js';
+import {
+  jobs,
+  shots,
+  type EndTake,
+  type HeldTake,
+  type SavedJoin,
+  type StartTake,
+  type TakeRef,
+} from '../db/schema.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { getShot, shotDtos } from './shots.js';
 
@@ -18,9 +27,15 @@ type JobRow = typeof jobs.$inferSelect;
 type Takes = NonNullable<JobRow['inputs']['joins']>;
 
 export const jobJoins = (j: Pick<JobRow, 'inputs'>): JobJoins | null => {
-  const t = j.inputs.joins;
-  const at = (x?: HeldTake) => (x ? { job_id: x.job_id, shot_id: x.shot_id } : null);
-  return t ? { after: at(t.after), before: at(t.before), look: at(t.look) } : null;
+  const { joins: t, wait } = j.inputs;
+  const at = (x?: TakeRef) => (x ? { job_id: x.job_id, shot_id: x.shot_id } : null);
+  return t || wait
+    ? {
+        after: at(t?.after ?? wait?.after),
+        before: at(t?.before ?? wait?.before),
+        look: at(t?.look),
+      }
+    : null;
 };
 
 /** The shot whose take comes first, and the one rendered onto it. */
@@ -71,17 +86,79 @@ export function shotJoins(db: Db, rows: Row[], codes: Map<string, string>) {
   return out;
 }
 
+/** The neighbours that the shot at `i` is rendered onto. */
+const sidesAt = (all: Shot[], i: number) => ({
+  /** The shot it starts on the end of. */
+  after: all[i]?.join?.kind === 'continues' ? all[i - 1] : undefined,
+  /** The shot it ends on the start of. */
+  before: all[i + 1]?.join?.kind === 'led_into' ? all[i + 1] : undefined,
+});
+
 /** A shot's neighbours that it plays as one take with, and the ones it is rendered onto. */
 export function joinedSides(db: Db, shot: Shot) {
   const all = shotDtos(db, shot.project_id);
   const i = all.findIndex((s) => s.id === shot.id);
-  const next = all[i + 1];
-  return {
-    /** The shot it starts on the end of. */
-    after: shot.join?.kind === 'continues' ? all[i - 1] : undefined,
-    /** The shot it ends on the start of. */
-    before: next?.join?.kind === 'led_into' ? next : undefined,
+  return sidesAt(all.with(i, shot), i);
+}
+
+/** Some of a project's shots, each after the ones it is rendered onto. */
+export function renderOrder(all: Shot[], ids: string[]): Shot[] {
+  const wanted = new Set(ids);
+  const out = new Set<Shot>();
+  const visit = (s?: Shot) => {
+    if (!s || !wanted.has(s.id) || out.has(s)) return;
+    const { after, before } = sidesAt(all, all.indexOf(s));
+    visit(after);
+    visit(before);
+    out.add(s);
   };
+  for (const id of ids) visit(all.find((s) => s.id === id));
+  return [...out];
+}
+
+/** Statuses of a job whose take is on its way. A lost one may never come. */
+const COMING: JobStatus[] = ['queued', 'uploading', 'running', 'downloading'];
+
+/** A shot's newest render under way. */
+export const comingTake = (db: Db, shotId: string) =>
+  db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.shotId, shotId), inArray(jobs.status, COMING)))
+    .orderBy(desc(jobs.createdAt))
+    .get();
+
+/**
+ * The shots of the unbroken take a shot is in that need a render, in the order to render them:
+ * ones with no take in the cut, ones whose take doesn't fit, and every shot made from one of
+ * those. `coming` are the ones already on their way.
+ */
+export function joinedRun(db: Db, shot: Shot) {
+  const all = shotDtos(db, shot.project_id);
+  const at = all.findIndex((s) => s.id === shot.id);
+  let [from, to] = [at, at];
+  while (all[from]?.join) from--;
+  while (all[to + 1]?.join) to++;
+  const run = renderOrder(
+    all,
+    all.slice(from, to + 1).map((s) => s.id),
+  );
+  const coming = new Map<string, string>();
+  const todo: Shot[] = [];
+  for (const s of run) {
+    const job = comingTake(db, s.id);
+    if (job) {
+      coming.set(s.id, job.id);
+      continue;
+    }
+    const i = all.indexOf(s);
+    const { after, before } = sidesAt(all, i);
+    const remade = [after, before].some((x) => x && (coming.has(x.id) || todo.includes(x)));
+    const fits =
+      (!after || s.join?.state === 'joined') && (!before || all[i + 1]!.join?.state === 'joined');
+    if (!s.cut_job_id || remade || !fits) todo.push(s);
+  }
+  return { todo, coming };
 }
 
 /** Seconds of a shot's next clip that are another take's, at each end. */
@@ -92,7 +169,7 @@ export function heldSeconds(db: Db, shot: Shot) {
 }
 
 /** What a take is joined by: its saved data, else its finished video. */
-function heldTake(j: JobRow, shot_id: string): HeldTake | undefined {
+export function heldTake(j: JobRow, shot_id: string): HeldTake | undefined {
   const at = { job_id: j.id, shot_id };
   if (j.takeData) return { ...at, file: j.takeData };
   const v = j.outputs.find((o) => o.mime.startsWith('video/'));
@@ -110,10 +187,61 @@ function firstOf(db: Db, take: HeldTake): HeldTake {
   }
 }
 
-/** The takes a shot's next render is built onto, or why it can't be. */
-export function heldTakes(db: Db, shot: Shot) {
+// Its frames at that end can be another take's: join on past those.
+const startOn = (j: JobRow, take: HeldTake): StartTake => {
+  const held = !!j.inputs.joins?.before;
+  return {
+    ...take,
+    drop: held ? PAST_HELD_FRAMES : TAIL_FRAMES,
+    sound: held ? PAST_HELD_FRAMES - JOIN_FRAMES : TAIL_FRAMES,
+  };
+};
+const endOn = (j: JobRow, take: HeldTake): EndTake => ({
+  ...take,
+  skip: j.inputs.joins?.after ? PAST_HELD_FRAMES : 0,
+});
+const lookOf = (db: Db, joins: Takes): HeldTake => {
+  const { job_id, shot_id, file, clip } = (joins.after ?? joins.before)!;
+  return firstOf(db, { job_id, shot_id, file, ...(clip && { clip }) });
+};
+
+/**
+ * What a waiting job is built onto once a take it waited for is done, or undefined when that take
+ * has no video to join onto.
+ */
+export function joinArrived(db: Db, inputs: JobRow['inputs'], done: JobRow) {
+  const { wait = {}, joins: had, ...rest } = inputs;
+  const take = heldTake(done, done.shotId ?? '');
+  if (!take) return undefined;
+  const { look, ...left } = { ...wait };
+  const joins: Takes = { ...had };
+  if (left.after?.job_id === done.id) {
+    joins.after = startOn(done, { ...take, shot_id: left.after.shot_id });
+    delete left.after;
+  }
+  if (left.before?.job_id === done.id) {
+    joins.before = endOn(done, { ...take, shot_id: left.before.shot_id });
+    delete left.before;
+  }
+  if (left.after || left.before)
+    return { ...rest, joins, wait: { ...left, ...(look && { look }) } };
+  if (look) joins.look = lookOf(db, joins);
+  return { ...rest, joins };
+}
+
+/**
+ * The takes a shot's next render is built onto, or why it can't be. A neighbour with no take in
+ * the cut is waited for while it renders. `pending` names jobs to wait for whatever is in the
+ * cut: the ones sent together with this one, by shot.
+ */
+export function heldTakes(db: Db, shot: Shot, pending?: Map<string, string>) {
   const { after, before } = joinedSides(db, shot);
   if (!after && !before) return undefined;
+  const coming = (s: Shot) => {
+    const id = pending?.get(s.id);
+    if (id) return db.select().from(jobs).where(eq(jobs.id, id)).get();
+    return s.cut_job_id ? undefined : comingTake(db, s.id);
+  };
   const onto = (s: Shot) => {
     const j = s.cut_job_id
       ? db.select().from(jobs).where(eq(jobs.id, s.cut_job_id)).get()
@@ -132,6 +260,7 @@ export function heldTakes(db: Db, shot: Shot) {
     return { j, take };
   };
   const joins: Takes = {};
+  const wait: NonNullable<JobRow['inputs']['wait']> = {};
   let size: { width: number; height: number } | undefined;
   const fit = (s: Shot, j: JobRow) => {
     if (size && (size.width !== j.width || size.height !== j.height))
@@ -142,26 +271,30 @@ export function heldTakes(db: Db, shot: Shot) {
     size = { width: j.width, height: j.height };
   };
   if (after) {
-    const { j, take } = onto(after);
+    const next = coming(after);
+    if (next) wait.after = { job_id: next.id, shot_id: after.id };
+    const { j, take } = next ? { j: next } : onto(after);
     fit(after, j);
-    // Its last frames can be another take's: carry on from before those.
-    const held = !!j.inputs.joins?.before;
-    joins.after = {
-      ...take,
-      drop: held ? PAST_HELD_FRAMES : TAIL_FRAMES,
-      sound: held ? PAST_HELD_FRAMES - JOIN_FRAMES : TAIL_FRAMES,
-    };
+    if (take) joins.after = startOn(j, take);
   }
   if (before) {
-    const { j, take } = onto(before);
+    const next = coming(before);
+    if (next) wait.before = { job_id: next.id, shot_id: before.id };
+    const { j, take } = next ? { j: next } : onto(before);
     fit(before, j);
-    joins.before = { ...take, skip: j.inputs.joins?.after ? PAST_HELD_FRAMES : 0 };
+    if (take) joins.before = endOn(j, take);
   }
+  const waits = !!(wait.after || wait.before);
   if (shot.hold_look) {
-    const { job_id, shot_id, file, clip } = (joins.after ?? joins.before)!;
-    joins.look = firstOf(db, { job_id, shot_id, file, ...(clip && { clip }) });
+    if (waits) wait.look = true;
+    else joins.look = lookOf(db, joins);
   }
-  return { joins, size: size!, count: (after ? 1 : 0) + (before ? 1 : 0) };
+  return {
+    ...(Object.keys(joins).length && { joins }),
+    ...(waits && { wait }),
+    size: size!,
+    count: (after ? 1 : 0) + (before ? 1 : 0),
+  };
 }
 
 const written = (s: Shot) => Object.values(s.prompt_sections ?? {}).some((v) => v.trim());

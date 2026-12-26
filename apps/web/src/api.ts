@@ -20,6 +20,7 @@ import {
   ProjectBatches,
   StageResult,
   type RedoBody,
+  type RedoPartBody,
   type StageBody,
   Asset,
   AssetDetail,
@@ -261,6 +262,9 @@ export const api = {
     call('GET', `/api/queue/counts${type ? `?type=${type}` : ''}`, QueueCounts),
   submitShot: (shotId: string, body: SubmitShotBody = {}) =>
     call('POST', `/api/shots/${shotId}/submit`, Job, body),
+  submitRun: (shotId: string) => call('POST', `/api/shots/${shotId}/submit-run`, z.array(Job)),
+  redoPart: (id: string, body: RedoPartBody) =>
+    call('POST', `/api/jobs/${id}/redo-part`, Job, body),
   cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),
   redoJob: (id: string, body: RedoBody = {}) => call('POST', `/api/jobs/${id}/redo`, Job, body),
   preflight: (shotId: string) => call('GET', `/api/shots/${shotId}/preflight`, Preflight),

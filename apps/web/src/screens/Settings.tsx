@@ -662,7 +662,7 @@ function Studio() {
     <section id="studio" aria-labelledby="studio-h" className="flex flex-col gap-3.5">
       <div className="flex flex-col gap-0.5">
         <h2 id="studio-h" className="m-0 text-xl font-medium">
-          Time limits and backups
+          Renders and backups
         </h2>
         <p className="m-0 text-[13px] text-muted">
           The studio keeps everything in one database on this computer. It copies it on a timer, and
@@ -702,6 +702,27 @@ function Studio() {
             onSave={(n) => save.mutate({ backups_kept: n })}
           />
         </div>
+      )}
+      {s && (
+        <label className="flex min-h-11 cursor-pointer items-start gap-3 text-[15px]">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-checked={s.fast_shots}
+            className="mt-0.5 size-[18px] flex-none accent-accent"
+            checked={s.fast_shots}
+            onChange={(e) => save.mutate({ fast_shots: e.target.checked })}
+          />
+          <span>
+            Faster H3 shots
+            <br />
+            <span className="text-[13px] text-muted">
+              Skips the attention a clip barely needs, on pods with ComfyUI 0.48 or later. The
+              picture comes out nearly the same, not exactly. You can switch it for one take on its
+              Takes page.
+            </span>
+          </span>
+        </label>
       )}
       <ErrorText error={save.error} />
 

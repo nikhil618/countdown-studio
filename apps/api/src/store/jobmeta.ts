@@ -2,6 +2,7 @@ import { and, eq, inArray, notInArray, type SQL } from 'drizzle-orm';
 import type { JobType } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { assetBuilds, batches, jobs, pods, shots, workflows } from '../db/schema.js';
+import { shotCodes } from './codes.js';
 import { nodesMissing, podFitsJob, podFitsWorkflow, podsWithRoom } from './pods.js';
 
 type JobRow = typeof jobs.$inferSelect;
@@ -148,10 +149,53 @@ export function waitingReasons(
       .all()
       .map((w) => [w.id, `${w.name} v${w.version}`]),
   );
+  const next = new Map(onTheWay(db, queued));
   for (const r of queued) {
+    const first = !(r.batchId && held.has(r.batchId)) && next.get(r.id);
+    if (first) {
+      out.set(r.id, first);
+      continue;
+    }
     out.set(r.id, reason(r, allPods, withRoom, held, wfNames.get(r.workflowId) ?? 'its workflow'));
   }
   return out;
+}
+
+/** Which queued jobs wait for another shot's take first, and what to say of it. */
+function onTheWay(db: Db, queued: JobRow[]): [string, string][] {
+  const waits = queued.flatMap((r) => {
+    const { after, before } = r.inputs.wait ?? {};
+    const refs = [after, before].filter((x) => !!x);
+    return refs.length ? [{ r, refs }] : [];
+  });
+  if (!waits.length) return [];
+  const codes = shotCodes(db, [
+    ...new Set(waits.map((w) => w.r.projectId).filter((x): x is string => !!x)),
+  ]);
+  const status = new Map(
+    db
+      .select({ id: jobs.id, status: jobs.status })
+      .from(jobs)
+      .where(
+        inArray(
+          jobs.id,
+          waits.flatMap((w) => w.refs.map((x) => x.job_id)),
+        ),
+      )
+      .all()
+      .map((j) => [j.id, j.status]),
+  );
+  return waits.map(({ r, refs }) => {
+    const names = list(refs.map((x) => codes.get(x.shot_id) ?? 'a deleted shot'));
+    const lost = refs.find((x) => status.get(x.job_id) === 'lost');
+    const staged = refs.find((x) => status.get(x.job_id) === 'staged');
+    return [
+      r.id,
+      `Waiting for ${names}, which it is made from.` +
+        (lost ? ' That render was lost with its pod: move or discard it on Render.' : '') +
+        (staged ? ' That one is staged: send its batch.' : ''),
+    ];
+  });
 }
 
 function reason(

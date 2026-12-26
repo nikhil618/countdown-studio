@@ -20,6 +20,8 @@ export const SystemSettings = z.object({
     .default(6),
   /** How many automatic and manual backups to keep (upgrade backups are kept separately). */
   backups_kept: z.number().int().min(1).max(200).default(10),
+  /** H3 shots use ComfyUI's faster attention on pods that have it. */
+  fast_shots: z.boolean().default(true),
 });
 export type SystemSettings = z.infer<typeof SystemSettings>;
 export const PatchSystemSettings = patchOf(SystemSettings);

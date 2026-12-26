@@ -57,9 +57,16 @@ export function JobDetailsPanel({ jobId }: { jobId: string }) {
     ['Size', `${j.width} × ${j.height}`],
     ['Frames', j.frames !== null ? String(j.frames) : null],
     ...d.takes.map((t): [string, string] => [
-      { start: 'Carries on from take', end: 'Ends on take', look: 'Look held to take' }[t.end],
+      {
+        start: 'Carries on from take',
+        end: 'Ends on take',
+        look: 'Look held to take',
+        part: 'Makes part again of take',
+      }[t.end],
       t.pod_filename,
     ]),
+    ['Frames made again', j.part ? `${j.part.first} to ${j.part.last}, counted from 0` : null],
+    ['Faster attention', j.fast ? 'Yes' : null],
     ['Take data', j.has_data ? 'Saved' : null],
     ['Pod', j.pod_name],
     ['ComfyUI prompt id', d.comfy_prompt_id],

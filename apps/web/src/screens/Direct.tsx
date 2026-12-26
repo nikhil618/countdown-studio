@@ -1036,6 +1036,9 @@ function Staging({ shot }: { shot: Shot }) {
 }
 
 /** What the checks before a render can say about joins, beyond a take that isn't there. */
+/** S1-C1 and S1-C2, or S1-C1, S1-C2 and S1-C4. */
+const runName = (codes: string[]) => `${codes.slice(0, -1).join(', ')} and ${codes.at(-1)}`;
+
 const JOIN_ISSUES = ['JOIN_PROMPT', 'JOIN_PLACE', 'JOIN_SIZE', 'JOIN_WORKFLOW', 'JOIN_TOO_LONG'];
 
 function ShotPane({
@@ -1084,6 +1087,8 @@ function ShotPane({
   });
   const submit = useMutation({ mutationFn: () => api.submitShot(shot.id), onSettled: refresh });
 
+  const sendRun = useMutation({ mutationFn: () => api.submitRun(shot.id), onSettled: refresh });
+
   const stop = useMutation({
     mutationFn: (jobId: string) => api.cancelJob(jobId),
     onSettled: refresh,
@@ -1101,7 +1106,7 @@ function ShotPane({
   const joins = [view?.before, view?.after]
     .filter((s) => !!s)
     .filter((s) => s.state !== 'cut' && !s.theirs);
-  const blocked = joins.find((s) => !s.take);
+  const blocked = joins.find((s) => !s.take && !s.coming);
   const toJoin = joins.find((s) => s.state !== 'joined' && !s.fits);
   const joinIssues = [...(preflight?.problems ?? []), ...(preflight?.warnings ?? [])].filter((p) =>
     JOIN_ISSUES.includes(p.code),
@@ -1134,7 +1139,9 @@ function ShotPane({
               ? `${s.code}’s take ${s.take.number} has its data saved`
               : `${s.code}’s take ${s.take.number} is read from its video, as it saved no data`,
           ]
-        : [false, `${s.code} has no take in the cut yet`],
+        : s.coming
+          ? [true, `${s.code} is being rendered, and this shot waits for its take`]
+          : [false, `${s.code} has no take in the cut yet`],
     ),
     ...blockoutIssues.map((p): [boolean, string] => [false, p.message]),
     ...joinIssues.map((p): [boolean, string] => [false, p.message]),
@@ -1327,7 +1334,7 @@ function ShotPane({
             </div>
           ))}
         </div>
-        <ErrorText error={submit.error ?? stop.error} />
+        <ErrorText error={submit.error ?? sendRun.error ?? stop.error} />
         <div className="flex flex-col gap-2">
           <button
             type="button"
@@ -1347,6 +1354,23 @@ function ShotPane({
                     ? 'Render another take'
                     : 'Render this shot'}
           </button>
+          {view?.run && (
+            <>
+              <button
+                type="button"
+                className={blocked && !busy ? btnPrimary : btnQuiet}
+                disabled={sendRun.isPending}
+                onClick={() => sendRun.mutate()}
+              >
+                Render {view.run.length} joined shots
+              </button>
+              <p className="m-0 text-[13px] text-muted">
+                Sends {runName(view.run)} at once. Each waits for the one it is made from, then
+                starts on its new take. A new take goes in the cut if its shot has none there. Write
+                the prompts first: they are written without seeing those takes.
+              </p>
+            </>
+          )}
           {busy && job?.busy && (
             <button
               type="button"

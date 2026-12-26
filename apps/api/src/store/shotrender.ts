@@ -14,14 +14,16 @@ import {
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { jobs, workflows } from '../db/schema.js';
+import { isFast } from '../comfy/speed.js';
 import { stoppedBatchIds } from './batches.js';
 import { endShift, startShift, videoOf } from './film.js';
 import { waitingReasons } from './jobmeta.js';
+import { comingTake, jobJoins, joinedRun } from './joins.js';
 import { planShot, type JobRow } from './jobs.js';
 import { podRow } from './pods.js';
 import { getShot, shotDtos } from './shots.js';
 
-type Joins = NonNullable<JobRow['inputs']['joins']>;
+type Inputs = Pick<JobRow['inputs'], 'joins' | 'wait'>;
 
 /** What the film leaves out where one take runs into the next, if they were made to join. */
 export function joinParts(first: JobRow, second: JobRow, firstFrames: number) {
@@ -108,6 +110,7 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
     const base = {
       ...{ shot_id: other.id, code: other.code, title: other.title, theirs },
       take: card(other, onto, starts ? lastKept : firstKept),
+      coming: !onto && !!comingTake(db, other.id),
     };
     if (!join)
       return {
@@ -140,6 +143,10 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
         return `${starts ? other.code : shot.code} and ${starts ? shot.code : other.code} play as one take.`;
       if (fits)
         return `Take ${fits.number} of ${shot.code} ${frames} of ${other.code}’s ${theirTake}. Put it in the cut and they play as one take.`;
+      if (busyJob?.inputs.wait?.[end])
+        return `${shot.code} is waiting for the new take of ${other.code}. Then it is rendered so that it ${frames} of it.`;
+      if (base.coming)
+        return `${other.code} is being rendered. Render ${shot.code} now and it waits for that take, then ${frames} of it.`;
       if (!onto)
         return `${shot.code} is made from ${other.code}’s take in the cut, and there is none yet. Open ${other.code}, render it and put a take in the cut.`;
       if (busyJob?.inputs.joins?.[end]?.job_id === onto.id)
@@ -159,17 +166,20 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
   const [before, after] = [seam('before'), seam('after')];
 
   /** Names the frames a render holds, from the takes it was sent with. */
-  const from = (joins: Joins | undefined, side: 'after' | 'before', s?: Shot) =>
-    s && joins?.[side]
-      ? `the ${side === 'after' ? 'last' : 'first'} ${JOIN_FRAMES} frames of ${s.code}, ${named(s, joins[side]!.job_id)}`
-      : undefined;
+  const from = (sent: Inputs | undefined, side: 'after' | 'before', s?: Shot) => {
+    const { joins, wait } = sent ?? {};
+    if (!s || (!joins?.[side] && !wait?.[side])) return undefined;
+    const which = joins?.[side] ? named(s, joins[side].job_id) : 'the take being made';
+    return `the ${side === 'after' ? 'last' : 'first'} ${JOIN_FRAMES} frames of ${s.code}, ${which}`;
+  };
   const plan = (): ShotRender['plan'] => {
     let sent:
       | {
           width: number;
           height: number;
           frames?: number | null;
-          joins?: Joins;
+          joins?: Inputs['joins'];
+          wait?: Inputs['wait'];
           guide?: { filename: string };
         }
       | undefined;
@@ -177,18 +187,18 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
     if (busyJob) {
       const w = db.select().from(workflows).where(eq(workflows.id, busyJob.workflowId)).get();
       workflow = w ? `${w.name}, v${w.version}` : null;
-      sent = { ...busyJob, joins: busyJob.inputs.joins, guide: busyJob.inputs.guide };
+      sent = { ...busyJob, ...busyJob.inputs };
     } else {
       try {
         const p = planShot(db, shotId, {});
         workflow = `${p.workflow.name}, v${p.workflow.version}`;
-        sent = { ...p.values, joins: p.joins, guide: p.guide };
+        sent = { ...p.values, joins: p.joins, wait: p.wait, guide: p.guide };
       } catch {
         // The checks and the notes on the joins say what is missing.
       }
     }
     const side = (s: 'after' | 'before', other: Shot | undefined, x: ShotSeam | null) => {
-      const held = from(sent?.joins, s, other);
+      const held = from(sent, s, other);
       if (held) return `On ${held}`;
       if (!sent && x && x.state !== 'cut' && !x.theirs) {
         const [end, t] = [s === 'after' ? 'last' : 'first', x.take];
@@ -201,7 +211,10 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
     };
     const look = sent?.joins?.look;
     const whose = look && all.find((s) => s.id === look.shot_id);
-    const fit = [sent?.joins?.after && prev, sent?.joins?.before && next].filter((s) => !!s);
+    const fit = [
+      (sent?.joins?.after ?? sent?.wait?.after) && prev,
+      (sent?.joins?.before ?? sent?.wait?.before) && next,
+    ].filter((s) => !!s);
     return {
       starts: side('after', prev, before),
       ends: side('before', next, after),
@@ -227,11 +240,15 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
   const startTake = prev && takesOf(prev.id).find((t) => t.id === start);
 
   const newest = takesOf(shotId).at(-1);
+  // In film order: a shot can be made after the one that follows it.
+  const { todo } = joinedRun(db, shot);
+  const run = all.filter((s) => todo.some((t) => t.id === s.id));
   return {
     shot_id: shotId,
     take: card(shot, mine ?? newest, (t) => Math.floor((t.frames ?? 48) / 2)),
     before,
     after,
+    run: run.length > 1 ? run.map((s) => s.code) : null,
     handoff:
       prev && startTake
         ? {
@@ -245,8 +262,8 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
           id: job.id,
           busy: !!busyJob,
           steps: stepsOf(db, job, {
-            start: from(job.inputs.joins, 'after', prev),
-            end: from(job.inputs.joins, 'before', next),
+            start: from(job.inputs, 'after', prev),
+            end: from(job.inputs, 'before', next),
             codes: { after: prev?.code, before: next?.code },
           }),
           render_started_at: job.status === 'running' ? (job.renderStartedAt ?? null) : null,
@@ -258,7 +275,8 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
 
 /**
  * How long a render should take, from up to five finished ones of the same workflow, each scaled
- * by its size and length. Runs that first loaded other models are slower, so like goes with like.
+ * by its size and length. Runs that first loaded other models are slower, and the faster attention
+ * more than halves the time, so like goes with like.
  */
 function estimate(db: Db, j: JobRow) {
   const work = (r: JobRow) => r.width * r.height * (r.frames ?? 1);
@@ -277,7 +295,8 @@ function estimate(db: Db, j: JobRow) {
     .limit(30)
     .all()
     .filter((r) => r.renderStartedAt && r.finishedAt && r.frames);
-  const like = past.filter((r) => r.modelsSwitched === j.modelsSwitched);
+  const fast = (r: JobRow) => (r.sentGraph ? isFast(r.sentGraph) : !!r.inputs.fast);
+  const like = past.filter((r) => r.modelsSwitched === j.modelsSwitched && fast(r) === fast(j));
   const used = (like.length ? like : past).slice(0, 5);
   if (!used.length) return null;
   const pace = used
@@ -321,14 +340,14 @@ function stepsOf(
       .all()
       .filter((r) => !r.batchId || !stopped.has(r.batchId)).length;
     const why = waitingReasons(db, [j]).get(j.id) ?? 'Waiting for a pod.';
-    return ahead ? `${why} ${plural(ahead, 'job')} queued before it.` : why;
+    return ahead && !j.inputs.wait ? `${why} ${plural(ahead, 'job')} queued before it.` : why;
   };
-  const { pictures, audios, joins } = j.inputs;
+  const { pictures, audios, part } = j.inputs;
+  const joins = jobJoins(j);
   const files = [
     pictures.length ? plural(pictures.length, 'picture') : '',
     audios.length ? plural(audios.length, 'voice') : '',
-    held.start ?? '',
-    held.end ?? '',
+    ...(part ? ['the take it changes'] : [held.start ?? '', held.end ?? '']),
     j.inputs.guide ? 'the blockout' : '',
   ].filter(Boolean);
   const list = files.length > 1 ? `${files.slice(0, -1).join(', ')} and ${files.at(-1)}` : files[0];

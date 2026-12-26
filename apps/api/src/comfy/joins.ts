@@ -1,4 +1,4 @@
-import { JOIN_FRAMES } from '@studio/shared';
+import { JOIN_FRAMES, MAX_FRAMES } from '@studio/shared';
 import type { EndTake, HeldTake, StartTake, TakeFile } from '../db/schema.js';
 import { isLink, type ComfyGraph } from './graph.js';
 
@@ -10,6 +10,9 @@ const READ_CLASS = 'CountdownReadClip';
 const LOOK_CLASS = 'CountdownHoldLook';
 /** Added later: a pod with an older copy of the folder lacks these. */
 export const EXTRA_NODES = [READ_CLASS, LOOK_CLASS];
+/** Added after those. */
+export const PART_CLASS = 'CountdownRedoPart';
+const PART_ID = 'studio_part';
 const HOLD_ID = 'studio_hold';
 const LOOK_ID = 'studio_look';
 export const SAVE_ID = 'studio_save';
@@ -34,15 +37,18 @@ export type HeldTakes = {
   start?: Pick<StartTake, 'drop' | 'sound'> & Named;
   end?: Pick<EndTake, 'skip'> & Named;
   look?: Named;
+  /** The take a part is made again of. Its joined ends are in it already. */
+  part?: Named & { first: number; last: number };
 };
+type Inputs = { joins?: Joins; part?: HeldTake & { first: number; last: number } };
 type Joins = { after?: StartTake; before?: EndTake; look?: HeldTake };
 
 /** Does joining these need the nodes that came after the first two? */
 export const needsExtras = (j?: Joins) => !!(j?.look || j?.after?.clip || j?.before?.clip);
 
-/** The takes a job joins, by the names their files have on the pod. */
+/** The takes a job is made from, by the names their files have on the pod. */
 export async function namedTakes(
-  joins: Joins | undefined,
+  { joins, part }: Inputs,
   nameOf: (f: TakeFile) => string | Promise<string>,
 ): Promise<HeldTakes> {
   const { after, before, look } = joins ?? {};
@@ -50,6 +56,7 @@ export async function namedTakes(
     name: await nameOf(t.file),
     ...(t.clip && { clip: t.clip }),
   });
+  if (part) return { part: { ...(await named(part)), first: part.first, last: part.last } };
   return {
     ...(after && { start: { ...(await named(after)), drop: after.drop, sound: after.sound } }),
     ...(before && { end: { ...(await named(before)), skip: before.skip } }),
@@ -83,7 +90,7 @@ export function wireTakes(
   const id = h3Sampler(graph);
   if (!id) return graph;
   const g = structuredClone(graph);
-  const { start, end, look } = o.held ?? {};
+  const { start, end, look, part } = o.held ?? {};
   const vaes = h3Vaes(graph);
   /** Adds the node that makes take data from a finished clip, and gives its output. */
   const read = (end: string, clip: string, start: number, frames: number) => {
@@ -95,6 +102,20 @@ export function wireTakes(
     };
     return [node, 0];
   };
+  if (part) {
+    g[PART_ID] = {
+      class_type: PART_CLASS,
+      inputs: {
+        latent: g[id]!.inputs.latent_image,
+        ...{ first: part.first, last: part.last },
+        ...(part.clip
+          ? { take_latent: read('part', part.name, 0, MAX_FRAMES) }
+          : { take: part.name }),
+      },
+      _meta: { title: 'Make part of a take again' },
+    };
+    g[id]!.inputs.latent_image = [PART_ID, 0];
+  }
   if (start || end) {
     g[HOLD_ID] = {
       class_type: HOLD_CLASS,

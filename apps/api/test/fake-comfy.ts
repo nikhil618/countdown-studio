@@ -72,6 +72,8 @@ export type FakeComfy = {
   interrupted: number;
   classes: string[];
   models: string[];
+  /** Each node's inputs, by class, where a test needs more than its name. */
+  nodeInputs: Record<string, Record<string, unknown[]>>;
   /** What the pod sends back: clips, or pictures (each one different). */
   ext: 'mp4' | 'png' | 'mp3';
   /** Picks the output per prompt, when set. */
@@ -108,6 +110,7 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
     interrupted: 0,
     classes: Object.values(SAMPLE_GRAPH).map((n) => n.class_type),
     models: ['model.safetensors'],
+    nodeInputs: {},
     ext: 'mp4',
   };
   // Like ComfyUI, prompts run one at a time in the order sent; the rest wait.
@@ -134,7 +137,11 @@ export async function startFakeComfy(opts: { password?: string } = {}): Promise<
       state.classes.map((c) => [
         c,
         {
-          input: { required: c === 'CheckpointLoaderSimple' ? { ckpt_name: [state.models] } : {} },
+          input: {
+            required:
+              state.nodeInputs[c] ??
+              (c === 'CheckpointLoaderSimple' ? { ckpt_name: [state.models] } : {}),
+          },
         },
       ]),
     ),

@@ -7,6 +7,7 @@ CountdownSaveTake  saves a take's latent (picture and sound) so other shots can 
 CountdownHoldEnds  starts a clip on the end of one take, ends it on the start of another, or both.
 CountdownReadClip  makes that latent from a finished video, for takes that have none saved.
 CountdownHoldLook  pulls a finished clip's color and texture back toward an earlier take.
+CountdownRedoPart  makes only some of a take's frames again and keeps the rest, with its sound.
 
 H3's picture latent has one step per 1, 4, 4, 4, 4 frames, and a clip is always 17n + 5 frames.
 A held run is 22 frames, 7 steps, and has to begin where that cycle begins, both in the take it
@@ -39,6 +40,11 @@ def frames_in(steps):
 def sound_at(frame):
     """The sound step that plays as this frame starts."""
     return round(frame * SOUND_PER_FRAME)
+
+
+def step_of(frame):
+    """The latent step that holds this frame."""
+    return frame // CYCLE_FRAMES * 5 + (frame % CYCLE_FRAMES + 3) // 4
 
 
 def cycle_steps(frames, name):
@@ -362,15 +368,71 @@ class CountdownHoldLook:
         return (out,)
 
 
+class CountdownRedoPart:
+    CATEGORY = "Countdown Studio"
+    DESCRIPTION = (
+        "Goes between the H3 latent and the sampler. Puts a whole take in the clip and unlocks only "
+        "the steps that hold the given frames, so the sampler makes those again. The sound is kept."
+    )
+    RETURN_TYPES = ("LATENT",)
+    FUNCTION = "redo"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        frame = {"default": 0, "min": 0, "max": 3400}
+        return {
+            "required": {
+                "latent": ("LATENT",),
+                "first": ("INT", {**frame, "tooltip": "First frame to make again, from 0."}),
+                "last": ("INT", {**frame, "tooltip": "Last frame to make again."}),
+            },
+            "optional": {
+                "take": (
+                    "STRING",
+                    {"default": "", "tooltip": "The take, in ComfyUI's input folder."},
+                ),
+                "take_latent": ("LATENT", {"tooltip": "In place of take."}),
+            },
+        }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, take=""):
+        return missing(take)
+
+    def redo(self, latent, first, last, take="", take_latent=None):
+        old = pick(take, take_latent)
+        if old is None:
+            raise ValueError("Countdown Studio: no take was given to make a part of again")
+        video, audio = streams(latent)
+        for a, b in zip(old, (video, audio)):
+            if a.shape[1:] != b.shape[1:]:
+                raise ValueError(
+                    "Countdown Studio: the take and this clip are not the same size and length"
+                )
+        start, end = step_of(first), step_of(last) + 1
+        if not 0 <= start < end <= video.shape[2]:
+            raise ValueError(f"Countdown Studio: the take has no frames {first} to {last}")
+        video_mask = torch.zeros(video.shape)
+        video_mask[:, :, start:end] = 1
+        out = dict(latent)
+        out["samples"] = comfy.nested_tensor.NestedTensor(
+            tuple(a.to(b).expand_as(b).clone() for a, b in zip(old, (video, audio)))
+        )
+        out["noise_mask"] = comfy.nested_tensor.NestedTensor((video_mask, torch.zeros(audio.shape)))
+        return (out,)
+
+
 NODE_CLASS_MAPPINGS = {
     "CountdownSaveTake": CountdownSaveTake,
     "CountdownHoldEnds": CountdownHoldEnds,
     "CountdownReadClip": CountdownReadClip,
     "CountdownHoldLook": CountdownHoldLook,
+    "CountdownRedoPart": CountdownRedoPart,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "CountdownSaveTake": "Save Take Data (Countdown Studio)",
     "CountdownHoldEnds": "Hold Ends (Countdown Studio)",
     "CountdownReadClip": "Read Clip (Countdown Studio)",
     "CountdownHoldLook": "Hold Look (Countdown Studio)",
+    "CountdownRedoPart": "Redo Part (Countdown Studio)",
 }

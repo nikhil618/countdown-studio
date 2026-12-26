@@ -4,17 +4,21 @@ import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
+import { z } from 'zod';
 import {
   Film,
   Job,
   JobDetails,
   Preflight,
   ProjectDetail,
+  ShotRender,
+  StageResult,
   WorkflowDetail,
   type CreateShotsBody,
   type Shot,
 } from '@studio/shared';
-import { EXTRA_NODES, STUDIO_NODES, wireTakes } from '../src/comfy/joins.js';
+import { EXTRA_NODES, PART_CLASS, STUDIO_NODES, wireTakes } from '../src/comfy/joins.js';
+import { wireSpeed } from '../src/comfy/speed.js';
 import { jobs } from '../src/db/schema.js';
 import { cutBrief } from '../src/llm/cutbrief.js';
 import { joinBrief } from '../src/llm/joinbrief.js';
@@ -366,6 +370,275 @@ describe('joining shots', () => {
     expect(j.waiting_reason).toContain('countdown_continuity');
     pod.classes.push(...STUDIO_NODES);
     expect((await settle(j.id)).status).toBe('succeeded');
+  });
+});
+
+describe('a joined run sent at once', () => {
+  /** Three shots in one take, all with prompts. */
+  async function run() {
+    const [a, b] = (await studio()) as [Shot, Shot];
+    const c = (await add({ shots: [{ title: 'Street', description: 'A street.' }] }))[2]!;
+    for (const s of [b, c]) await join(s, { start: true });
+    for (const s of [a, b, c]) await writePrompt(app, s.id, 'Rain falls.');
+    return [a, b, c] as const;
+  }
+  const view = async (s: Shot) =>
+    ShotRender.parse((await inject('GET', `/shots/${s.id}/render`)).json());
+  const sendRun = (s: Shot) => inject('POST', `/shots/${s.id}/submit-run`);
+
+  it('renders each shot onto the new take of the one before, and puts them in the cut', async () => {
+    const [a, b, c] = await run();
+    expect((await view(b)).run).toEqual(['S1-C1', 'S1-C2', 'S1-C3']);
+    const r = await sendRun(b);
+    expect(r.statusCode, r.body).toBe(202);
+    const sent = z.array(Job).parse(r.json());
+    expect(sent.map((j) => j.shot_id)).toEqual([a.id, b.id, c.id]);
+    expect(sent[2]).toMatchObject({
+      waiting_reason: 'Waiting for S1-C2, which it is made from.',
+      joins: { after: { job_id: sent[1]!.id, shot_id: b.id } },
+    });
+    const waiting = await view(b);
+    expect(waiting.run).toBeNull();
+    expect(waiting.before!.note).toContain('S1-C2 is waiting for the new take of S1-C1.');
+    expect(waiting.plan.starts).toBe('On the last 22 frames of S1-C1, the take being made');
+    expect(codeOf(await sendRun(b))).toBe('NOTHING_TO_RENDER');
+
+    await app.dispatcher.tick();
+    await app.dispatcher.idle();
+    expect(pod.prompts).toHaveLength(1);
+    for (const j of sent) expect((await settle(j.id)).status).toBe('succeeded');
+    expect(pod.prompts).toHaveLength(3);
+    const starts = pod.prompts.map((p) => p.graph.studio_hold?.inputs.start_take);
+    expect(starts[0]).toBeUndefined();
+    expect(new Set(starts).size).toBe(3);
+    const all = await shots();
+    expect(all.map((s) => s.cut_job_id)).toEqual(sent.map((j) => j.id));
+    expect(all.map((s) => s.join?.state)).toEqual([undefined, 'joined', 'joined']);
+  });
+
+  it('sends only what needs a render, and leaves a take you chose in the cut', async () => {
+    const [a, b, c] = await run();
+    const first = await render(a);
+    await render(b);
+    await render(c);
+    expect((await view(a)).run).toBeNull();
+    // Another take of the first shot: the two after it no longer fit.
+    const second = await render(a);
+    expect(second.job.id).not.toBe(first.job.id);
+    const was = (await shots())[1]!.cut_job_id;
+    const sent = z.array(Job).parse((await sendRun(a)).json());
+    expect(sent.map((j) => j.shot_id)).toEqual([b.id, c.id]);
+    for (const j of sent) await settle(j.id);
+    expect((await shots())[1]!.cut_job_id).toBe(was);
+    expect((await view(b)).before!.fits).toMatchObject({ job_id: sent[0]!.id });
+  });
+
+  it('queues one shot behind a take that is still coming', async () => {
+    const [a, b] = await run();
+    const first = await submit(a);
+    expect((await view(b)).before).toMatchObject({ coming: true, state: 'waiting' });
+    const next = await submit(b);
+    expect(next.statusCode, next.body).toBe(202);
+    await settle(first.json().id);
+    expect((await settle(next.json().id)).joins!.after!.job_id).toBe(first.json().id);
+  });
+
+  it('stops the shots after one that failed or was canceled, and says why', async () => {
+    const [a, , c] = await run();
+    pod.failNext = true;
+    const failed = z.array(Job).parse((await sendRun(a)).json());
+    await settle(failed[0]!.id);
+    const last = Job.parse((await inject('GET', `/jobs/${failed[2]!.id}`)).json());
+    expect(last).toMatchObject({ status: 'failed' });
+    expect(last.error).toContain('It is made from the take of S1-C2, and that render failed.');
+    // Only the render that went wrong is a problem to look at.
+    const { items } = (await inject('GET', '/problems')).json() as { items: { job_id: string }[] };
+    expect(items.map((p) => p.job_id)).toEqual([failed[0]!.id]);
+
+    const again = z.array(Job).parse((await sendRun(c)).json());
+    await inject('POST', `/jobs/${again[1]!.id}/cancel`);
+    const states = await Promise.all(
+      again.map(async (j) => Job.parse((await inject('GET', `/jobs/${j.id}`)).json()).status),
+    );
+    expect(states.slice(1)).toEqual(['canceled', 'canceled']);
+    expect((await settle(again[0]!.id)).status).toBe('succeeded');
+  });
+
+  it('sends nothing when one of them can’t render', async () => {
+    const [a, , c] = await run();
+    await inject('PATCH', `/shots/${c.id}`, {
+      expected_revision: (await shots())[2]!.revision,
+      prompt_sections: { action: '' },
+    });
+    const r = await sendRun(a);
+    expect(r.statusCode).toBe(400);
+    expect(r.body).toContain('S1-C3 can’t render yet, so nothing was sent.');
+    expect((await inject('GET', '/jobs')).json()).toEqual([]);
+  });
+
+  it('stages a joined run in one batch, whichever way it is joined', async () => {
+    const [a, b, c] = await run();
+    await join(b, { start: false });
+    await join(a, { end: true });
+    await writePrompt(app, a.id, 'Rain falls, then stops.');
+    const staged = StageResult.parse(
+      (await inject('POST', `/projects/${pid}/batch/stage`, {})).json(),
+    );
+    expect(staged.skipped).toEqual([]);
+    expect(staged.batch.jobs.map((j) => j.shot_id)).toEqual([b.id, a.id, c.id]);
+    await inject('POST', `/projects/${pid}/batch/send`);
+    for (const j of staged.batch.jobs) expect((await settle(j.id)).status).toBe('succeeded');
+    expect((await shots()).map((s) => s.join?.state)).toEqual([undefined, 'joined', 'joined']);
+  });
+
+  it('holds the look of the first take once it is there', async () => {
+    const [a, , c] = await run();
+    pod.classes.push(...EXTRA_NODES);
+    await join(c, { hold_look: true });
+    const sent = z.array(Job).parse((await sendRun(a)).json());
+    for (const j of sent) await settle(j.id);
+    const last = Job.parse((await inject('GET', `/jobs/${sent[2]!.id}`)).json());
+    expect(last.joins!.look!.job_id).toBe(sent[0]!.id);
+  });
+});
+
+describe('part of a take made again', () => {
+  const part = (id: string, body: object) => inject('POST', `/jobs/${id}/redo-part`, body);
+
+  it('holds the whole take and opens only the frames asked for', async () => {
+    const [a] = (await studio()) as [Shot];
+    await writePrompt(app, a.id, 'Rain falls.');
+    const { job } = await render(a);
+    await inject('PUT', `/jobs/${job.id}/trim`, { trim_start_s: 0, trim_end_s: 0 });
+    const r = await part(job.id, { first: 48, last: 71, prompt: 'Rain falls harder.' });
+    expect(r.statusCode, r.body).toBe(202);
+    // The pod has an older copy of the nodes.
+    expect((await settle(r.json().id)).waiting_reason).toContain('too old');
+    pod.classes.push(PART_CLASS);
+    const again = await settle(r.json().id);
+    expect(again).toMatchObject({
+      ...{ status: 'succeeded', prompt: 'Rain falls harder.', frames: 124, has_data: true },
+      part: { job_id: job.id, first: 48, last: 71 },
+    });
+    expect(again.seed).not.toBe(job.seed);
+    const { graph } = pod.prompts.at(-1)!;
+    const { take, ...rest } = graph.studio_part!.inputs;
+    expect(rest).toEqual({ latent: ['4', 1], first: 48, last: 71 });
+    expect(pod.uploads).toContain(take);
+    expect(graph['5']!.inputs.latent_image).toEqual(['studio_part', 0]);
+    expect(graph.studio_hold).toBeUndefined();
+    const d = JobDetails.parse((await inject('GET', `/jobs/${again.id}/details`)).json());
+    expect(d.takes).toEqual([{ end: 'part', pod_filename: take }]);
+
+    // Made again from the Queue, it is still only that part.
+    const redone = Job.parse((await inject('POST', `/jobs/${again.id}/redo`, {})).json());
+    expect(redone.part).toEqual(again.part);
+  });
+
+  it('keeps the frames a joined take shares, and stays joined', async () => {
+    const [a, b] = (await studio()) as [Shot, Shot];
+    pod.classes.push(PART_CLASS);
+    await join(b, { start: true });
+    for (const s of [a, b]) await writePrompt(app, s.id, 'Rain falls.');
+    const first = await render(a);
+    const { job } = await render(b);
+    const bad = await part(job.id, { first: 10, last: 40 });
+    expect(codeOf(bad)).toBe('BAD_PART');
+    expect(bad.body).toContain('between 0.9 and 5.9 seconds');
+    expect(codeOf(await part(first.job.id, { first: 0, last: 123 }))).toBe('BAD_PART');
+    const again = await settle((await part(job.id, { first: 22, last: 60 })).json().id);
+    expect(pod.prompts.at(-1)!.graph.studio_hold).toBeUndefined();
+    expect(again.joins!.after!.job_id).toBe(first.job.id);
+    await inject('PUT', `/shots/${b.id}/cut`, { job_id: again.id });
+    expect((await shots())[1]!.join!.state).toBe('joined');
+  });
+
+  it('reads the video of a take that saved no data', async () => {
+    const [a] = (await studio({ nodes: false })) as [Shot];
+    await writePrompt(app, a.id, 'Rain falls.');
+    const { job } = await render(a);
+    pod.classes.push(...STUDIO_NODES, ...EXTRA_NODES, PART_CLASS);
+    await settle((await part(job.id, { first: 30, last: 40 })).json().id);
+    const { graph } = pod.prompts.at(-1)!;
+    expect(graph.studio_part!.inputs.take_latent).toEqual(['studio_read_part', 0]);
+    expect(graph.studio_read_part!.inputs).toMatchObject({ start: 0, frames: 362 });
+  });
+});
+
+describe('faster H3 shots', () => {
+  const SPARSE = { selection: ['COMFY_DYNAMICCOMBO_V3', { options: [{ key: 'spark-attn' }] }] };
+  const graph = {
+    ...H3_GRAPH,
+    '9': { class_type: 'VAELoader', inputs: { vae_name: 'minimax_h3_video_vae_int8.safetensors' } },
+  };
+  const MT = 'minimax_h3_mt_video_vae_int8_convrot.safetensors';
+  const files = (...names: string[]) => ({
+    vae_name: ['COMBO', { options: ['minimax_h3_video_vae_int8.safetensors', ...names] }],
+  });
+  const check = async () => {
+    const [p] = (await inject('GET', '/pods')).json();
+    await inject('POST', `/pods/${p.id}/check`, {});
+  };
+
+  it('uses less attention where the pod can, unless it is switched off', async () => {
+    const [a] = (await studio()) as [Shot];
+    await writePrompt(app, a.id, 'Rain falls.');
+    const plain = await render(a);
+    expect(plain.graph.studio_sparse).toBeUndefined();
+    expect(plain.job.fast).toBe(false);
+
+    pod.classes.push('BlockSparseAttention');
+    // An older ComfyUI has the node without this method.
+    await check();
+    expect((await render(a)).graph.studio_sparse).toBeUndefined();
+    pod.nodeInputs.BlockSparseAttention = SPARSE;
+    await check();
+    const fast = await render(a);
+    expect(fast.job.fast).toBe(true);
+    expect(fast.graph.studio_sparse!.inputs).toMatchObject({
+      ...{ model: ['1', 0], selection: 'spark-attn', 'selection.keep_percent': 20 },
+    });
+    expect(fast.graph['5']!.inputs.model).toEqual(['studio_sparse', 0]);
+    expect((await render(a, { fast: false })).job.fast).toBe(false);
+    await inject('PUT', '/settings/system', { fast_shots: false });
+    expect((await render(a)).job.fast).toBe(false);
+    expect((await render(a, { fast: true })).job.fast).toBe(true);
+  });
+
+  it('goes to the guider and the scheduler, after any LoRA', () => {
+    const g = {
+      '1': { class_type: 'UNETLoader', inputs: {} },
+      '2': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0] } },
+      '3': { class_type: 'BasicGuider', inputs: { model: ['2', 0] } },
+      '4': { class_type: 'BasicScheduler', inputs: { model: ['2', 0], steps: 20 } },
+      '5': { class_type: 'MiniMaxH3ReferenceToVideo', inputs: {} },
+      '6': {
+        class_type: 'SamplerCustomAdvanced',
+        inputs: { guider: ['3', 0], sigmas: ['4', 0], latent_image: ['5', 1] },
+      },
+    };
+    const out = wireSpeed(g as never, { sparse: true });
+    expect(out['3']!.inputs.model).toEqual(['studio_sparse', 0]);
+    expect(out['4']!.inputs.model).toEqual(['studio_sparse', 0]);
+    expect(out['2']!.inputs.model).toEqual(['1', 0]);
+    expect(out.studio_sparse!.inputs.model).toEqual(['2', 0]);
+    expect(g['3'].inputs.model).toEqual(['2', 0]);
+  });
+
+  it('draws with the retrained VAE when the pod has it, but never changes VAE in a joined run', async () => {
+    const [a, b] = (await studio({ graph })) as [Shot, Shot];
+    pod.classes.push('VAELoader');
+    pod.nodeInputs.VAELoader = files();
+    await join(b, { start: true });
+    for (const s of [a, b]) await writePrompt(app, s.id, 'Rain falls.');
+    const vae = (r: { graph: FakeComfy['prompts'][number]['graph'] }) =>
+      r.graph['9']!.inputs.vae_name;
+    expect(vae(await render(a))).toBe('minimax_h3_video_vae_int8.safetensors');
+    pod.nodeInputs.VAELoader = files(MT);
+    await check();
+    expect(vae(await render(b))).toBe('minimax_h3_video_vae_int8.safetensors');
+    expect(vae(await render(a))).toBe(MT);
+    expect(vae(await render(b))).toBe(MT);
   });
 });
 

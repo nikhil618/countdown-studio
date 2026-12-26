@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { makeRouter } from '../router';
@@ -206,4 +206,41 @@ it('deletes one take, then all of them, and keeps the shot', async () => {
     { call: 'DELETE /api/shots/shot_1/takes', body: '{"job_ids":["job_3"]}' },
     { call: 'DELETE /api/shots/shot_1/takes', body: '{"job_ids":["job_2","job_1"]}' },
   ]);
+});
+
+it('makes a part of a take again, away from the frames a joined shot shares', async () => {
+  const joined = {
+    ...take('job_1'),
+    ...{ frames: 124, prompt: 'Rain falls.', fast: true },
+    outputs: [
+      { url: '/c.mp4', sha256: 'x', mime: 'video/mp4', filename: 'c.mp4', bytes: 1, name: null },
+    ],
+    joins: { after: { job_id: 'job_0', shot_id: 'shot_0' }, before: null, look: null },
+  };
+  const part = { ...joined, id: 'job_2', part: { job_id: 'job_1', first: 48, last: 71 } };
+  const sent = mount([], [part, joined]);
+  expect(await screen.findByText(/Only 2.0 to 3.0 s were made again/)).toHaveTextContent('take 1');
+  expect(screen.getAllByText(/faster attention/)).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Redo a part' })[1]!);
+  const box = within(screen.getByRole('region', { name: 'Redo a part of take 1' }));
+  const go = box.getByRole('button', { name: 'Make this part again' });
+  // It opens on the first second that isn't shared.
+  expect(go).toBeEnabled();
+  fireEvent.change(box.getByLabelText('From, seconds'), { target: { value: '0.5' } });
+  expect(box.getByText(/Stay between 0.92 and 5.17 seconds/)).toBeInTheDocument();
+  expect(go).toBeDisabled();
+  fireEvent.change(box.getByLabelText('From, seconds'), { target: { value: '2' } });
+  fireEvent.change(box.getByLabelText('To, seconds'), { target: { value: '3' } });
+  fireEvent.change(box.getByLabelText(/Prompt for this part/), {
+    target: { value: 'Rain stops.' },
+  });
+  fireEvent.click(go);
+  await waitFor(() =>
+    expect(sent).toEqual([
+      {
+        call: 'POST /api/jobs/job_1/redo-part',
+        body: '{"first":48,"last":71,"prompt":"Rain stops."}',
+      },
+    ]),
+  );
 });

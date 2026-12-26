@@ -2,6 +2,7 @@ import type { JobDetails, JobSentFile } from '@studio/shared';
 import { nodeTitle, type ComfyGraph } from '../comfy/graph.js';
 import { wireGuide } from '../comfy/guide.js';
 import { namedTakes, wireTakes } from '../comfy/joins.js';
+import { wireSpeed } from '../comfy/speed.js';
 import { applyMapping, needsBlank, placements, runInputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
 import { BLANK_SHA } from '../render/dispatcher.js';
@@ -43,14 +44,16 @@ export async function jobDetails(db: Db, id: string): Promise<JobDetails> {
       pod_filename: names[i] ?? null,
       node_title: slots[i] ? title(slots[i].node_id) : null,
     }));
-  const held = await namedTakes(r.inputs.joins, podName);
+  const held = await namedTakes(r.inputs, podName);
   const guide = r.inputs.guide && podName(r.inputs.guide);
   const graph: ComfyGraph =
     (r.sentGraph as ComfyGraph | null) ??
-    wireTakes(wireGuide(applyMapping(w.graph, w.mapping, values), guide), {
-      save: r.kind === 'shot_video',
-      held,
-    });
+    wireTakes(
+      wireSpeed(wireGuide(applyMapping(w.graph, w.mapping, values), guide), {
+        sparse: r.inputs.fast,
+      }),
+      { save: r.kind === 'shot_video', held },
+    );
   return {
     job: getJob(db, id),
     comfy_prompt_id: r.comfyPromptId ?? null,
@@ -60,7 +63,7 @@ export async function jobDetails(db: Db, id: string): Promise<JobDetails> {
       ? { ...sent([r.inputs.guide], [guide!], [])[0]!, node_title: 'the H3 node, as a video' }
       : null,
     takes: [
-      ...(['start', 'end', 'look'] as const).flatMap((end) =>
+      ...(['start', 'end', 'look', 'part'] as const).flatMap((end) =>
         held[end] ? [{ end, pod_filename: held[end].name }] : [],
       ),
     ],
