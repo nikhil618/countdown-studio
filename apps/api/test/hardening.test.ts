@@ -105,7 +105,10 @@ describe('render time limit', () => {
   it('reads the limit from Settings', async () => {
     await setup();
     const s = SystemSettings.parse((await inject('GET', '/api/settings/system')).json());
-    expect(s).toEqual({ render_timeout_min: 60, backup_every_hours: 6, backups_kept: 10 });
+    expect(s).toEqual({
+      ...{ render_timeout_min: 60, backup_every_hours: 6, backups_kept: 10 },
+      fast_shots: true,
+    });
     const r = await inject('PUT', '/api/settings/system', { render_timeout_min: 90 });
     expect(SystemSettings.parse(r.json()).render_timeout_min).toBe(90);
     expect(

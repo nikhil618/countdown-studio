@@ -238,10 +238,12 @@ describe('Direct screen', () => {
   const seam = {
     ...{ shot_id: 'shot_2', code: 'S1-C2', title: 'The grab', take: take('job_2', 4) },
     ...{ state: 'cut', theirs: false, note: 'It ends with a cut.', fits: null, clip_url: null },
+    coming: false,
   };
   const steps = ['Waiting for a pod', 'Sending', 'Rendering', 'Saving the take', 'Checking'];
   const page = (over: object) => ({
     ...{ shot_id: 'shot_1', take: null, before: null, after: seam, handoff: null, job: null },
+    run: null,
     plan: {
       starts: 'With a cut',
       ends: 'With a cut',
@@ -354,6 +356,19 @@ describe('Direct screen', () => {
     const waiting = { ...seam, state: 'waiting', take: null };
     mount(history, undefined, withPrompt('Kai runs.'), page({ after: waiting }));
     expect(await screen.findByRole('button', { name: 'Waiting on S1-C2' })).toBeDisabled();
+  });
+
+  it('sends the whole joined run at once, or queues behind a take that is coming', async () => {
+    const waiting = { ...seam, state: 'waiting', take: null };
+    const run = ['S1-C1', 'S1-C2'];
+    const calls = mount(history, undefined, withPrompt('Kai runs.'), page({ after: waiting, run }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Render 2 joined shots' }));
+    await waitFor(() => expect(calls).toContain('POST /api/shots/shot_1/submit-run'));
+
+    cleanup();
+    const coming = { ...waiting, coming: true };
+    mount(history, undefined, withPrompt('Kai runs.'), page({ after: coming }));
+    expect(await screen.findByRole('button', { name: 'Render this shot' })).toBeEnabled();
   });
 
   const refs = {

@@ -81,6 +81,16 @@ export const RedoBody = z.object({
 });
 export type RedoBody = z.input<typeof RedoBody>;
 
+/** Makes some frames of a take again, and keeps the rest and the sound. */
+export const RedoPartBody = z.object({
+  /** First and last frame to make again, counted from 0. */
+  first: z.number().int().min(0),
+  last: z.number().int().min(0),
+  /** The words to send; the take's own when left out. */
+  prompt: z.string().trim().min(1).max(7000).optional(),
+});
+export type RedoPartBody = z.input<typeof RedoPartBody>;
+
 export const CutBody = z.object({ job_id: z.string().nullable() });
 
 // ---------- Costs ----------

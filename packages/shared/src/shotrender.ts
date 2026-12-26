@@ -19,6 +19,8 @@ export const ShotSeam = z.object({
   code: z.string(),
   title: z.string(),
   take: TakeCard.nullable(),
+  /** That shot is being rendered, and has no take in the cut yet: this one can queue behind it. */
+  coming: z.boolean(),
   state: z.union([z.literal('cut'), JoinState]),
   /** The other shot made this join, so it is changed over there. */
   theirs: z.boolean(),
@@ -47,6 +49,11 @@ export const ShotRender = z.object({
   take: TakeCard.nullable(),
   before: ShotSeam.nullable(),
   after: ShotSeam.nullable(),
+  /**
+   * The shots of this one's unbroken take that still need a render, first to last, when there is
+   * more than one: they can all be sent at once.
+   */
+  run: z.array(z.string()).nullable(),
   /** The frame the next render starts from, or the one being made did. */
   handoff: z
     .object({ picture_url: z.string(), code: z.string(), number: z.number().int() })

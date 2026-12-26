@@ -44,7 +44,7 @@ export async function joinBrief(
 - Spoken lines are said in this shot's own part only: at most ${Math.floor(shot.duration_s * WORDS_A_SECOND)} words. Never repeat a line that ${[after, before].flatMap((s) => (s ? [s.code] : [])).join(' or ')} already has. When a line ends early, say that the speaker then keeps a closed mouth.`,
   );
   if (after) {
-    const h = held?.joins.after;
+    const h = held?.joins?.after;
     if (h)
       pictures.push(
         ...(await frames(
@@ -65,7 +65,7 @@ export async function joinBrief(
     );
   }
   if (before) {
-    const h = held?.joins.before;
+    const h = held?.joins?.before;
     if (h)
       pictures.push(
         ...(await frames(

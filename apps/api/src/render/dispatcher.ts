@@ -10,6 +10,7 @@ import {
 } from '../comfy/client.js';
 import { wireGuide } from '../comfy/guide.js';
 import { namedTakes, wireTakes } from '../comfy/joins.js';
+import { usesMtVae, wireSpeed } from '../comfy/speed.js';
 import { createHash } from 'node:crypto';
 import { applyMapping, needsBlank, outputsFor, runInputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
@@ -38,6 +39,7 @@ import {
   podFitsJob,
   podFitsWorkflow,
   podRow,
+  podSpeed,
   podsWithRoom,
   rememberPodFile,
   type PodRow,
@@ -300,7 +302,8 @@ export class Dispatcher {
     // Jobs that need the same models go together, so a pod works through one set at a time.
     const { jobs: queued, key } = inGroups(
       this.db,
-      waiting.filter((j) => !j.batchId || !held.has(j.batchId)),
+      // One made from a take that is still coming goes out once it is here.
+      waiting.filter((j) => (!j.batchId || !held.has(j.batchId)) && !j.inputs.wait),
       this.lastGroup,
     );
     if (queued.length === 0) return;
@@ -499,16 +502,24 @@ export class Dispatcher {
             BLANK_PNG,
           )
         : undefined;
-      const held = await namedTakes(j.inputs.joins, (f) => upload(f));
+      const held = await namedTakes(j.inputs, (f) => upload(f));
       const guide = j.inputs.guide && (await upload(j.inputs.guide));
       if (!this.still(j.id, 'uploading', podId)) return;
       const filled = wireGuide(
         applyMapping(w.graph, w.mapping, runInputsFor(j, w.purpose, { pictures, audios, blank })),
         guide,
       );
+      const pod = podRow(this.db, podId);
+      const speed = podSpeed(pod, w.id);
       const graph =
         j.kind === 'shot_video'
-          ? wireTakes(filled, { save: hasStudioNodes(podRow(this.db, podId), w.id), held })
+          ? wireTakes(
+              wireSpeed(filled, {
+                sparse: j.inputs.fast && speed.sparse,
+                vae: this.fitsMtVae(j) ? speed.mtVae : null,
+              }),
+              { save: hasStudioNodes(pod, w.id), held },
+            )
           : filled;
       const promptId = await client.queuePrompt(graph, CLIENT_ID);
       if (!this.still(j.id, 'uploading', podId)) {
@@ -534,6 +545,18 @@ export class Dispatcher {
       }
       finishJob(this.db, j.id, 'failed', { error: (e as Error).message });
     }
+  }
+
+  /**
+   * May the retrained VAE draw this clip? It is a touch brighter than the standard one, so a clip
+   * that plays on from another take, or keeps most of one, uses the same VAE as that take.
+   */
+  private fitsMtVae({ inputs: { part, joins } }: JobRow) {
+    const kin = (part ? [part] : [joins?.after, joins?.before]).filter((t) => !!t);
+    return kin.every((t) => {
+      const take = this.db.select().from(jobs).where(eq(jobs.id, t.job_id)).get();
+      return !take?.sentGraph || usesMtVae(take.sentGraph);
+    });
   }
 
   private async poll(j: JobRow) {

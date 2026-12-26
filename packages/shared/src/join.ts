@@ -62,7 +62,7 @@ export const SetJoinBody = z.object({
 });
 export type SetJoinBody = z.infer<typeof SetJoinBody>;
 
-/** The takes a clip was built onto. */
+/** The takes a clip was built onto, or will be once they are rendered. */
 export const JobJoins = z.object({
   /** It starts on the end of this take. */
   after: z.object({ job_id: z.string(), shot_id: z.string() }).nullable(),

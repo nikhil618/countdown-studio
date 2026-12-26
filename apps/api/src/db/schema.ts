@@ -24,8 +24,9 @@ export const projects = sqliteTable('projects', {
 
 export type SavedJoin = { prev: string; kind: 'continues' | 'led_into'; prompted: boolean };
 export type TakeFile = { sha256: string; filename: string; mime: string };
+export type TakeRef = { job_id: string; shot_id: string };
 /** `clip`: the take has no saved data, so `file` is its video. */
-export type HeldTake = { job_id: string; shot_id: string; file: TakeFile; clip?: true };
+export type HeldTake = TakeRef & { file: TakeFile; clip?: true };
 /** `drop`: frames left off the take's end first. `sound`: frames its sound runs on for. */
 export type StartTake = HeldTake & { drop: number; sound: number };
 /** `skip`: frames left off the take's start first. */
@@ -270,6 +271,17 @@ export const jobs = sqliteTable('jobs', {
     only?: string[];
     /** Takes the clip starts or ends on. */
     joins?: { after?: StartTake; before?: EndTake; look?: HeldTake };
+    /**
+     * Takes still being rendered that the clip will start or end on. Each moves to `joins` when it
+     * is done; the job doesn't go to a pod before.
+     */
+    wait?: { after?: TakeRef; before?: TakeRef; look?: boolean };
+    /** Sent as part of a joined run: its take goes in the cut if the shot has none there. */
+    run?: true;
+    /** Makes only these frames of a take again. */
+    part?: HeldTake & { first: number; last: number };
+    /** Asks for the faster H3 attention. */
+    fast?: boolean;
     /** The blockout video it follows. */
     guide?: TakeFile;
   }>(),

@@ -225,6 +225,9 @@ describe('pods', () => {
         missing_models: ['model.safetensors'],
         studio_nodes: false,
         studio_extras: false,
+        studio_redo: false,
+        sparse_attention: false,
+        mt_vae: null,
       },
     ]);
     const health = (await inject('GET', '/api/health')).json();

@@ -360,8 +360,8 @@ const checkOf = (p: PodRow, workflowId: string) =>
 /** Did the pod's last check find everything the workflow needs? undefined: not checked. */
 export function podFitsWorkflow(p: PodRow, workflowId: string): boolean | undefined {
   const c = checkOf(p, workflowId);
-  // Checks made before the studio had nodes of its own don't say whether the pod has them.
-  if (!c || c.studio_nodes === undefined) return undefined;
+  // Checks made before the studio looked for its newest nodes don't say whether the pod has them.
+  if (!c || c.studio_redo === undefined) return undefined;
   return c.missing_nodes.length === 0 && c.missing_models.length === 0;
 }
 
@@ -369,11 +369,19 @@ export function podFitsWorkflow(p: PodRow, workflowId: string): boolean | undefi
 export const hasStudioNodes = (p: PodRow, workflowId: string) =>
   !!checkOf(p, workflowId)?.studio_nodes;
 
+/** What the pod's last check found that makes H3 shots faster or cleaner. */
+export function podSpeed(p: PodRow, workflowId: string) {
+  const c = checkOf(p, workflowId);
+  return { sparse: !!c?.sparse_attention, mtVae: c?.mt_vae ?? null };
+}
+
 /** Does the pod have the studio's nodes that this job needs, if it needs any? */
 export function hasNodesFor(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>) {
-  if (!j.inputs.joins) return true;
+  const { joins, part } = j.inputs;
   const c = checkOf(p, j.workflowId);
-  return !!c?.studio_nodes && (!needsExtras(j.inputs.joins) || !!c.studio_extras);
+  if (part) return !!c?.studio_redo && (!part.clip || !!c.studio_extras);
+  if (!joins) return true;
+  return !!c?.studio_nodes && (!needsExtras(joins) || !!c.studio_extras);
 }
 
 /** Can the pod run this job? undefined: its workflow isn't checked there yet. */
@@ -383,7 +391,7 @@ export function podFitsJob(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>) 
 }
 
 const NO_STUDIO_NODES =
-  'No pod has the Countdown Studio nodes, which join shots. Copy the pod/countdown_continuity folder into ComfyUI/custom_nodes on the pod and restart ComfyUI.';
+  'No pod has the Countdown Studio nodes, which join shots and make part of a take again. Copy the pod/countdown_continuity folder into ComfyUI/custom_nodes on the pod and restart ComfyUI.';
 const OLD_STUDIO_NODES =
   'The Countdown Studio nodes on your pods are too old for this render. Copy the pod/countdown_continuity folder into ComfyUI/custom_nodes again, over the old one, and restart ComfyUI.';
 

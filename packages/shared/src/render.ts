@@ -19,6 +19,12 @@ export const WorkflowCheck = z.object({
   studio_nodes: z.boolean().optional(),
   /** They are recent enough to join takes without saved data and to hold a look. */
   studio_extras: z.boolean().optional(),
+  /** They can make only part of a take again. */
+  studio_redo: z.boolean().optional(),
+  /** ComfyUI is new enough for the faster H3 attention. */
+  sparse_attention: z.boolean().optional(),
+  /** The H3 video VAE with the retrained decoder, by its name on the pod; null without it. */
+  mt_vae: z.string().nullish(),
 });
 export type WorkflowCheck = z.infer<typeof WorkflowCheck>;
 
@@ -395,6 +401,10 @@ export const Job = z.object({
   has_data: z.boolean(),
   /** The takes it was built onto; null for a shot that stands alone. */
   joins: JobJoins.nullable(),
+  /** Rendered with the faster attention; null until it has gone to a pod. */
+  fast: z.boolean().nullish(),
+  /** Only these frames (counted from 0) were made again, from this take. */
+  part: z.object({ job_id: z.string(), first: z.number().int(), last: z.number().int() }).nullish(),
 });
 export type Job = z.infer<typeof Job>;
 
@@ -436,7 +446,9 @@ export const JobDetails = z.object({
   /** The blockout video it follows. */
   guide: JobSentFile.nullish(),
   /** Data of the takes it joins: which end each one holds, and its name on the pod. */
-  takes: z.array(z.object({ end: z.enum(['start', 'end', 'look']), pod_filename: z.string() })),
+  takes: z.array(
+    z.object({ end: z.enum(['start', 'end', 'look', 'part']), pod_filename: z.string() }),
+  ),
   /** Music jobs: the track name, lyrics and length. */
   music: z.object({ name: z.string(), lyrics: z.string(), duration_s: z.number() }).nullable(),
   /** Only these named outputs of the workflow are kept. */
@@ -521,6 +533,8 @@ export const SubmitShotBody = z.object({
   size: Size.optional(),
   /** Defaults to the project's (or global) shot_video default. */
   workflow_id: z.string().optional(),
+  /** Use the faster H3 attention; left out, the setting decides. */
+  fast: z.boolean().optional(),
 });
 export type SubmitShotBody = z.input<typeof SubmitShotBody>;
 

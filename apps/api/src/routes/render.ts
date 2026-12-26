@@ -5,6 +5,7 @@ import {
   CreatePodBody,
   CutBody,
   RedoBody,
+  RedoPartBody,
   StageBody,
   type StudioEvent,
   CreateWorkflowBody,
@@ -40,6 +41,7 @@ import {
   getJob,
   preflight,
   redoJob,
+  redoPart,
   setCut,
   listJobs,
   queueCounts,
@@ -47,6 +49,7 @@ import {
   listTakes,
   patchJob,
   previewShot,
+  submitRun,
   submitShot,
   testWorkflow,
   queueMusicJobs,
@@ -171,6 +174,12 @@ export async function renderRoutes(
     kick();
     return reply.status(202).send(job);
   });
+  /** Every shot of the unbroken take this one is in that needs a render, each after the last. */
+  app.post('/shots/:id/submit-run', async (req, reply) => {
+    const list = submitRun(db, parse(Id, req.params).id);
+    kick();
+    return reply.status(202).send(list);
+  });
   app.post('/music', async (req, reply) => {
     const list = queueMusicJobs(db, parse(MakeMusicBody, req.body));
     kick();
@@ -230,6 +239,13 @@ export async function renderRoutes(
   /** Another take: same workflow version and size, a new seed unless same_seed. */
   app.post('/jobs/:id/redo', async (req, reply) => {
     const job = redoJob(db, parse(Id, req.params).id, parse(RedoBody, req.body));
+    kick();
+    return reply.status(202).send(job);
+  });
+
+  /** Another take that keeps this one and makes only some of its frames again. */
+  app.post('/jobs/:id/redo-part', async (req, reply) => {
+    const job = redoPart(db, parse(Id, req.params).id, parse(RedoPartBody, req.body));
     kick();
     return reply.status(202).send(job);
   });

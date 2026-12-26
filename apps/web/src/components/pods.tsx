@@ -37,7 +37,7 @@ export function podMeta(p: Pod): string {
         ? `Missing pieces for ${bad.map((c) => c.name).join(', ')}. See Workflows.`
         : 'Has every node and model the workflows need.',
     );
-    const lacks = (k: 'studio_nodes' | 'studio_extras') =>
+    const lacks = (k: 'studio_nodes' | 'studio_extras' | 'studio_redo' | 'sparse_attention') =>
       p.checks!.some((c) => c[k] === false) && !p.checks!.some((c) => c[k]);
     if (lacks('studio_nodes'))
       parts.push(
@@ -47,6 +47,13 @@ export function podMeta(p: Pod): string {
       parts.push(
         'Its Countdown nodes are an older copy, so it can’t hold a look or join takes without saved data: copy pod/countdown_continuity into ComfyUI/custom_nodes again and restart ComfyUI.',
       );
+    else if (lacks('studio_redo'))
+      parts.push(
+        'Its Countdown nodes are an older copy, so it can’t make part of a take again: copy pod/countdown_continuity into ComfyUI/custom_nodes again and restart ComfyUI.',
+      );
+    if (lacks('sparse_attention'))
+      parts.push('Renders H3 shots at the normal speed: the faster attention needs ComfyUI 0.48.');
+    else if (p.checks.some((c) => c.sparse_attention)) parts.push('Has the faster H3 attention.');
   }
   if (p.active_jobs) parts.push(`${p.active_jobs} job${p.active_jobs === 1 ? '' : 's'} running.`);
   return parts.filter(Boolean).join(' ') || 'Not checked yet.';

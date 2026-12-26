@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
+  FILM_FPS,
   NEEDS_NEW_PROMPT,
   SIZE_PRESETS,
   isOldLayout,
@@ -15,6 +16,7 @@ import { ApiError, api } from '../api';
 import { useCurrent } from '../state';
 import { DeleteTakesDialog } from '../components/DeleteTakesDialog';
 import { ClipFlag, ClipReport } from '../components/ClipCheck';
+import { RedoPart } from '../components/RedoPart';
 import { PromptSections } from '../components/PromptSections';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono } from '../components/ui';
 
@@ -140,6 +142,9 @@ function Takes({
                 take={t}
                 n={n(t)}
                 inCut={shot.cut_job_id === t.id}
+                partOf={t.part ? list.find((x) => x.id === t.part!.job_id) : undefined}
+                number={n}
+                busy={shot.status === 'queued' || shot.status === 'running'}
                 onCut={refresh}
                 onDelete={() => setDeleting([t])}
               />
@@ -220,12 +225,19 @@ function TakePane({
   take,
   n,
   inCut,
+  partOf,
+  number,
+  busy,
   onCut,
   onDelete,
 }: {
   take: Job;
   n: number;
   inCut: boolean;
+  /** The take it keeps, when only part of it was made again. */
+  partOf?: Job;
+  number: (j: Job) => number;
+  busy: boolean;
   onCut: () => void;
   onDelete: () => void;
 }) {
@@ -239,6 +251,7 @@ function TakePane({
     mutationFn: () => api.noteJob(take.id, note),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['takes'] }),
   });
+  const [redoing, setRedoing] = useState(false);
   const clip = clipOf(take);
   const player = useRef<HTMLVideoElement>(null);
   /** Shows the moment just before a cut, so playing on shows it happen. */
@@ -249,6 +262,7 @@ function TakePane({
     `${take.width}×${take.height}`,
     `seed ${take.seed}`,
     take.workflow_name && `${take.workflow_name} v${take.workflow_version}`,
+    take.fast && 'faster attention',
     take.gpu_seconds != null && `${Math.round(take.gpu_seconds)} s on ${take.pod_name ?? 'a pod'}`,
     take.cost != null && `$${take.cost.toFixed(2)}`,
   ].filter(Boolean);
@@ -280,6 +294,16 @@ function TakePane({
           >
             {inCut ? 'Take out of the cut' : 'Use in the cut'}
           </button>
+          {take.frames && clip && (
+            <button
+              type="button"
+              aria-expanded={redoing}
+              className={btnLink}
+              onClick={() => setRedoing((x) => !x)}
+            >
+              Redo a part
+            </button>
+          )}
           <button
             type="button"
             aria-label={`Delete take ${n}`}
@@ -292,6 +316,23 @@ function TakePane({
       </div>
       <ErrorText error={cut.error} />
       <p className="m-0 text-[13px] text-muted tabular-nums">{facts.join(', ')}</p>
+      {redoing && take.frames && (
+        <RedoPart
+          take={{ ...take, frames: take.frames }}
+          n={n}
+          player={player}
+          busy={busy}
+          onQueued={onCut}
+          onClose={() => setRedoing(false)}
+        />
+      )}
+      {take.part && (
+        <p className="m-0 text-[13px] text-muted">
+          Only {(take.part.first / FILM_FPS).toFixed(1)} to{' '}
+          {((take.part.last + 1) / FILM_FPS).toFixed(1)} s were made again. The rest, and the sound,
+          are from {partOf ? `take ${number(partOf)}` : 'a take you deleted'}.
+        </p>
+      )}
       {take.joins && (
         <p className="m-0 text-[13px] text-muted">
           {[
@@ -540,10 +581,13 @@ function NextTake({
   const sizes = SIZE_PRESETS[frame];
   const [seed, setSeed] = useState<'new' | number>('new');
   const [size, setSize] = useState(0);
+  const settings = useQuery({ queryKey: ['system-settings'], queryFn: api.systemSettings });
+  const [fast, setFast] = useState<boolean>();
   const go = useMutation({
     mutationFn: () =>
       api.submitShot(shot.id, {
         ...(seed !== 'new' && { seed }),
+        ...(fast !== undefined && { fast }),
         // A joined shot takes the size of the take it joins.
         ...(!joined.length && {
           size: { width: sizes[size]!.width, height: sizes[size]!.height },
@@ -614,6 +658,21 @@ function NextTake({
           </label>
         ))}
       </fieldset>
+      <label className={`${radio} items-start!`}>
+        <input
+          type="checkbox"
+          checked={fast ?? settings.data?.fast_shots ?? true}
+          onChange={(e) => setFast(e.target.checked)}
+          className="mt-0.5 h-[18px] w-[18px] flex-none accent-accent"
+        />
+        <span>
+          Faster attention
+          <br />
+          <span className="text-[13px] text-muted">
+            To see what it changes, render once with it and once without, on the same seed.
+          </span>
+        </span>
+      </label>
       <button
         type="button"
         className={btnPrimary}

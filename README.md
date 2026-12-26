@@ -252,8 +252,8 @@ workflow to change: the studio adds the nodes to your H3 shot workflow as it sen
 workflow's mapping needs a frame count in steps of 17 plus 5, which is what H3 makes.
 
 If the pod has an older copy of the folder, copy it again and restart. Joins keep working with the
-old copy, but holding a look and joining takes without saved data need the new one. **Settings**
-says so under the pod.
+old copy, but holding a look, joining takes without saved data and redoing a part of a take need
+the new one. **Settings** says so under the pod.
 
 From then on every finished H3 take keeps its data next to the clip. Takes made before that have
 none, so the pod reads the frames from their finished video instead. That is a little softer than
@@ -296,6 +296,50 @@ method comes from [PrefixStream](https://github.com/knoic/ComfyUI-MiniMaxH3-Pref
 
 Each join can copy a little of H3's own softness into the next clip, so keep a chain to about three
 shots, then cut to a new view.
+
+#### Send a joined run at once
+
+When more than one shot of an unbroken take needs a render, Direct shows a button such as
+**Render 3 joined shots**. It sends the shots with no take in the cut, the ones whose take no longer fits,
+and every shot made from one of those. Each one waits in the queue for the shot it is made from,
+then starts on its new take. **Stage every shot** does the same inside a batch.
+
+- A new take goes in the cut by itself only when its shot has none there. A take you chose stays.
+- If a render fails or is canceled, the shots made from it stop too, and say why.
+- If one shot can't render, for example because it has no prompt, nothing is sent.
+- The prompt writer can't see a take that isn't made yet, so it goes by the words of the shot
+  before. Rendering one shot at a time gives it the real frames to match.
+
+### Redo a part of a take
+
+On a shot's **Takes** page, pause at the start of the fault, press **Redo a part**, set where it
+starts and ends, and say what should happen there. The pod gets the whole take back and makes only
+those seconds again. The rest of the picture and all of the sound are kept, and the result is a new
+take beside the old one.
+
+- Up to about a second on each side can change a little, as H3 draws neighbouring frames together.
+- The same words with a new seed often bring the same fault back. Change the words.
+- The second a take shares with a joined shot can't be redone, or the join would jump.
+- A shot made from the old take shows as out of date once the new one is in the cut.
+
+This needs the newest copy of the studio's nodes on the pod (see above).
+
+### Faster H3 shots
+
+On a pod with ComfyUI 0.48 or later, the studio adds ComfyUI's own **Model Sparse Attention** node to
+H3 shot renders as it sends them. It keeps the 20% of the attention that matters most and
+summarizes the rest. In [SeriesMith](https://github.com/bgstratt/seriesmith)'s tests a 20-step H3
+render at 1344x768 went from 282 to 112 seconds, with nearly the same picture. Those tests used H3's
+first-and-last-frame model, not the reference model the studio uses, so compare on your own shots:
+on a shot's **Takes** page, render the same seed with **Faster attention** on and off. **Settings**
+switches it for every shot. Press **Check** on the pod after you update ComfyUI.
+
+If the pod has `minimax_h3_mt_video_vae_int8_convrot.safetensors` in `models/vae`
+([download](https://huggingface.co/Kijai/MiniMax-H3-experimental), MiniMax H3 Community License),
+shots are drawn with it instead of the standard H3 video VAE. It has fewer colored specks and is a
+touch brighter, so a joined shot keeps to the VAE its neighbour's take was drawn with.
+
+Redoing a part, sending a run at once and these two settings follow ideas from SeriesMith (MIT).
 
 ### Watch the film
 

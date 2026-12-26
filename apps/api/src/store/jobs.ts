@@ -18,6 +18,7 @@ import {
   type Shot,
   type ShotStatus,
   type TakeReason,
+  type RedoPartBody,
   RedoBody as RedoSchema,
   type SubmitShotBody,
   type TestWorkflowBody,
@@ -35,8 +36,9 @@ import {
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
 import { canHold, h3Sampler, h3Vaes } from '../comfy/joins.js';
+import { isFast } from '../comfy/speed.js';
 import { recordRepairs } from './issues.js';
-import { recordProblem } from './system.js';
+import { getSystemSettings, recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
 import {
   blobs,
@@ -61,7 +63,15 @@ import {
   typeCondition,
   waitingReasons,
 } from './jobmeta.js';
-import { heldTakes, jobJoins, joinedSides, unpromptedJoins } from './joins.js';
+import {
+  heldTake,
+  heldTakes,
+  jobJoins,
+  joinArrived,
+  joinedRun,
+  joinedSides,
+  unpromptedJoins,
+} from './joins.js';
 import { fileUrl, importAsset } from './library.js';
 import { getShot, promptRepairs } from './shots.js';
 import { checkShotPrompt } from './promptguide.js';
@@ -141,6 +151,10 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       clip_check: r.clipCheck ?? null,
       has_data: !!r.takeData,
       joins: jobJoins(r),
+      fast: r.sentGraph ? isFast(r.sentGraph) : null,
+      part: r.inputs.part
+        ? { job_id: r.inputs.part.job_id, first: r.inputs.part.first, last: r.inputs.part.last }
+        : null,
     };
   });
 }
@@ -251,7 +265,10 @@ export type ShotPlan = {
   pictures: FileRef[];
   audios: FileRef[];
   joins?: JobRow['inputs']['joins'];
+  /** Takes it is joined to that are still being rendered. */
+  wait?: JobRow['inputs']['wait'];
   guide?: FileRef;
+  fast: boolean;
   projectId: string;
 };
 
@@ -266,8 +283,16 @@ function filesFor(db: Db, refs: { url: string; name: string }[]): FileRef[] {
   }));
 }
 
-/** Works out exactly what a shot render would send, or why it can't run. */
-export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPlan {
+/**
+ * Works out exactly what a shot render would send, or why it can't run. `pending`: renders sent
+ * along with it, by shot, that it is built onto when they are done.
+ */
+export function planShot(
+  db: Db,
+  shotId: string,
+  input: SubmitShotBody,
+  pending?: Map<string, string>,
+): ShotPlan {
   const b = SubmitSchema.parse(input);
   const shot = getShot(db, shotId);
   const project = db.select().from(projects).where(eq(projects.id, shot.project_id)).get()!;
@@ -293,7 +318,7 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
   if (!written) {
     throw badRequest({ code: 'NO_PROMPT', message: 'The shot has no prompt or description yet.' });
   }
-  const held = heldTakes(db, shot);
+  const held = heldTakes(db, shot, pending);
   const size = b.size ?? held?.size ?? SIZE_PRESETS[project.frameShape as FrameShape][0]!;
   // The held frames play in the other shot's clip, so this one is that much longer.
   const frames = frameCount(
@@ -311,7 +336,7 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
         code: 'JOIN_WORKFLOW',
         message: `${workflow.name} can’t join shots. That takes a MiniMax H3 workflow with one sampler, and frames in steps of 17 plus 5 in its mapping.`,
       });
-    const { after, before, look } = held.joins;
+    const { after, before, look } = held.joins ?? {};
     if ([after, before, look].some((t) => t?.clip) && !h3Vaes(workflow.graph))
       throw badRequest({
         code: 'JOIN_WORKFLOW',
@@ -345,7 +370,9 @@ export function planShot(db: Db, shotId: string, input: SubmitShotBody): ShotPla
       db,
       shot.refs.filter((r) => r.role === 'voice'),
     ).slice(0, workflow.mapping.audios.length),
-    ...(held && { joins: held.joins }),
+    ...(held?.joins && { joins: held.joins }),
+    ...(held?.wait && { wait: held.wait }),
+    fast: b.fast ?? getSystemSettings(db).fast_shots,
     ...(guide && { guide: guide.file }),
   };
 }
@@ -382,14 +409,18 @@ export function createShotJob(
   db: Db,
   shotId: string,
   input: SubmitShotBody,
-  opts: { status?: 'queued' | 'staged'; batchId?: string | null } = {},
+  opts: {
+    status?: 'queued' | 'staged';
+    batchId?: string | null;
+    pending?: Map<string, string>;
+  } = {},
 ): Job {
-  const pf = preflight(db, shotId, input);
+  const pf = preflight(db, shotId, input, opts.pending);
   if (!pf.ok) {
     const first = pf.problems[0]!;
     throw badRequest({ code: first.code, message: first.message, problems: pf.problems });
   }
-  const plan = planShot(db, shotId, input);
+  const plan = planShot(db, shotId, input, opts.pending);
   const status = opts.status ?? 'queued';
   const id = newId('job');
   db.transaction((tx) => {
@@ -410,6 +441,8 @@ export function createShotJob(
           pictures: plan.pictures,
           audios: plan.audios,
           ...(plan.joins && { joins: plan.joins }),
+          ...(plan.wait && { wait: plan.wait, run: true }),
+          fast: plan.fast,
           ...(plan.guide && { guide: plan.guide }),
         },
         outputs: [],
@@ -426,19 +459,55 @@ export function createShotJob(
 export const submitShot = (db: Db, shotId: string, input: SubmitShotBody): Job =>
   createShotJob(db, shotId, input);
 
+/**
+ * Sends every shot of the unbroken take a shot is in that still needs a render. Each one waits
+ * for the shots it is made from, then starts on their new takes. If one can't render, none is sent.
+ */
+export function submitRun(db: Db, shotId: string): Job[] {
+  const { todo, coming } = joinedRun(db, getShot(db, shotId));
+  if (!todo.length)
+    throw conflict({
+      code: 'NOTHING_TO_RENDER',
+      message: 'Every shot of this take is rendered or on its way.',
+    });
+  const ids = db.transaction((tx) => {
+    const pending = new Map(coming);
+    return todo.map((s) => {
+      try {
+        const { id } = createShotJob(tx as unknown as Db, s.id, {}, { pending });
+        pending.set(s.id, id);
+        return id;
+      } catch (e) {
+        const d = (e as { detail?: { code?: string; message?: string } }).detail;
+        if (!d?.code) throw e;
+        throw badRequest({
+          ...d,
+          message: `${s.code} can’t render yet, so nothing was sent. ${d.message}`,
+        });
+      }
+    });
+  });
+  return ids.map((id) => getJob(db, id));
+}
+
 const H3 = { minS: 4, maxS: 15, maxChars: 7000, maxPictures: 9, maxVoices: 3 };
 
 /**
  * Can the shot render as things stand? Checks the workflow, prompt, references and the H3
  * limits. Stage and submit run the same check.
  */
-export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): Preflight {
+export function preflight(
+  db: Db,
+  shotId: string,
+  input: SubmitShotBody = {},
+  pending?: Map<string, string>,
+): Preflight {
   const shot = getShot(db, shotId);
   const problems: PreflightProblem[] = [];
   const warnings: PreflightProblem[] = [];
   let plan: ShotPlan | undefined;
   try {
-    plan = planShot(db, shotId, input);
+    plan = planShot(db, shotId, input, pending);
   } catch (e) {
     const d = (e as { detail?: { code?: string; message?: string } }).detail;
     if (!d?.code) throw e;
@@ -540,9 +609,10 @@ export function preflight(db: Db, shotId: string, input: SubmitShotBody = {}): P
     if (!fitsH3({ width, height }))
       warnings.push({
         code: 'SIZE_NOT_32',
-        message: plan.joins
-          ? `${width}×${height} isn't in multiples of 32, which H3 expects. ${shot.code} keeps it because it joins a take of that size; render that take again at a size like 1344×768 to change both.`
-          : `${width}×${height} isn't in multiples of 32, which H3 expects. Pick a size like 1344×768.`,
+        message:
+          plan.joins || plan.wait
+            ? `${width}×${height} isn't in multiples of 32, which H3 expects. ${shot.code} keeps it because it joins a take of that size; render that take again at a size like 1344×768 to change both.`
+            : `${width}×${height} isn't in multiples of 32, which H3 expects. Pick a size like 1344×768.`,
       });
     const slots = plan.workflow.mapping;
     if (pictures.length > slots.pictures.length)
@@ -596,11 +666,72 @@ export function redoJob(db: Db, id: string, input: RedoBody): Job {
       message: 'Only shots and tests can be made again here. Remake pictures in Build an asset.',
     });
   }
+  if (r.inputs.part) return insertPart(db, r, r.inputs.part, b.same_seed ? r.seed : newSeed());
   return createShotJob(db, r.shotId, {
     workflow_id: r.workflowId,
     size: b.size ?? { width: r.width, height: r.height },
-    ...(b.same_seed && { seed: r.seed }),
+    ...(b.same_seed && { seed: r.seed, fast: !!r.inputs.fast }),
   });
+}
+
+type Part = NonNullable<JobRow['inputs']['part']>;
+
+/** Queues a job that sends what `r` sent, with only `part` made again. */
+function insertPart(db: Db, r: JobRow, part: Part, seed: number, prompt = r.prompt): Job {
+  const { pictures, audios, joins, guide } = r.inputs;
+  const id = newId('job');
+  db.insert(jobs)
+    .values({
+      ...{ id, kind: 'shot_video', status: 'queued', seed, prompt, createdAt: now(), outputs: [] },
+      ...{ projectId: r.projectId, shotId: r.shotId, workflowId: r.workflowId },
+      ...{ width: r.width, height: r.height, frames: r.frames },
+      // The clip is as long as before, so the film leaves out the same ends.
+      ...{ trimStartS: r.trimStartS, trimEndS: r.trimEndS },
+      inputs: {
+        ...{ pictures, audios, part },
+        ...(joins && { joins }),
+        ...(guide && { guide }),
+        fast: getSystemSettings(db).fast_shots,
+      },
+    })
+    .run();
+  refreshShotStatus(db, r.shotId!);
+  return getJob(db, id);
+}
+
+/**
+ * Another take that keeps this one, its sound included, and makes only some of its frames again.
+ * The frames it shares with a joined shot stay, or the join would jump.
+ */
+export function redoPart(db: Db, id: string, b: RedoPartBody): Job {
+  const r = jobRow(db, id);
+  const take =
+    r.kind === 'shot_video' && r.status === 'succeeded' && r.shotId && heldTake(r, r.shotId);
+  if (!take) throw badRequest({ code: 'NOT_A_TAKE', message: 'Choose a finished take of a shot.' });
+  const w = loadWorkflow(db, r.workflowId);
+  if (!h3Sampler(w.graph) || !r.frames || !canHold(r.frames))
+    throw badRequest({
+      code: 'PART_WORKFLOW',
+      message: `${w.name} can’t make part of a take again. That takes a MiniMax H3 workflow with one sampler, and frames in steps of 17 plus 5 in its mapping.`,
+    });
+  if (take.clip && !h3Vaes(w.graph))
+    throw badRequest({
+      code: 'PART_WORKFLOW',
+      message: `This take has no saved data, and ${w.name} has no H3 video and audio VAE to read its video with. Render another take instead.`,
+    });
+  const from = r.inputs.joins?.after ? JOIN_FRAMES : 0;
+  const to = r.frames - 1 - (r.inputs.joins?.before ? JOIN_FRAMES : 0);
+  if (b.first > b.last || b.first < from || b.last > to)
+    throw badRequest({
+      code: 'BAD_PART',
+      message: `Choose a part between ${(from / FILM_FPS).toFixed(1)} and ${((to + 1) / FILM_FPS).toFixed(1)} seconds.${from || to < r.frames - 1 ? ' The frames it shares with a joined shot have to stay.' : ''}`,
+    });
+  if (b.first === 0 && b.last === r.frames - 1)
+    throw badRequest({
+      code: 'BAD_PART',
+      message: 'That is the whole take. Render another take instead.',
+    });
+  return insertPart(db, r, { ...take, first: b.first, last: b.last }, newSeed(), b.prompt);
 }
 
 /** Chooses the take used in the cut (null takes the shot out of the cut). */
@@ -671,7 +802,8 @@ export function finishJob(
   id: string,
   status: 'succeeded' | 'failed' | 'canceled',
   patch: Partial<Pick<JobRow, 'error' | 'outputs' | 'takeData'>> = {},
-  problem: ProblemKind = 'job_failed',
+  /** null: something else already told of it. */
+  problem: ProblemKind | null = 'job_failed',
 ) {
   const r = jobRow(db, id);
   if (
@@ -685,6 +817,7 @@ export function finishJob(
     .where(eq(jobs.id, id))
     .run();
   if (r.shotId) refreshShotStatus(db, r.shotId);
+  if (r.kind === 'shot_video') tellWaiting(db, id);
   if (status === 'succeeded' && r.kind === 'music' && patch.outputs) {
     try {
       saveMusic(db, r, patch.outputs);
@@ -699,7 +832,7 @@ export function finishJob(
       });
     }
   }
-  if (status === 'failed') {
+  if (status === 'failed' && problem) {
     recordProblem(db, {
       kind: problem,
       message: patch.error ?? r.error ?? 'The render failed.',
@@ -708,6 +841,43 @@ export function finishJob(
       projectId: r.projectId,
       shotId: r.shotId,
     });
+  }
+}
+
+/**
+ * Passes a job's end on to the ones that wait for its take: they are built onto it now, or end
+ * too. The takes of a joined run go in the cut by themselves where the shot has none there.
+ */
+function tellWaiting(db: Db, id: string) {
+  const r = jobRow(db, id);
+  const waits = (j: JobRow) =>
+    j.inputs.wait?.after?.job_id === id || j.inputs.wait?.before?.job_id === id;
+  const waiting = db
+    .select()
+    .from(jobs)
+    .where(inArray(jobs.status, ['staged', 'queued']))
+    .all()
+    .filter(waits);
+  if (r.status === 'succeeded' && r.shotId && (waiting.length || r.inputs.run)) {
+    if (!getShot(db, r.shotId).cut_job_id) setCut(db, r.shotId, id);
+  }
+  const code = (r.shotId && shotCodes(db, [r.projectId!]).get(r.shotId)) || 'the other shot';
+  for (const j of waiting) {
+    if (r.status !== 'succeeded') {
+      const status = r.status as 'failed' | 'canceled';
+      const error = `It is made from the take of ${code}, and that render ${status === 'failed' ? 'failed' : 'was canceled'}. Render ${code} first, then this shot.`;
+      finishJob(db, j.id, status, { error }, null);
+      continue;
+    }
+    const inputs = joinArrived(db, j.inputs, r);
+    const w = loadWorkflow(db, j.workflowId);
+    const { after, before, look } = inputs?.joins ?? {};
+    if (!inputs || ([after, before, look].some((t) => t?.clip) && !h3Vaes(w.graph))) {
+      const error = `The take of ${code} came back without saved data, and ${w.name} can’t read its video. Check the pod has the studio’s nodes, then render ${code} again.`;
+      finishJob(db, j.id, 'failed', { error });
+      continue;
+    }
+    db.update(jobs).set({ inputs }).where(eq(jobs.id, j.id)).run();
   }
 }
 

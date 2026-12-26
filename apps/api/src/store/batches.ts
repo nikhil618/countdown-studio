@@ -20,6 +20,7 @@ import { recordBlocked } from './issues.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { createShotJob, finishJob, jobDtos, jobRow, preflight, refreshShotStatus } from './jobs.js';
+import { renderOrder } from './joins.js';
 import { shotDtos } from './shots.js';
 
 type BatchRow = typeof batches.$inferSelect;
@@ -144,19 +145,20 @@ export function stageShots(db: Db, projectId: string, input: StageBody): StageRe
     throw badRequest({ code: 'NO_SHOTS', message: 'There are no shots to stage.' });
 
   const draft = openDraft(db, projectId);
-  const already = new Set(
+  /** Staged jobs by shot. A joined shot is made from the take of the one staged with it. */
+  const staged = new Map(
     db
-      .select({ shotId: jobs.shotId })
+      .select({ shotId: jobs.shotId, id: jobs.id })
       .from(jobs)
       .where(and(eq(jobs.batchId, draft.id), eq(jobs.status, 'staged')))
       .all()
-      .map((r) => r.shotId),
+      .map((r) => [r.shotId!, r.id]),
   );
   const skipped: Preflight[] = [];
   const opts = { workflow_id: b.workflow_id, size: b.size };
-  for (const id of ids) {
-    const pf = preflight(db, id, opts);
-    if (already.has(id)) {
+  for (const { id } of renderOrder(all, ids)) {
+    const pf = preflight(db, id, opts, staged);
+    if (staged.has(id)) {
       skipped.push({
         ...pf,
         ok: false,
@@ -171,7 +173,10 @@ export function stageShots(db: Db, projectId: string, input: StageBody): StageRe
       skipped.push(pf);
       continue;
     }
-    createShotJob(db, id, opts, { status: 'staged', batchId: draft.id });
+    const job = createShotJob(db, id, opts, {
+      ...{ status: 'staged', batchId: draft.id, pending: staged },
+    });
+    staged.set(id, job.id);
   }
   return { batch: batchDto(db, draftRow(db, projectId)!), skipped };
 }
