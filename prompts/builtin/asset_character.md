@@ -28,6 +28,8 @@ For a creature, use the same fields this way: identity = what kind of being it i
 
 One paragraph for the image workflow that says the same things as the description, in plain visual words. Spend most of the words on the subject. For a person, always state the footwear and headwear, because a picture model fills gaps with its own guesses.
 
+Write the prompt as a finished description of the picture, the way a caption describes a photograph that already exists, in plain English sentences: what is in the frame and where it sits, then materials and surface detail, then where the light comes from and what it does. 150 to 300 words is about right. The picture is made at 16 megapixels, so small real details (stitching, scratches, worn edges) show; name the ones that matter.
+
 ## Creatures
 
 A picture model that is not told the body plan uses the nearest real animal it knows. "Dog-sized" gives a dog, "wolf-like" gives a wolf, "monster" gives a cartoon alien. Vague words lose; a full anatomy wins. So for any creature:

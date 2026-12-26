@@ -350,6 +350,8 @@ export function setDefault(
 const BuiltinFile = z.object({
   name: z.string().min(1),
   purpose: WorkflowPurpose,
+  /** File name, without .json, of the older built-in this one takes over from as a default. */
+  replaces: z.string().optional(),
   mapping: z.unknown().optional(),
   graph: z.unknown(),
 });
@@ -357,7 +359,9 @@ const BuiltinFile = z.object({
 /**
  * Loads `workflows/builtin/*.json` into the store. A file whose graph or mapping changed
  * becomes a new version, so jobs made with older versions keep pointing at what they used.
- * The first built-in for a purpose becomes the global default when none is set. A built-in
+ * The first built-in for a purpose becomes the global default when none is set. The first time a
+ * built-in with `replaces` is loaded, defaults on the one it names move to it; that happens once,
+ * so choosing the older one again in Settings sticks. A built-in
  * whose file is gone stops being a default anywhere: its place goes to a current built-in for
  * the same purpose (see `retireGoneBuiltins`).
  */
@@ -408,9 +412,35 @@ export function syncBuiltins(db: Db, dir: string, log: (msg: string) => void = (
       .run();
     // Built-ins update with the studio: the new release is used from now on.
     useVersion(db, id);
+    if (!prev && parsed.replaces)
+      takeOverDefaults(db, `builtin:${parsed.replaces}`, parsed.purpose, id, parsed.name, log);
     if (!globalDefaults(db)[parsed.purpose]) setDefault(db, 'global', parsed.purpose, id);
   }
   retireGoneBuiltins(db, new Set(files.map((f) => `builtin:${path.basename(f, '.json')}`)), log);
+}
+
+/** Moves every default (global or a project's) from a built-in family to its new replacement. */
+function takeOverDefaults(
+  db: Db,
+  oldFamily: string,
+  purpose: WorkflowPurpose,
+  id: string,
+  name: string,
+  log: (msg: string) => void,
+) {
+  const old = new Set(
+    db
+      .select({ id: workflows.id })
+      .from(workflows)
+      .where(eq(workflows.family, oldFamily))
+      .all()
+      .map((w) => w.id),
+  );
+  for (const d of db.select().from(workflowDefaults).all()) {
+    if (d.purpose !== purpose || !old.has(d.workflowId)) continue;
+    setDefault(db, d.scope, purpose, id);
+    log(`Default ${purpose} workflow (${d.scope}) is now ${name}.`);
+  }
 }
 
 /**
