@@ -1,10 +1,15 @@
 import type { FastifyInstance } from 'fastify';
+import path from 'node:path';
 import { z } from 'zod';
 import {
+  CleanupAge,
+  CleanupBody,
   PageErrorBody,
   PatchSystemSettings,
   type Backup,
   type Backups,
+  type Cleanup,
+  type CleanupResult,
   type IssueList,
   type ProblemList,
   type SystemInfo,
@@ -12,8 +17,10 @@ import {
 } from '@studio/shared';
 import type { Config } from '../config.js';
 import type { Db } from '../db/index.js';
+import type { BlobStore } from '../lib/blobs.js';
 import type { BackupService } from '../lib/backups.js';
 import { HttpError, notFound, parse } from '../lib/http.js';
+import { cleanUp, getCleanup } from '../store/cleanup.js';
 import { listIssues, recordIssue } from '../store/issues.js';
 import {
   deleteProblems,
@@ -44,9 +51,9 @@ const SeenBody = z.object({ ids: z.array(z.string()).max(500).optional() });
 /** Studio settings, the problems list, backups and where files live. */
 export async function systemRoutes(
   app: FastifyInstance,
-  opts: { db: Db; backups: BackupService; config: Config; version: string },
+  opts: { db: Db; blobs: BlobStore; backups: BackupService; config: Config; version: string },
 ) {
-  const { db, backups, config } = opts;
+  const { db, blobs, backups, config } = opts;
 
   app.get('/system', async (): Promise<SystemInfo> => ({
     data_dir: config.dataDir,
@@ -92,6 +99,22 @@ export async function systemRoutes(
       detail: b.stack,
     });
     return reply.status(204).send();
+  });
+
+  // Old takes, unused build pictures and files nothing uses: how much there is, then deleting it.
+  app.get('/cleanup', async (req): Promise<Cleanup> => {
+    const q = parse(z.object({ older_than_days: CleanupAge }), req.query);
+    return getCleanup(db, blobs, q.older_than_days);
+  });
+  app.post('/cleanup', async (req): Promise<CleanupResult> => {
+    const out = cleanUp(
+      db,
+      blobs,
+      path.join(config.dataDir, 'cache'),
+      parse(CleanupBody, req.body),
+    );
+    req.log.info(out, 'cleaned up');
+    return out;
   });
 
   app.get('/backups', async (): Promise<Backups> => ({

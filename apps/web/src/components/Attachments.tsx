@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { ATTACH_MIME, MAX_ATTACHMENTS, type Attachment, type AttachmentView } from '@studio/shared';
 import { api } from '../api';
+import { Pic } from './Pic';
 
 const ACCEPT = [...ATTACH_MIME, '.md', '.txt', '.csv', '.json'].join(',');
 
@@ -90,7 +91,7 @@ export function PendingAttachments({ state }: { state: AttachState }) {
           className={`inline-flex max-w-full items-center gap-1.5 rounded-md border py-0.5 pr-0.5 pl-1.5 text-[12px] ${x.error ? 'border-warn/60 text-warn' : 'border-line text-[#cfd3e5]'}`}
         >
           {x.view?.mime.startsWith('image/') ? (
-            <img src={x.view.url} alt="" className="size-6 rounded object-cover" />
+            <Pic src={x.view.url} alt="" className="size-6 rounded object-cover" />
           ) : (
             <FileIcon />
           )}
@@ -124,7 +125,7 @@ export function SentAttachments({
       {files.map((f) =>
         f.mime.startsWith('image/') ? (
           <a key={f.url + f.name} href={f.url} target="_blank" rel="noreferrer" title={f.name}>
-            <img src={f.url} alt={f.name} className="h-16 max-w-[140px] rounded-md object-cover" />
+            <Pic src={f.url} alt={f.name} className="h-16 max-w-[140px] rounded-md object-cover" />
           </a>
         ) : (
           <a

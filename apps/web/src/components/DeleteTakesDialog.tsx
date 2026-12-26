@@ -59,7 +59,8 @@ export function DeleteTakesDialog({
       </p>
       <p className="m-0 text-[13px] text-muted">
         The Film page still counts {one ? 'it' : 'them'} in how many takes a shot needs. The clip{' '}
-        {one ? 'file stays' : 'files stay'} on your disk, so this doesn’t free up space.
+        {one ? 'file stays' : 'files stay'} on your disk until you clean up under Settings, Disk
+        space.
         {renumbers && ' Newer takes move down a number.'}
       </p>
       <div role="group" aria-label="What was wrong" className="flex flex-col gap-2">

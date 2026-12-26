@@ -16,6 +16,8 @@ import {
   field,
   label,
 } from '../components/ui';
+import { Pic } from '../components/Pic';
+import { Spinner } from '../components/Spinner';
 
 export function NewProjectScreen() {
   const qc = useQueryClient();
@@ -128,7 +130,9 @@ export function NewProjectScreen() {
               ))}
             </div>
           </div>
-          {assets.length === 0 ? (
+          {library.isPending ? (
+            <Spinner label="Loading the library" />
+          ) : assets.length === 0 ? (
             <p className="m-0 text-sm text-muted">
               Nothing here yet. <Link to="/library">Import files into the library</Link>.
             </p>
@@ -142,7 +146,7 @@ export function NewProjectScreen() {
                     ) : a.kind === 'music' ? (
                       <MusicIcon />
                     ) : (
-                      <img src={a.latest.url} alt="" className="h-full w-full object-cover" />
+                      <Pic src={a.latest.url} alt="" className="h-full w-full object-cover" />
                     )}
                   </span>
                   <span className="flex items-center gap-2">

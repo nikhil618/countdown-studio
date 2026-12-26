@@ -217,7 +217,11 @@ the automatic retry on a declined request.
    **Delete** under a take, or **Delete all takes**, removes rendered videos and keeps the shot.
 4. **Delete shot**, next to a shot's title, removes the shot for good with its takes, its own chat
    and any render still waiting. Shots after it are renumbered. Stop a render that is already on
-   a pod first. The clip files stay on disk under `DATA_DIR`.
+   a pod first. The clip files stay on disk under `DATA_DIR` until you clean up.
+5. **Settings → Disk space** shows how much old takes, unused build pictures and leftover files
+   take up, and deletes them for good when you confirm. Takes in the cut, the newest take of a
+   shot with none there, takes a kept one was joined onto, open builds and the library all stay.
+   Deleted files don't come back with a database backup.
 
 Clips are saved under `DATA_DIR` as soon as the pod finishes. Its `cache` folder holds small
 pictures and clips made from them. You can delete it; the studio makes them again.
@@ -567,7 +571,8 @@ connection drops or the model is overloaded).
 **Backups.** The database is copied into `backups` inside `DATA_DIR` every 6 hours (right at start-up
 if the last one is older than that), and whenever you click **Back up now**; the newest 10 are kept. A copy is
 also made before an update changes the database. Pictures and clips are in `blobs` beside it and
-are never deleted, so copy the whole data folder if you want an off-machine backup. To put a
+are only deleted when you clean up under **Settings → Disk space**, so copy the whole data folder if
+you want an off-machine backup. To put a
 backup back, stop the studio, then:
 
 ```bash

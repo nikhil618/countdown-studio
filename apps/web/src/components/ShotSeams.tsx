@@ -4,6 +4,7 @@ import type { SetJoinBody, Shot, ShotRender, ShotSeam, TakeCard } from '@studio/
 import { api } from '../api';
 import { JoinMark } from './JoinMark';
 import { ErrorText, btnLink } from './ui';
+import { Pic } from './Pic';
 
 export const SEAM_LABEL = {
   cut: 'Cut',
@@ -221,7 +222,7 @@ export function ShotSeams({
         >
           <div className={`${frame} shadow-[0_0_0_2px_#b5abfc]`}>
             {take?.picture_url && !busy && (
-              <img src={take.picture_url} alt="" className="h-full w-full object-cover" />
+              <Pic src={take.picture_url} alt="" className="h-full w-full object-cover" />
             )}
             {busy && <Sweep />}
           </div>
@@ -271,7 +272,7 @@ export function ShotSeams({
 function Picture({ take, alt, faded }: { take: TakeCard | null; alt: string; faded: boolean }) {
   return take?.picture_url ? (
     <div className={`${frame} outline outline-1 -outline-offset-1 outline-surface`}>
-      <img
+      <Pic
         src={take.picture_url}
         alt={alt}
         className={`h-full w-full object-cover ${faded ? 'opacity-60' : ''}`}

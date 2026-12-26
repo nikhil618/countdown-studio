@@ -4,6 +4,8 @@ import type { Asset, BuildKind } from '@studio/shared';
 import { api } from '../api';
 import { Modal } from './ProjectDialogs';
 import { ErrorText, KIND_LABEL, KIND_ONE, btnPrimary, btnQuiet, input } from './ui';
+import { Pic } from './Pic';
+import { Spinner } from './Spinner';
 
 const SMALL = new Set(['the', 'and', 'with', 'from', 'for', 'its', 'his', 'her', 'their', 'into']);
 const wordsOf = (s: string) =>
@@ -103,7 +105,7 @@ export function UseFromLibrary({
               checked={picked?.id === a.id}
               onChange={() => setPicked(a)}
             />
-            <img
+            <Pic
               src={a.latest.url}
               alt=""
               data-no-zoom
@@ -120,6 +122,7 @@ export function UseFromLibrary({
           </label>
         ))}
       </div>
+      {library.isPending && <Spinner label="Loading the library" />}
       {library.isSuccess && !shown.length && (
         <p className="m-0 text-muted">
           {all.length

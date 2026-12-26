@@ -23,6 +23,8 @@ import {
 } from '../components/Attachments';
 import { UseFromLibrary } from '../components/UseFromLibrary';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
+import { Pic } from '../components/Pic';
+import { Spinner } from '../components/Spinner';
 
 const KINDS: [BuildKind, string][] = [
   ['character', 'Character'],
@@ -197,7 +199,11 @@ export function BuildAssetScreen() {
         />
       ) : (
         <div className="flex-1 p-8 text-muted">
-          <ErrorText error={start.error ?? build.error} />
+          {start.error || (build.error && !buildGone) ? (
+            <ErrorText error={start.error ?? build.error} />
+          ) : (
+            <Spinner label="Opening the build" />
+          )}
         </div>
       )}
     </main>
@@ -273,14 +279,17 @@ export function queueOf(b: AssetBuild): QueueRow[] {
     ),
     ...b.views.map((v) => row(`v${v.name}`, `${v.name} view`, [v], null)),
   ];
-  return rows.reverse();
+  // A round whose unused options were cleaned up has nothing left to show.
+  return rows.filter((_, i) => b.rounds[i]?.options.length !== 0).reverse();
 }
 
 function Picture({ p, label }: { p: BuildPicture; label: string }) {
   return (
     <span className="relative block aspect-video w-full overflow-hidden rounded-lg bg-[#262837]">
       {/* contain, not cover: wide sheets like the Turnaround or the 3-face Bust would be cropped. */}
-      {p.url && <img src={p.url} alt={label} className="block h-full w-full object-contain" />}
+      {p.url && (
+        <Pic src={p.url} side={1280} alt={label} className="block h-full w-full object-contain" />
+      )}
       {p.status === 'failed' && (
         <span className="absolute inset-0 flex items-center justify-center p-3 text-center text-[13px] text-warn">
           {p.error}
@@ -764,7 +773,7 @@ function Builder({
                       }}
                       className={`block h-12 overflow-hidden rounded bg-[#262837] ${pick === o.job_id ? RING : ''}`}
                     >
-                      {o.url && <img src={o.url} alt="" className="h-full w-full object-cover" />}
+                      {o.url && <Pic src={o.url} alt="" className="h-full w-full object-cover" />}
                     </button>
                   ))}
                 </div>
@@ -1067,7 +1076,7 @@ function Builder({
                   >
                     {r.options.map((o) => (
                       <span key={o.job_id} className="block h-11 overflow-hidden bg-[#262837]">
-                        {o.url && <img src={o.url} alt="" className="h-full w-full object-cover" />}
+                        {o.url && <Pic src={o.url} alt="" className="h-full w-full object-cover" />}
                       </span>
                     ))}
                   </span>

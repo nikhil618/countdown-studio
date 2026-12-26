@@ -6,6 +6,9 @@ import {
   ShotBlockouts,
   type MakeBlockoutBody,
   Backup,
+  Cleanup,
+  type CleanupBody,
+  CleanupResult,
   Backups,
   ProblemList,
   SystemInfo,
@@ -158,6 +161,9 @@ export const api = {
     call('POST', '/api/problems/seen', z.object({ marked: z.number() }), { ids }),
   deleteProblem: (id: string) => call('DELETE', `/api/problems/${id}`, null),
   clearProblems: () => call('POST', '/api/problems/delete', z.object({ deleted: z.number() }), {}),
+  cleanup: (days: number) => call('GET', `/api/cleanup?older_than_days=${days}`, Cleanup),
+  /** Deletes old takes and files for good. */
+  cleanUp: (body: CleanupBody) => call('POST', '/api/cleanup', CleanupResult, body),
   backups: () => call('GET', '/api/backups', Backups),
   backupNow: () => call('POST', '/api/backups', Backup),
 

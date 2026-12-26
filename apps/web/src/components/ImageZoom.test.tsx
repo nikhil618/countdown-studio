@@ -67,4 +67,22 @@ describe('ImageZoom', () => {
     fireEvent.click(screen.getByAltText('Logo'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  it('opens the whole picture behind a small copy, which shows until it loads', () => {
+    render(
+      <>
+        <img src="/api/files/a/preview?side=480" data-full="/api/files/a" alt="Tunnel" />
+        <ImageZoom />
+      </>,
+    );
+    fireEvent.click(screen.getByAltText('Tunnel'));
+    const dialog = screen.getByRole('dialog');
+    const srcs = () =>
+      [...dialog.querySelectorAll('img:not([data-no-zoom])')].map((i) => i.getAttribute('src'));
+    expect(srcs()).toEqual(['/api/files/a/preview?side=1280', '/api/files/a']);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading full size');
+    fireEvent.load(dialog.querySelector('img[src="/api/files/a"]')!);
+    expect(srcs()).toEqual(['/api/files/a']);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 });

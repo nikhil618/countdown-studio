@@ -5,6 +5,7 @@ import { api } from '../api';
 import { useCurrent } from '../state';
 import { ErrorText, Filmstrip, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 import { DeleteProjectDialog, EditProjectDialog } from '../components/ProjectDialogs';
+import { Spinner } from '../components/Spinner';
 
 function countLine(c: { shots: number; rendered: number }) {
   if (c.shots === 0) return 'No shots yet';
@@ -31,6 +32,7 @@ export function ProjectsScreen() {
   return (
     <main className="mx-auto flex w-full max-w-[1560px] flex-col gap-12 px-6 py-10">
       <ErrorText error={list.error} />
+      {list.isPending && <Spinner label="Loading projects" />}
       {now && (
         <section aria-label="Continue" className="flex flex-col gap-4">
           <div className="flex flex-wrap items-end justify-between gap-6">

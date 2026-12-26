@@ -19,6 +19,7 @@ import { ClipFlag, ClipReport } from '../components/ClipCheck';
 import { RedoPart } from '../components/RedoPart';
 import { PromptSections } from '../components/PromptSections';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono } from '../components/ui';
+import { PageSpinner } from '../components/Spinner';
 
 export function TakesScreen() {
   const { shotId } = useParams({ from: '/direct/$shotId/takes' });
@@ -28,13 +29,14 @@ export function TakesScreen() {
     queryFn: () => api.project(shot.data!.project_id),
     enabled: !!shot.data,
   });
-  if (shot.error)
+  const error = shot.error ?? (project.data ? null : project.error);
+  if (error)
     return (
       <main className="p-8">
-        <ErrorText error={shot.error} />
+        <ErrorText error={error} />
       </main>
     );
-  if (!shot.data || !project.data) return null;
+  if (!shot.data || !project.data) return <PageSpinner label="Loading the takes" />;
   return (
     <Takes
       key={shot.data.id}

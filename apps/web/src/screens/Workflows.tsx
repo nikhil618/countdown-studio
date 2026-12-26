@@ -24,6 +24,8 @@ import {
   mono,
   select,
 } from '../components/ui';
+import { Pic } from '../components/Pic';
+import { Spinner } from '../components/Spinner';
 
 type Tab = 'builtin' | 'custom';
 
@@ -119,6 +121,7 @@ export function WorkflowsScreen() {
             ))}
           </div>
         </div>
+        {families.isPending && <Spinner label="Loading workflows" />}
         <div className="-mx-2 flex flex-col gap-1">
           {shown.map((f) => (
             <button
@@ -545,8 +548,9 @@ function TestPanel({
               className="absolute inset-0 h-full w-full object-cover"
             />
           ) : (
-            <img
+            <Pic
               src={out.url}
+              side={1280}
               alt="Test result"
               className="absolute inset-0 h-full w-full object-cover"
             />

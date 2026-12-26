@@ -230,7 +230,7 @@ export const listTakes = (db: Db, shotId: string) => {
 
 /**
  * Deletes finished takes of a shot for good. The shot keeps everything else; a take in the cut
- * leaves it. Clip files stay in the blob store. Renders still under way are not takes.
+ * leaves it. Clip files stay until a clean up. Renders still under way are not takes.
  */
 export function deleteTakes(db: Db, shotId: string, jobIds: string[], reason?: TakeReason): Shot {
   getShot(db, shotId);
