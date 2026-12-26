@@ -1,4 +1,4 @@
-import { and, eq, inArray, desc } from 'drizzle-orm';
+import { and, eq, inArray, desc, like } from 'drizzle-orm';
 import type {
   Asset,
   AssetDetail,
@@ -24,6 +24,15 @@ import { shotCodes } from './codes.js';
 export type StoredFile = { sha256: string; bytes: number; mime: string; filename: string };
 
 export const fileUrl = (sha256: string) => `/api/files/${sha256}`;
+
+/** Stored pictures, newest first: the ones named, or all of them. */
+export const picturesOf = (db: Db, shas?: string[]) =>
+  db
+    .select()
+    .from(blobs)
+    .where(and(like(blobs.mime, 'image/%'), shas && inArray(blobs.sha256, shas)))
+    .orderBy(desc(blobs.createdAt))
+    .all();
 
 type AssetRow = typeof assets.$inferSelect;
 

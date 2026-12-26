@@ -7,6 +7,8 @@ import { useCurrent } from '../state';
 import { Chip, ErrorText, btn, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 import { ago, useNow } from '../components/time';
 import type { ChatsKind, ChatsSearch, ChatsShow } from '../router';
+import { Pic } from '../components/Pic';
+import { Spinner } from '../components/Spinner';
 
 const SHOWS: [ChatsShow, string][] = [
   ['active', 'All open'],
@@ -174,6 +176,7 @@ export function ChatsScreen() {
       </div>
 
       <ErrorText error={list.error} />
+      {list.isPending && <Spinner label="Loading chats" />}
       {list.isSuccess && groups.length === 0 && (
         <p className="m-0 text-[15px] text-muted">
           {s.kind || s.tag || s.q ? 'No conversations match.' : EMPTY[show]}
@@ -463,7 +466,7 @@ function Row({
                 className={`flex flex-col gap-1.5 rounded-lg text-left ${pick === o.job_id ? 'shadow-[0_0_0_2px_#1b1d2c,0_0_0_4px_#b5abfc]' : ''}`}
               >
                 <span className="block aspect-video w-full overflow-hidden rounded-lg bg-[#262837]">
-                  {o.url && <img src={o.url} alt="" className="h-full w-full object-cover" />}
+                  {o.url && <Pic src={o.url} alt="" className="h-full w-full object-cover" />}
                 </span>
                 <span className="text-sm">Option {i + 1}</span>
               </button>
@@ -490,7 +493,7 @@ function Row({
       {open && !c.options.length && c.views_to_accept > 0 && (
         <div className="flex flex-wrap items-center gap-3 border-t border-line pt-3">
           {c.thumbs[0] && (
-            <img src={c.thumbs[0]} alt="" className="h-20 w-36 rounded-lg object-cover" />
+            <Pic src={c.thumbs[0]} alt="" className="h-20 w-36 rounded-lg object-cover" />
           )}
           <button
             type="button"
@@ -621,13 +624,13 @@ function Thumbs({ c }: { c: Conversation }) {
   if (c.thumbs.length <= 1)
     return (
       <span className="block h-[72px] w-[128px] flex-none overflow-hidden rounded-lg bg-[#262837]">
-        {c.thumbs[0] && <img src={c.thumbs[0]} alt="" className="h-full w-full object-cover" />}
+        {c.thumbs[0] && <Pic src={c.thumbs[0]} alt="" className="h-full w-full object-cover" />}
       </span>
     );
   return (
     <span className="grid h-[72px] w-[128px] flex-none grid-cols-2 gap-0.5 overflow-hidden rounded-lg bg-[#262837]">
       {c.thumbs.slice(0, 4).map((u) => (
-        <img key={u} src={u} alt="" className="h-full w-full object-cover" />
+        <Pic key={u} src={u} alt="" className="h-full w-full object-cover" />
       ))}
     </span>
   );

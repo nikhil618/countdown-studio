@@ -19,6 +19,8 @@ import {
   field,
   label,
 } from '../components/ui';
+import { Pic } from '../components/Pic';
+import { Spinner } from '../components/Spinner';
 
 const isAudio = (k: AssetKind) => k === 'voice' || k === 'music';
 
@@ -251,7 +253,9 @@ export function LibraryScreen() {
         {news && <p className="m-0 text-sm">{news}</p>}
         <ErrorText error={bring.error ?? all.error} />
 
-        {assets.length === 0 && !all.isLoading ? (
+        {all.isPending ? (
+          <Spinner label="Loading the library" />
+        ) : assets.length === 0 ? (
           <p className="m-0 text-muted">
             {kind === 'music'
               ? 'No music yet. Make some, or import a track as Music.'
@@ -273,7 +277,7 @@ export function LibraryScreen() {
                   ) : a.kind === 'music' ? (
                     <MusicIcon />
                   ) : (
-                    <img src={a.latest.url} alt="" className="h-full w-full object-cover" />
+                    <Pic src={a.latest.url} alt="" className="h-full w-full object-cover" />
                   )}
                 </span>
                 <span className="text-[15px] text-ink">
@@ -360,7 +364,7 @@ function AssetPanel(props: {
   if (!a)
     return (
       <aside className="flex-[1_1_360px]">
-        <ErrorText error={asset.error} />
+        {asset.error ? <ErrorText error={asset.error} /> : <Spinner label="Loading" />}
       </aside>
     );
   const locked = a.used_by.length > 0;
@@ -376,13 +380,13 @@ function AssetPanel(props: {
           <audio controls src={a.latest.url} className="w-full" />
         </div>
       ) : (
-        <img src={a.latest.url} alt={a.name} className="w-full rounded-lg" />
+        <Pic src={a.latest.url} side={1280} alt={a.name} className="w-full rounded-lg" />
       )}
       {a.latest.views.length > 0 && (
         <div className="grid grid-cols-4 gap-2">
           {a.latest.views.map((v) => (
             <figure key={v.url + v.name} className="m-0 flex flex-col gap-1">
-              <img
+              <Pic
                 src={v.url}
                 alt={v.name}
                 className="aspect-square w-full rounded bg-[#262837] object-contain"
@@ -667,7 +671,7 @@ function CombineBar({
               checked={main === p.id}
               onChange={() => setMain(p.id)}
             />
-            <img src={p.latest.url} alt="" className="aspect-square w-full rounded object-cover" />
+            <Pic src={p.latest.url} alt="" className="aspect-square w-full rounded object-cover" />
             <span className="truncate">{p.name}</span>
             <span className="text-faint">{main === p.id ? 'Main' : 'View'}</span>
           </label>

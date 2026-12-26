@@ -7,6 +7,8 @@ import { ClipFlag } from '../components/ClipCheck';
 import { Chip, ErrorText, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 import { ago, lasts, useNow } from '../components/time';
 import { JobDetailsPanel } from '../components/JobDetails';
+import { Pic } from '../components/Pic';
+import { Spinner } from '../components/Spinner';
 
 const GROUPS: [JobGroup, string][] = [
   ['waiting', 'Waiting for a pod'],
@@ -138,6 +140,7 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
 
       <ErrorText error={list.error ?? cancel.error ?? again.error ?? move.error} />
 
+      {list.isPending && <Spinner label="Loading the queue" />}
       {list.isSuccess && shown.length === 0 && (
         <p className="m-0 text-[15px] text-muted">{EMPTY[group]}</p>
       )}
@@ -223,7 +226,7 @@ function Thumb({ j }: { j: Job }) {
         aria-label={`Clip, ${j.label}`}
       />
     );
-  if (out) return <img src={out.url} alt={j.label} className={`${box} bg-surface`} />;
+  if (out) return <Pic src={out.url} alt={j.label} className={`${box} bg-surface`} />;
   return (
     <span
       className={`${box} flex items-center justify-center border border-dashed border-line text-[13px] text-faint`}

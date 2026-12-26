@@ -15,6 +15,7 @@ import {
 } from '@studio/shared';
 import { api } from '../api';
 import { AddPodForm, STATE, podMeta } from '../components/pods';
+import { DiskSpace } from '../components/DiskSpace';
 import { useCurrent } from '../state';
 import {
   ErrorText,
@@ -39,6 +40,7 @@ export function SettingsScreen() {
           ['#defaults', 'Workflow defaults'],
           ['#pods', 'Pods'],
           ['#studio', 'Time limits and backups'],
+          ['#space', 'Disk space'],
         ].map(([href, l]) => (
           <a
             key={href}
@@ -58,6 +60,7 @@ export function SettingsScreen() {
         <Defaults />
         <Pods />
         <Studio />
+        <DiskSpace />
       </div>
     </main>
   );
@@ -779,8 +782,8 @@ function Studio() {
       <p className="m-0 text-[13px] text-muted">
         To put a backup back, stop the studio and run{' '}
         <code className={mono}>pnpm --filter @studio/api restore</code> to list them, then add a
-        backup’s name. Pictures and clips live in the blobs folder beside the database and are never
-        deleted, so a restored database still finds them.
+        backup’s name. Pictures and clips live in the blobs folder beside the database. A restored
+        database still finds them, except the ones you cleaned up since that backup.
       </p>
     </section>
   );

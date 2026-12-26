@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { previewUrl } from '@studio/shared';
+import { Spinner } from './Spinner';
 
 /**
  * Click any picture in the studio to see it full screen and zoom in.
@@ -27,6 +29,9 @@ function zoomable(el: EventTarget | null): HTMLImageElement | null {
   return el;
 }
 
+/** The whole picture: pages show small copies, which name the file they came from. */
+const fullOf = (img: HTMLImageElement) => img.dataset.full || img.currentSrc || img.src;
+
 function pagePictures(): HTMLImageElement[] {
   return [...document.querySelectorAll('img')].filter(
     (i): i is HTMLImageElement => zoomable(i) !== null,
@@ -41,8 +46,8 @@ export function ImageZoom() {
 
   const show = useCallback((img: HTMLImageElement) => {
     const pics = pagePictures();
-    const list = [...new Set(pics.map((p) => p.currentSrc || p.src))];
-    const src = img.currentSrc || img.src;
+    const list = [...new Set(pics.map(fullOf))];
+    const src = fullOf(img);
     setHover(null);
     setOpen({ src, alt: img.alt, list, index: Math.max(0, list.indexOf(src)) });
   }, []);
@@ -141,6 +146,8 @@ function Viewer({
   close: () => void;
 }) {
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
+  const [loaded, setLoaded] = useState(false);
+  const small = previewUrl(src, 1280);
   const stage = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -201,6 +208,10 @@ function Viewer({
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  const place = {
+    transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+    transition: dragging ? 'none' : 'transform 120ms ease-out',
+  };
   const tool =
     'flex h-9 min-w-9 items-center justify-center rounded-md bg-white/10 px-2 text-sm text-white hover:bg-white/20 disabled:opacity-40';
 
@@ -284,16 +295,31 @@ function Viewer({
           else zoomTo(view.scale > 1 ? 1 : 2.5, e.clientX, e.clientY);
         }}
       >
+        {/* The small copy shows at once, under the whole picture while that loads. */}
+        {!loaded && small !== src && (
+          <img
+            src={small}
+            alt=""
+            draggable={false}
+            className="pointer-events-none absolute inset-0 h-full w-full object-contain p-2"
+            style={place}
+          />
+        )}
         <img
           src={src}
           alt={alt}
           draggable={false}
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          onError={() => setLoaded(true)}
           className="absolute inset-0 h-full w-full object-contain p-2"
-          style={{
-            transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
-            transition: dragging ? 'none' : 'transform 120ms ease-out',
-          }}
+          style={place}
         />
+        {!loaded && (
+          <span className="pointer-events-none absolute right-4 bottom-4 rounded-lg bg-black/60 px-3 py-2">
+            <Spinner label="Loading full size" />
+          </span>
+        )}
         {step && (
           <>
             <button

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { JobDetails as Details, JobPlacement } from '@studio/shared';
 import { api } from '../api';
 import { ErrorText, Working } from './ui';
+import { Pic } from './Pic';
 
 const pre =
   'm-0 max-h-[320px] overflow-auto rounded-md bg-[#232532] px-3 py-2.5 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap text-[#cfd3e5] [overflow-wrap:anywhere]';
@@ -125,7 +126,7 @@ export function JobDetailsPanel({ jobId }: { jobId: string }) {
             {files.map((f) => (
               <li key={`${f.word}${f.slot}`} className="flex w-[150px] flex-col gap-1 text-[12px]">
                 {f.mime.startsWith('image/') ? (
-                  <img
+                  <Pic
                     src={f.url}
                     alt={`${f.word} ${f.slot}, ${f.filename}`}
                     className="aspect-square w-full rounded-md bg-surface object-cover"

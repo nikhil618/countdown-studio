@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { makeRouter } from '../router';
@@ -189,5 +189,31 @@ describe('Workflows screen', () => {
     expect(prompt).toHaveDisplayValue('Positive, text');
     expect(screen.getByText('Everything is connected.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Default for shot video' })).toBeDisabled();
+  });
+
+  it('shows what a clean up frees and asks before deleting', async () => {
+    const none = { count: 0, bytes: 0 };
+    serve({
+      ...routes,
+      '/api/cleanup': {
+        total_bytes: 3e9,
+        takes: { count: 4, bytes: 1.2e9 },
+        pictures: { count: 1, bytes: 3e8 },
+        leftovers: none,
+      },
+    });
+    open('/settings');
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Unused build pictures/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clean up 1.2 GB' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('This deletes 4 takes.');
+    const posts = () =>
+      vi.mocked(fetch).mock.calls.filter(([u, i]) => u === '/api/cleanup' && i?.method === 'POST');
+    expect(posts()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete for good' }));
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(posts()[0]![1]!.body as string)).toEqual({
+      older_than_days: 1,
+      piles: ['takes'],
+    });
   });
 });

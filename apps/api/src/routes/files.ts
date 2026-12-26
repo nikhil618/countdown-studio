@@ -5,7 +5,8 @@ import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import { blobs as blobTable } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
-import { ATTACH_MIME, type AttachmentView } from '@studio/shared';
+import type { Previews } from '../lib/previews.js';
+import { ATTACH_MIME, PreviewSide, type AttachmentView } from '@studio/shared';
 import { badRequest, HttpError, notFound, now, parse } from '../lib/http.js';
 
 /** Biggest file sent with a chat message. The model's own request limit is about 32 MB. */
@@ -56,16 +57,21 @@ export function sendClip(req: FastifyRequest, reply: FastifyReply, file: string,
   return reply.header('content-length', bytes).send(createReadStream(file));
 }
 
-export async function fileRoutes(app: FastifyInstance, opts: { db: Db; blobs: BlobStore }) {
+export async function fileRoutes(
+  app: FastifyInstance,
+  opts: { db: Db; blobs: BlobStore; previews: Previews },
+) {
+  const KEEP = 'public, max-age=31536000, immutable';
+  const Sha = z.object({ sha: z.string().regex(/^[0-9a-f]{64}$/) });
   // Files are content-addressed, so a URL's bytes never change and can be cached forever.
   app.get('/files/:sha', async (req, reply) => {
-    const { sha } = parse(z.object({ sha: z.string().regex(/^[0-9a-f]{64}$/) }), req.params);
+    const { sha } = parse(Sha, req.params);
     const b = opts.db.select().from(blobTable).where(eq(blobTable.sha256, sha)).get();
     if (!b) throw notFound('File');
     reply
       .header('content-type', b.mime)
       .header('accept-ranges', 'bytes')
-      .header('cache-control', 'public, max-age=31536000, immutable');
+      .header('cache-control', KEEP);
     // Browsers ask for parts of a clip; without them the player can't jump to a time.
     const range = byteRange(req.headers.range, b.bytes);
     if (range === 'outside') {
@@ -79,6 +85,26 @@ export async function fileRoutes(app: FastifyInstance, opts: { db: Db; blobs: Bl
         .send(opts.blobs.read(sha, range));
     }
     return reply.header('content-length', b.bytes).send(opts.blobs.read(sha));
+  });
+
+  /** A small copy of a picture for thumbnails, or the picture itself when it is small already. */
+  app.get('/files/:sha/preview', async (req, reply) => {
+    const { sha } = parse(Sha, req.params);
+    const { side } = parse(z.object({ side: PreviewSide }), req.query);
+    const b = opts.db.select().from(blobTable).where(eq(blobTable.sha256, sha)).get();
+    if (!b?.mime.startsWith('image/')) throw notFound('Picture');
+    const small = await opts.previews.get({ ...b, file: opts.blobs.pathOf(sha) }, side);
+    if (small)
+      return reply
+        .header('content-type', small.mime)
+        .header('cache-control', KEEP)
+        .send(createReadStream(small.file));
+    // Not kept for good: if the copy only failed this time, a later visit gets it.
+    return reply
+      .header('content-type', b.mime)
+      .header('content-length', b.bytes)
+      .header('cache-control', 'public, max-age=3600')
+      .send(opts.blobs.read(sha));
   });
 
   /** Stores a file to send with a Director or asset builder message. */

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { createReadStream, createWriteStream, readdirSync, statSync } from 'node:fs';
+import { mkdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform, type Readable } from 'node:stream';
@@ -37,13 +37,36 @@ export class BlobStore {
       const sha256 = hash.digest('hex');
       const dest = this.pathOf(sha256);
       await mkdir(path.dirname(dest), { recursive: true });
-      if (await exists(dest)) await rm(tmp, { force: true });
-      else await rename(tmp, dest);
+      if (await exists(dest)) {
+        // In use again from now, so a clean up doesn't take it for an old file.
+        const at = new Date();
+        await utimes(dest, at, at);
+        await rm(tmp, { force: true });
+      } else await rename(tmp, dest);
       return { sha256, bytes };
     } catch (err) {
       await rm(tmp, { force: true });
       throw err;
     }
+  }
+
+  /** Every stored file, with its size and when it was last stored. */
+  list(): { sha256: string; bytes: number; at: number }[] {
+    const names = (dir: string) => {
+      try {
+        return readdirSync(dir);
+      } catch {
+        return [];
+      }
+    };
+    return names(this.root)
+      .filter((d) => /^[0-9a-f]{2}$/.test(d))
+      .flatMap((d) => names(path.join(this.root, d)))
+      .filter((n) => /^[0-9a-f]{64}$/.test(n))
+      .flatMap((sha256) => {
+        const s = statSync(this.pathOf(sha256), { throwIfNoEntry: false });
+        return s ? [{ sha256, bytes: s.size, at: s.mtimeMs }] : [];
+      });
   }
 
   /** The file's bytes, or just `start` to `end` (both included). */

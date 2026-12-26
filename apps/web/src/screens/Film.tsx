@@ -16,6 +16,7 @@ import { useCurrent } from '../state';
 import { FilmExports } from '../components/FilmExports';
 import { FilmPlayer, clock, type At } from '../components/FilmPlayer';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
+import { PageSpinner } from '../components/Spinner';
 
 export function FilmScreen() {
   const projectId = useCurrent((s) => s.projectId);
@@ -36,7 +37,7 @@ export function FilmScreen() {
         <ErrorText error={film.error} />
       </main>
     );
-  if (!film.data) return null;
+  if (!film.data) return <PageSpinner label="Loading the film" />;
   if (film.data.shots.length === 0)
     return (
       <Empty>

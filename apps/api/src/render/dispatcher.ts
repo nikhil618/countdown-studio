@@ -69,6 +69,8 @@ export type DispatcherOptions = {
   maxAttempts?: number;
   /** Longest a render may run; defaults to the render time limit in Settings (tests). */
   renderTimeoutMs?: number;
+  /** Called with the files a finished job brought back. */
+  onOutputs?: (shas: string[]) => void;
 };
 
 const CLIENT_ID = 'countdown-studio';
@@ -626,6 +628,7 @@ export class Dispatcher {
       const takeData = await this.takeData(client, h);
       if (!still('downloading')) return;
       finishJob(this.db, j.id, 'succeeded', { outputs, takeData });
+      this.opts.onOutputs?.(outputs.map((o) => o.sha256));
       this.log.info({ job: j.id, pod: podId, files: outputs.length }, 'job finished');
     } catch (e) {
       if (still('downloading')) {

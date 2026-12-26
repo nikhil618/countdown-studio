@@ -43,6 +43,8 @@ import {
   useAttachments,
 } from '../components/Attachments';
 import { Chip, ErrorText, VoiceIcon, btnLink, btnPrimary, btnQuiet } from '../components/ui';
+import { Pic } from '../components/Pic';
+import { PageSpinner } from '../components/Spinner';
 
 const MAX_PICTURES = 9;
 const MAX_VOICES = 3;
@@ -81,7 +83,7 @@ export function DirectScreen() {
         </p>
       </main>
     );
-  if (!project.data) return null;
+  if (!project.data) return <PageSpinner label="Opening the project" />;
   const d = project.data;
   const shot = d.shots.find((s) => s.id === shotByProject[projectId]) ?? d.shots[0];
   // With no shots there is only Whole film. Otherwise the shot on screen brings its own chat.
@@ -1250,7 +1252,7 @@ function ShotPane({
               </p>
               {view?.handoff && (
                 <figure className="absolute bottom-4 left-4 m-0 flex w-[200px] max-w-[45%] flex-col gap-1.5 rounded-lg bg-ground/90 p-2">
-                  <img
+                  <Pic
                     src={view.handoff.picture_url}
                     alt=""
                     className="aspect-video w-full rounded object-cover saturate-70"
@@ -1434,7 +1436,7 @@ function ShotPane({
                     {role === 'voice' ? (
                       <VoiceIcon />
                     ) : (
-                      <img src={a.url} alt="" className="h-9 w-16 rounded object-cover" />
+                      <Pic src={a.url} alt="" className="h-9 w-16 rounded object-cover" />
                     )}
                     <span className="text-sm">
                       {a.name}
@@ -1456,7 +1458,7 @@ function ShotPane({
             <div className="grid grid-cols-2 gap-x-2.5 gap-y-3">
               {pictures.map((r, n) => (
                 <figure key={r.asset_id} className="m-0 flex flex-col gap-1">
-                  <img src={r.url} alt="" className="aspect-video w-full rounded object-cover" />
+                  <Pic src={r.url} alt="" className="aspect-video w-full rounded object-cover" />
                   <figcaption className="text-[13px]">
                     {r.name}
                     <br />

@@ -9,9 +9,11 @@ import { backupDir, openDb, type Db } from './db/index.js';
 import { BackupService } from './lib/backups.js';
 import { LogStream, REDACT } from './lib/logs.js';
 import { getSystemSettings, recordProblem } from './store/system.js';
+import { picturesOf } from './store/library.js';
 import { recordFailedRequest } from './store/issues.js';
 import { systemRoutes } from './routes/system.js';
 import { BlobStore } from './lib/blobs.js';
+import { Previews } from './lib/previews.js';
 import { setAttachmentStore } from './lib/attachments.js';
 import { HttpError } from './lib/http.js';
 import { fileRoutes } from './routes/files.js';
@@ -65,8 +67,13 @@ export async function buildApp(
   setAttachmentStore(blobs);
   const llm = deps.llm ?? defaultClientFactory;
   syncBuiltins(db, config.builtinWorkflowsDir, (m) => app.log.warn(m));
-  const dispatcher = new Dispatcher(db, blobs, app.log, deps.dispatcher);
+  const previews = new Previews(path.join(config.dataDir, 'cache', 'previews'), app.log);
+  const warm = (shas?: string[]) =>
+    void previews.warm(picturesOf(db, shas).map((b) => ({ ...b, file: blobs.pathOf(b.sha256) })));
+  const dispatcher = new Dispatcher(db, blobs, app.log, { onOutputs: warm, ...deps.dispatcher });
   if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => dispatcher.start());
+  // Pictures from before there were small copies get theirs while the studio runs.
+  if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => warm());
   app.decorate('dispatcher', dispatcher);
   const events = new EventHub(db, deps.eventsMs);
   app.decorate('events', events);
@@ -103,6 +110,7 @@ export async function buildApp(
     await exporter.stop();
     await clipChecker.stop();
     await dispatcher.stop();
+    await previews.stop();
     if (!deps.db) db.$client.close();
   });
 
@@ -146,13 +154,13 @@ export async function buildApp(
       }));
       await api.register(projectRoutes, { db });
       await api.register(libraryRoutes, { db, blobs });
-      await api.register(fileRoutes, { db, blobs });
+      await api.register(fileRoutes, { db, blobs, previews });
       await api.register(renderRoutes, { db, dispatcher, events });
       const stills = new Stills(path.join(config.dataDir, 'cache'));
       await api.register(shotRenderRoutes, { db, blobs, stills });
       await api.register(blockoutRoutes, { db, blockouts });
       await api.register(filmRoutes, { db, blobs, exporter });
-      await api.register(systemRoutes, { db, backups, config, version: VERSION });
+      await api.register(systemRoutes, { db, blobs, backups, config, version: VERSION });
       await api.register(llmRoutes, { db, llm, kick: () => void dispatcher.tick() });
     },
     { prefix: '/api' },

@@ -6,6 +6,7 @@ import { api } from '../api';
 import { lineDiff } from '../linediff';
 import { useCurrent } from '../state';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, mono, select } from '../components/ui';
+import { Spinner } from '../components/Spinner';
 
 const lbl = 'flex min-w-0 flex-col gap-1 text-[13px] text-muted';
 
@@ -41,6 +42,7 @@ export function PromptsScreen() {
           The system prompt each model job starts from. Saving makes a new version; older ones stay.
         </p>
         <ErrorText error={list.error} />
+        {list.isPending && <Spinner label="Loading prompts" />}
         {list.data?.map((p) => (
           <button
             key={p.purpose}

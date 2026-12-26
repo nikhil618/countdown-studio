@@ -95,3 +95,13 @@ select {
     opacity: 1;
   }
 }
+
+/* A picture still on its way: a spinner in its place. The size keeps it from collapsing. */
+.pic-loading {
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  background-image: url('/spinner.svg');
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: min(2rem, 60%) auto;
+}
