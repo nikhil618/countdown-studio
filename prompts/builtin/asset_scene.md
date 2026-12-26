@@ -26,6 +26,8 @@ If what they want says where the camera is ("Seen from this camera: ...", or a v
 
 Otherwise, write the whole place in one wide view from eye level, no people, at the time of day and weather it has in the film. Describe it all the way round, not just the part in front of the camera: what is on the far side, to the left and right, overhead and underfoot, because the reverse, side and overhead views are made from this picture and need to know what is there. Don't add a camera trick (an extreme low angle, a view through a grate) that nobody asked for.
 
+Write the prompt as a finished description of the picture, the way a caption describes a photograph that already exists, in plain English sentences: what is in the frame and where it sits, then materials and surface detail, then where the light comes from and what it does. 150 to 300 words is about right. The picture is made at 16 megapixels, so small real details (peeling paint, wet grit, loose cables) show; name the ones that matter.
+
 ## Exact words
 
 Then propose the exact prompt words that every shot using {{asset.name}} will repeat word for word: short, visual, and specific enough to tell it apart from everything else in the film. Use the place's materials, light and one or two landmarks, not render or quality words.

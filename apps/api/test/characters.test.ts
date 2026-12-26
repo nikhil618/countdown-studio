@@ -1,4 +1,6 @@
+import os from 'node:os';
 import path from 'node:path';
+import { copyFile, mkdtemp } from 'node:fs/promises';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -21,6 +23,7 @@ import { fakeLlm } from './fake-llm.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { makeApp } from './helpers.js';
 
+const H3_IMAGE = 'minimax_h3_image_pruned_int8_convrot.safetensors';
 const BUILTINS = path.resolve(import.meta.dirname, '../../../workflows/builtin');
 
 let app: FastifyInstance;
@@ -161,10 +164,9 @@ describe('built-in picture workflows', () => {
       queued: 4,
       staged: 0,
       models: [
-        'Qwen-Image-2512-Lightning-4steps-V1.0-fp32.safetensors',
-        'qwen_2.5_vl_7b_fp8_scaled.safetensors',
-        'qwen_image_2512_fp8_e4m3fn.safetensors',
-        'qwen_image_vae.safetensors',
+        'minimax_h3_image_pruned_int8_convrot.safetensors',
+        'minimax_h3_image_vae_fp16.safetensors',
+        'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',
       ],
       pods: [],
     });
@@ -175,37 +177,38 @@ describe('built-in picture workflows', () => {
     b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
     expect(b.rounds[0]!.options.map((o) => o.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
     const lookGraph = pod!.prompts[0]!.graph;
-    expect(lookGraph['6']!.inputs.string_a).toBe(
+    expect(lookGraph['4']!.inputs.string_a).toBe(
       'A 12-year-old boy in a yellow raincoat and red rubber boots, no hat',
     );
-    expect(lookGraph['9']!.inputs.batch_size).toBe(1);
-    expect(lookGraph['9']!.inputs.width).toBe(1104);
+    expect(lookGraph['5']!.inputs).toMatchObject({ width: 3552, height: 4736 });
+    expect(lookGraph['7']!.inputs).toMatchObject({ steps: 6, cfg: 1 });
 
     // Accepting a look makes one job per view; each runs only its own pass of the sheet.
     const pick = b.rounds[0]!.options[2]!.job_id;
     b = AssetBuild.parse(
       (await inject('POST', `/api/asset-builds/${b.id}/look`, { job_id: pick })).json(),
     );
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face']);
-    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(3);
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face', 'Full sheet']);
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(4);
     const sent = pod!.prompts.length;
     await settleAll();
     b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
-    expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready']);
-    expect(new Set(b.views.map((v) => v.url)).size).toBe(3);
+    expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
+    expect(new Set(b.views.map((v) => v.url)).size).toBe(4);
     const graphs = pod!.prompts.slice(sent).map((p) => p.graph);
-    expect(graphs).toHaveLength(3);
+    expect(graphs).toHaveLength(4);
     const saves = (g: (typeof graphs)[number]) =>
       Object.entries(g)
         .filter(([, n]) => n.class_type === 'SaveImage')
         .map(([id]) => id);
-    expect(graphs.map(saves).sort()).toEqual([['16'], ['18'], ['33']]);
+    expect(graphs.map(saves).sort()).toEqual([['16'], ['18'], ['33'], ['39']]);
     const sheetGraph = graphs[0]!;
     expect(sheetGraph['9']!.inputs.string_b).toContain('yellow raincoat');
     expect(sheetGraph['8']).toBeUndefined(); // no face reference: the optional slot goes
-    expect(sheetGraph['10']!.inputs.image2).toBeUndefined();
+    expect(sheetGraph['10']!.inputs['images.image_1']).toEqual(['7', 0]);
+    expect(sheetGraph['10']!.inputs['images.image_2']).toBeUndefined();
     expect(sheetGraph['7']!.inputs.image).toMatch(/\.png$/);
-    for (const [i, name] of ['turnaround', 'bust', 'face'].entries()) {
+    for (const [i, name] of ['turnaround', 'bust', 'face', 'full_sheet'].entries()) {
       const job = Job.parse((await inject('GET', `/api/jobs/${b.views[i]!.job_id}`)).json());
       expect(job.outputs.map((o) => o.name)).toEqual([name]);
     }
@@ -219,7 +222,7 @@ describe('built-in picture workflows', () => {
         })
       ).json(),
     );
-    expect(b.views.map((v) => v.status)).toEqual(['ready', 'waiting', 'ready']);
+    expect(b.views.map((v) => v.status)).toEqual(['ready', 'waiting', 'ready', 'ready']);
     expect(b.views[0]!.job_id).toBe(before[0]);
     expect(b.views[2]!.job_id).toBe(before[2]);
     await settleAll();
@@ -231,13 +234,33 @@ describe('built-in picture workflows', () => {
     const saved = await inject('POST', `/api/asset-builds/${b.id}/save`, { add_to_project: true });
     expect(saved.statusCode).toBe(200);
     const asset = AssetDetail.parse(saved.json().asset);
-    expect(asset.latest.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face']);
+    expect(asset.latest.views.map((v) => v.name)).toEqual([
+      'Turnaround',
+      'Bust',
+      'Face',
+      'Full sheet',
+    ]);
     expect(asset.notes).toContain('Footwear: Red rubber boots');
   });
 
   it.each([
-    { kind: 'scene' as const, width: 1664, view: 'Reverse angle', words: 'Same place' },
-    { kind: 'prop' as const, width: 1328, view: 'Front', words: 'Same object' },
+    {
+      kind: 'scene' as const,
+      width: 5472,
+      view: 'Reverse angle',
+      words: 'Same place',
+      models: [H3_IMAGE, H3_IMAGE],
+      // Nodes: look prompt, look canvas, view canvas.
+      nodes: ['4', '5', '9'],
+    },
+    {
+      kind: 'prop' as const,
+      width: 4096,
+      view: 'Front',
+      words: 'Same object',
+      models: [H3_IMAGE, H3_IMAGE],
+      nodes: ['4', '5', '9'],
+    },
   ])('build a $kind: look from text, then each view from the accepted look', async (t) => {
     const fake = fakeLlm((p) => {
       const last = JSON.stringify(p.messages.at(-1)!.content);
@@ -275,9 +298,11 @@ describe('built-in picture workflows', () => {
     b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
     expect(b.rounds[0]!.options.every((o) => o.status === 'ready')).toBe(true);
     const lookGraph = pod!.prompts[0]!.graph;
-    expect(lookGraph['1']!.inputs.unet_name).toBe('qwen_image_2512_fp8_e4m3fn.safetensors');
-    expect(lookGraph['9']!.inputs.width).toBe(t.width);
-    expect(lookGraph['6']!.inputs.string_a).toBe(`A ${t.kind} for the story, rusty and green`);
+    expect(lookGraph['1']!.inputs.unet_name).toBe(t.models[0]);
+    expect(lookGraph[t.nodes[1]!]!.inputs.width).toBe(t.width);
+    expect(lookGraph[t.nodes[0]!]!.inputs.string_a).toBe(
+      `A ${t.kind} for the story, rusty and green`,
+    );
 
     const sent = pod!.prompts.length;
     b = AssetBuild.parse(
@@ -295,10 +320,10 @@ describe('built-in picture workflows', () => {
     const viewGraphs = pod!.prompts.slice(sent).map((x) => x.graph);
     expect(viewGraphs).toHaveLength(4);
     for (const g of viewGraphs) {
-      expect(g['1']!.inputs.unet_name).toBe('qwen_image_edit_2511_fp8mixed.safetensors');
+      expect(g['1']!.inputs.unet_name).toBe(t.models[1]);
       expect(g['7']!.inputs.image).toMatch(/\.png$/);
       expect(g['8']!.inputs.string_b).toContain(t.words);
-      expect(g['12']!.inputs.width).toBe(t.width);
+      expect(g[t.nodes[2]!]!.inputs.width).toBe(t.width);
       // The edit model already sees the look: the camera move leads, the look isn't repeated.
       expect(g['8']!.inputs.string_b).toMatch(/^New camera position: /);
       expect(g['8']!.inputs.string_b).not.toContain('rusty and green');
@@ -311,7 +336,7 @@ describe('built-in picture workflows', () => {
     });
     await settleAll();
     const again = pod!.prompts.at(-1)!.graph;
-    expect(again['1']!.inputs.unet_name).toBe('qwen_image_edit_2511_fp8mixed.safetensors');
+    expect(again['1']!.inputs.unet_name).toBe(t.models[1]);
     expect(again['8']!.inputs.string_b).toContain('More moss');
   });
 
@@ -461,6 +486,80 @@ describe('built-in picture workflows', () => {
     await settleAll();
     expect(pod!.prompts.length).toBeGreaterThan(0);
     expect(pod!.requests.filter((r) => r === '/free')).toEqual([]);
+  });
+});
+
+describe('MiniMax H3 Image built-ins', () => {
+  const load = (f: string) => JSON.parse(readFileSync(path.join(BUILTINS, f), 'utf8'));
+  const files = readdirSync(BUILTINS).filter((f) => f.endsWith('-h3-image.json'));
+
+  it("use the model's own sampling settings and recommended 16 MP sizes", () => {
+    const sizes = ['4096x4096', '3552x4736', '5472x3072', '6272x2688'];
+    expect(files).toHaveLength(6);
+    for (const f of files) {
+      const nodes = Object.values(asGraph(load(f).graph));
+      const canvases = nodes.filter((n) => n.class_type === 'MiniMaxH3ImageConditioning');
+      expect(canvases.length, f).toBeGreaterThan(0);
+      for (const n of canvases) expect(sizes, f).toContain(`${n.inputs.width}x${n.inputs.height}`);
+      for (const n of nodes.filter((x) => x.class_type === 'KSampler'))
+        expect(n.inputs, f).toMatchObject({
+          steps: 6,
+          cfg: 1,
+          sampler_name: 'euler',
+          scheduler: 'simple',
+        });
+    }
+  });
+
+  it('take over defaults from the Qwen built-ins once, for every project; going back sticks', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'builtins-'));
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), 'studio-'));
+    const open = () => makeApp({ BUILTIN_WORKFLOWS_DIR: dir, DATA_DIR: dataDir });
+    const defaults = async (url = '/api/workflow-defaults') => (await inject('GET', url)).json();
+    const live = async (name: string) =>
+      (await inject('GET', '/api/workflows'))
+        .json()
+        .map((f: unknown) => WorkflowFamily.parse(f))
+        .find((f: WorkflowFamily) => f.name === name)!.live.id;
+    const qwen = [
+      'character-look-qwen-image-2512.json',
+      'scene-look-qwen-image-2512.json',
+      'prop-views-with-angles-lora-qwen-image-edit-2511.json',
+    ];
+    for (const f of qwen) await copyFile(path.join(BUILTINS, f), path.join(dir, f));
+    app = await open();
+    const oldLook = (await defaults()).character;
+    expect(oldLook).toBe(await live('Character look (Qwen-Image 2512)'));
+    // One default is the user's own copy: an update must leave that alone.
+    const own = (
+      await inject('POST', '/api/workflows', {
+        name: 'My places',
+        purpose: 'scene',
+        graph: load(qwen[1]!).graph,
+        mapping: load(qwen[1]!).mapping,
+      })
+    ).json();
+    const ownId = own.live?.id ?? own.id;
+    await inject('PUT', '/api/workflow-defaults', { purpose: 'scene', workflow_id: ownId });
+    expect((await defaults()).scene).toBe(ownId);
+    const p = (await inject('POST', '/api/projects', { name: 'P' })).json().project;
+    const mine = `/api/projects/${p.id}/workflow-defaults`;
+    await inject('PUT', mine, { purpose: 'character', workflow_id: oldLook });
+    await app.close();
+
+    for (const f of files) await copyFile(path.join(BUILTINS, f), path.join(dir, f));
+    app = await open();
+    const h3 = await live('Character look (MiniMax H3 Image)');
+    expect((await defaults()).character).toBe(h3);
+    expect((await defaults(mine)).project.character).toBe(h3);
+    expect((await defaults()).scene).toBe(ownId);
+    // Any of the older built-ins for a purpose hands over, the LoRA one too.
+    expect((await defaults()).prop_views).toBe(await live('Prop views (MiniMax H3 Image)'));
+
+    await inject('PUT', '/api/workflow-defaults', { purpose: 'character', workflow_id: oldLook });
+    await app.close();
+    app = await open();
+    expect((await defaults()).character).toBe(oldLook);
   });
 });
 

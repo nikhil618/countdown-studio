@@ -328,15 +328,18 @@ name; the library and other projects keep the old one.
 
 Characters come with two built-in workflows, set as defaults when the studio starts:
 
-- **Character look (Qwen-Image 2512)** makes the four options from the builder's prompt as
+- **Character look (MiniMax H3 Image)** makes the four options from the builder's prompt as
   clean full-body reference pictures.
-- **Character turnaround (Qwen-Image-Edit 2511)** (purpose **Character views**) turns the
+- **Character turnaround (MiniMax H3 Image)** (purpose **Character views**) turns the
   accepted look into a three-figure turnaround sheet (front, three-quarter, back), a Bust
-  sheet of three head close-ups (front, three-quarter, profile) and a Face extreme close-up.
+  sheet of three head close-ups (front, three-quarter, profile), a Face extreme close-up and a
+  Full sheet: front, back, left side, right side and the full face in one picture. The Qwen version
+  doesn't make the Full sheet.
   Each is its own job in the Queue, so you can retake and accept them one by one. Without a Character views default, the builder makes the
   four separate views instead.
 
-Scenes and props get their four views from the accepted look with Qwen-Image-Edit 2511. Each
+Scenes and props get their four views from the accepted look with MiniMax H3 Image. The Qwen
+versions of these workflows are still there to choose in Settings. Each
 view's prompt starts with where the camera goes (turn 180 degrees for the reverse angle, 90
 degrees to the left, up high looking down, in close on a detail) and doesn't repeat the look's
 own description, because an edit model that is told "the same picture, unchanged" hands back
@@ -356,8 +359,39 @@ sees a short form of it next to the exact words. To set up a pod for these workf
 ### Picture workflows on a pod
 
 The built-in character, scene and prop workflows (a look from text, then views from the
-accepted look) use only core ComfyUI nodes, so any recent ComfyUI works. They
-were sized for an RTX 5090 (32 GB). Put these files on the pod:
+accepted look) use only core ComfyUI nodes. They were sized for an RTX 5090 (32 GB).
+
+#### MiniMax H3 Image (the default)
+
+Needs ComfyUI 0.45 or later. Put these files on the pod (22 GB, plus the text encoder if your H3
+video workflow doesn't already use it):
+
+| File                                               | Folder under `ComfyUI/models/` | Source                     |
+| -------------------------------------------------- | ------------------------------ | -------------------------- |
+| `minimax_h3_image_pruned_int8_convrot.safetensors` | `diffusion_models`             | Comfy-Org/MiniMax-H3-Image |
+| `minimax_h3_image_vae_fp16.safetensors`            | `vae`                          | Comfy-Org/MiniMax-H3-Image |
+| `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`     | `text_encoders`                | Comfy-Org/MiniMax-H3-Image |
+
+Pictures are made at the sizes MiniMax recommends, about 16 megapixels each: 3552x4736 for a
+character look and Face, 5472x3072 for places and the turnaround, 6272x2688 for the Bust and Full
+sheets, 4096x4096 for props. Expect
+PNG files of tens of megabytes. To go smaller, duplicate the workflow and lower the width and height on its
+**MiniMax H3 Image Conditioning** nodes (multiples of 32, 4 megapixels or more). In the turnaround
+workflow, also set the crop to the left third of the Bust sheet. Leave the 6 steps and CFG 1 alone;
+the model is built for them.
+
+The first time the studio starts with these workflows, characters, scenes and props that used the built-in
+Qwen workflows by default move to H3 Image. To go back, choose the Qwen ones in **Settings**; your
+choice is kept.
+
+H3 Image has its own license, the MiniMax-H3-Image Community License. It allows commercial use, but
+asks for written authorization above 1 million USD of yearly revenue, and it excludes the United
+States, the European Union, the United Kingdom and South Korea, both for running the model and for
+using its pictures there. Someone in those places needs a license from MiniMax directly.
+
+#### Qwen (optional)
+
+Only needed if you choose the Qwen workflows in **Settings**. Put these files on the pod:
 
 | File                                                          | Folder under `ComfyUI/models/` | Source                                  | License    |
 | ------------------------------------------------------------- | ------------------------------ | --------------------------------------- | ---------- |
@@ -376,7 +410,7 @@ was trained on 96 camera positions, so it moves the camera more reliably than th
 model. When the views workflow loads it, the builder adds the LoRA's own camera words
 (`<sks> back view eye-level shot wide shot`) in front of each view's prompt.
 
-All of these allow commercial use, so pictures made with them can go into videos you publish
+All of the Qwen files allow commercial use, so pictures made with them can go into videos you publish
 and monetise. Video itself is rendered by your shot workflow (MiniMax H3), under its own
 license; the ⓘ next to Shot video in **Workflows** and **Settings** says so. ComfyUI is GPL-3.0; it runs on your pod and the studio only talks to it over HTTP.
 
@@ -433,8 +467,9 @@ each pod on the models it has loaded:
   once. The set not in use waits in system RAM, so a pod with 64 GB of RAM or more switches
   without reading the files from disk again. Check warns below 48 GB.
 
-Building an asset swaps models by nature: the four options use Qwen-Image 2512, the views use
-Edit 2511, and the next asset's options go back to 2512. **Render → Queue** marks each job that
+With H3 Image, options and views use the same models, so building assets swaps nothing. Building
+with the Qwen workflows swaps by nature: the four options use
+Qwen-Image 2512, the views use Edit 2511, and the next asset's options go back to 2512. **Render → Queue** marks each job that
 had to load other models first ("loaded its models first"). Those are the slow ones; the jobs
 after them on the same models should take well under a minute on a 5090. If the marked jobs
 take several minutes:

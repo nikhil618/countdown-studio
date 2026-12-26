@@ -21,9 +21,12 @@ becomes a new version of that workflow, and old renders keep pointing at the ver
   `prop`, `prop_views` or `music`. `music` workflows take a style (the prompt), lyrics and a
   length in seconds, and save one audio file. `character_views` workflows take the accepted character picture
   (picture slot 1, and an optional face reference in slot 2) and save named outputs
-  `turnaround`, `bust` and `face`. `scene_views` and `prop_views` workflows take the accepted picture
+  `turnaround`, `bust`, `face` and `full_sheet`; the builder offers only the views a workflow has
+  outputs for. `scene_views` and `prop_views` workflows take the accepted picture
   in slot 1 and make one view per run; the prompt says which view. Without one, views are
   made with the scene or prop workflow itself.
+- `replaces` (optional) is the file name, without `.json`, of an older built-in, or a list of them.
+  The first time the studio loads the new file, defaults set to an older one move to it, once.
 - `graph` is what ComfyUI saves with **Workflow → Export (API)**. The regular save file
   (the one with `nodes` and `links`) is refused.
 - `mapping` says which node inputs the studio fills. Leave it out and the studio guesses
@@ -65,6 +68,12 @@ A workflow that saves several pictures lists them in `outputs`, each with a lowe
 
 | File                                                     | Purpose           | Models (Apache 2.0 unless noted)                 |
 | -------------------------------------------------------- | ----------------- | ------------------------------------------------ |
+| `character-look-h3-image.json`                           | `character`       | MiniMax H3 Image int8 (MiniMax license), default |
+| `character-turnaround-h3-image.json`                     | `character_views` | MiniMax H3 Image int8 (MiniMax license), default |
+| `scene-look-h3-image.json`                               | `scene`           | MiniMax H3 Image int8 (MiniMax license), default |
+| `scene-views-h3-image.json`                              | `scene_views`     | MiniMax H3 Image int8 (MiniMax license), default |
+| `prop-look-h3-image.json`                                | `prop`            | MiniMax H3 Image int8 (MiniMax license), default |
+| `prop-views-h3-image.json`                               | `prop_views`      | MiniMax H3 Image int8 (MiniMax license), default |
 | `character-look-qwen-image-2512.json`                    | `character`       | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
 | `character-turnaround-qwen-image-edit-2511.json`         | `character_views` | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
 | `scene-look-qwen-image-2512.json`                        | `scene`           | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
@@ -78,7 +87,12 @@ A workflow that saves several pictures lists them in `outputs`, each with a lowe
 No `shot_video` workflow ships here: shots use your own MiniMax H3 workflow, uploaded on
 **Workflows**, under your MiniMax H3 license.
 
-The picture workflows all use the Qwen2.5-VL 7B text encoder and the Qwen-Image VAE, and only core ComfyUI nodes.
+The H3 Image workflows run at MiniMax's recommended 16 megapixel sizes (3552x4736, 4096x4096,
+5472x3072, 6272x2688) with 6 steps, CFG 1, euler and simple. Those settings are fixed by the model. References are
+called `<Picture 1>`, `<Picture 2>` in its prompts, and it has no negative prompt.
+
+The Qwen picture workflows all use the Qwen2.5-VL 7B text encoder and the Qwen-Image VAE, and only core ComfyUI nodes.
 The full file lists for a pod are in the main README under "Picture workflows on a pod" and
 "Music workflow on a pod".
-Anything added here must have license terms that allow commercial use.
+Anything added here must have license terms that allow commercial use. H3 Image does under its own
+license, with limits: see "Picture workflows on a pod" in the main README.

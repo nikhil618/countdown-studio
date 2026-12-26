@@ -26,7 +26,7 @@ import { finishJob, queueImageJob } from '../store/jobs.js';
 import { waitingReasons } from '../store/jobmeta.js';
 import { addVersion, fileUrl, getAsset, importAsset, patchAsset } from '../store/library.js';
 import { systemPrompt } from '../store/prompts.js';
-import { globalDefaults, projectDefaults } from '../store/workflows.js';
+import { globalDefaults, loadWorkflow, projectDefaults } from '../store/workflows.js';
 import { callModel, describeLlmError, textOf } from './call.js';
 import { attachmentBlock } from '../lib/attachments.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
@@ -290,7 +290,12 @@ const SHEET_VIEWS = [
   { name: 'Turnaround', output: 'turnaround' },
   { name: 'Bust', output: 'bust' },
   { name: 'Face', output: 'face' },
+  { name: 'Full sheet', output: 'full_sheet' },
 ];
+
+/** Can this character views workflow make that output? Older and custom ones make fewer. */
+const sheetMakes = (db: Db, workflowId: string, output: string) =>
+  loadWorkflow(db, workflowId).mapping.outputs.some((o) => o.name === output);
 
 /** The picture a job made, as an input for the next job. */
 function outputRef(db: Db, jobId: string, name: string, output?: string) {
@@ -428,6 +433,12 @@ function sheetJob(
   look: ReturnType<typeof outputRef>,
   note?: string,
 ) {
+  if (!sheetMakes(db, workflowId, output)) {
+    throw badRequest({
+      code: 'VIEW_NOT_MADE',
+      message: `${loadWorkflow(db, workflowId).name} can’t make this view. Choose another character views workflow in Settings, or remove the view.`,
+    });
+  }
   return queueImageJob(db, {
     workflowId,
     kind: 'asset_view',
@@ -449,8 +460,13 @@ function viewsChanged(db: Db, r: Row): boolean {
 
 /** The standard views of a build: a sheet's, else one per BUILD_VIEWS entry. No jobs yet. */
 function standardViews(db: Db, r: Row): ViewRow[] {
-  return sheetWorkflowFor(db, r)
-    ? SHEET_VIEWS.map((v) => ({ ...v, job_id: '', accepted: false }))
+  const sheet = sheetWorkflowFor(db, r);
+  return sheet
+    ? SHEET_VIEWS.filter((v) => sheetMakes(db, sheet, v.output)).map((v) => ({
+        ...v,
+        job_id: '',
+        accepted: false,
+      }))
     : BUILD_VIEWS[r.kind as BuildKind].map((v) => ({
         name: v.name,
         job_id: '',
@@ -501,8 +517,11 @@ function holdViews(db: Db, id: string) {
  */
 function startViews(db: Db, r: Row, look: ReturnType<typeof outputRef>, prompt: string): ViewRow[] {
   const kind = r.kind as BuildKind;
-  const views = r.views.some((v) => !v.ask) ? r.views : [...standardViews(db, r), ...r.views];
   const sheet = sheetWorkflowFor(db, r);
+  // A view lined up for a workflow that made it is dropped when the one chosen now can't.
+  const views = (
+    r.views.some((v) => !v.ask) ? r.views : [...standardViews(db, r), ...r.views]
+  ).filter((v) => !v.output || !sheet || sheetMakes(db, sheet, v.output));
   const specs = BUILD_VIEWS[kind];
   const standard = views.filter((v) => !v.ask && !v.output);
   let wf: ReturnType<typeof viewWorkflowFor> | undefined;
