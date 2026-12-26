@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router';
 import { AssetKind, FrameShape } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
+import { LookPresets } from '../components/LookPresets';
 import {
   Chip,
   ErrorText,
@@ -89,10 +90,14 @@ export function NewProjectScreen() {
               </button>
             )}
           </div>
+          <p className="m-0 text-[13px] text-muted">
+            Pick a look to start from, then change the words below as you like.
+          </p>
+          <LookPresets value={direction} onChange={setDirection} />
           <label className={label}>
             How every shot should look and feel
             <textarea
-              className={`${field} min-h-28`}
+              className={`${field} min-h-32`}
               value={direction}
               onChange={(e) => setDirection(e.target.value)}
             />

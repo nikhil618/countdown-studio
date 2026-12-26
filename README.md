@@ -200,6 +200,8 @@ the automatic retry on a declined request.
 ### Direct a project
 
 1. Create a project with its story and look, and bring in its characters, places and props.
+   Under **Direction**, click a ready-made look such as **Neon noir** to fill in how every shot
+   should look and feel, then edit the words as you like.
 2. Open **Direct** and talk to the Director: "Break the story into shots", "Write the prompt
    for S1-C1". Shots it adds go straight in. Changes to shots you already have come as
    suggestions with your version next to its version: **Accept change** or **Keep mine**.
