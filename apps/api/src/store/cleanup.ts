@@ -45,7 +45,8 @@ function unchosen(db: Db, before: string): Found {
       .map((s) => s.id!),
   );
   const isTake = (j: (typeof all)[number]) => j.kind === 'shot_video' && !!j.shotId;
-  const byShot = Map.groupBy(done.filter(isTake), (j) => j.shotId!);
+  const byShot = new Map<string, typeof done>();
+  for (const j of done.filter(isTake)) byShot.set(j.shotId!, [...(byShot.get(j.shotId!) ?? []), j]);
   const drop = new Set<string>();
   for (const takes of byShot.values()) {
     const keep = takes.find((t) => cut.has(t.id)) ?? takes.at(-1)!;
