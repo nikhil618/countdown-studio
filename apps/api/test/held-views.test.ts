@@ -96,16 +96,17 @@ describe('views on hold until a look is approved', () => {
       ['Turnaround', 'held'],
       ['Bust', 'held'],
       ['Face', 'held'],
+      ['Full sheet', 'held'],
     ]);
-    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(3);
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(4);
     expect(b.views[0]!.waiting_for).toBe('Made once you approve a look.');
-    expect(await counts()).toMatchObject({ held: 3, waiting: 4 });
+    expect(await counts()).toMatchObject({ held: 4, waiting: 4 });
 
     // The Queue shows it on hold, with the build's name.
     const held = (await inject('GET', '/api/jobs?group=held'))
       .json()
       .map((j: unknown) => Job.parse(j));
-    expect(held).toHaveLength(3);
+    expect(held).toHaveLength(4);
     expect(held[0]!.waiting_reason).toBe("On hold until you approve Kai's look.");
     expect(held[0]!.build_id).toBe(id);
     // A held job can't be moved to a pod.
@@ -118,7 +119,7 @@ describe('views on hold until a look is approved', () => {
       ).json(),
     );
     expect(b.views.every((v) => v.status === 'held')).toBe(true);
-    expect(b.views.map((v) => v.note)).toEqual(['', 'Less smile', '']);
+    expect(b.views.map((v) => v.note)).toEqual(['', 'Less smile', '', '']);
     b = AssetBuild.parse(
       (
         await inject('POST', `/api/asset-builds/${id}/views`, {
@@ -131,6 +132,7 @@ describe('views on hold until a look is approved', () => {
       ['Turnaround', 'held', false],
       ['Bust', 'held', false],
       ['Face', 'held', false],
+      ['Full sheet', 'held', false],
       ['Hood down', 'held', true],
     ]);
     const dup = await inject('POST', `/api/asset-builds/${id}/views`, {
@@ -154,16 +156,22 @@ describe('views on hold until a look is approved', () => {
         })
       ).json(),
     );
-    expect(b.views.map((v) => v.status)).toEqual(['waiting', 'waiting', 'waiting', 'waiting']);
+    expect(b.views.map((v) => v.status)).toEqual([
+      'waiting',
+      'waiting',
+      'waiting',
+      'waiting',
+      'waiting',
+    ]);
     expect(b.chat.at(-1)!.text).toContain('on hold are on their way');
     expect((await counts()).held).toBe(0);
     expect(held[0]!.id).not.toBe(b.views[0]!.job_id);
     expect((await inject('GET', `/api/jobs/${held[0]!.id}`)).statusCode).toBe(404);
     await settleAll();
     b = await getBuild(id);
-    expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
+    expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready']);
     const sent = pod!.prompts.slice(4).map((p) => JSON.stringify(p.graph));
-    expect(sent).toHaveLength(4);
+    expect(sent).toHaveLength(5);
     expect(sent.some((g) => g.includes('Less smile') && g.includes('hood up'))).toBe(true);
     expect(sent.some((g) => g.includes('hood pushed back'))).toBe(true);
 
@@ -177,6 +185,7 @@ describe('views on hold until a look is approved', () => {
       'Turnaround',
       'Bust',
       'Face',
+      'Full sheet',
       'Hood down',
     ]);
   });
@@ -201,7 +210,7 @@ describe('views on hold until a look is approved', () => {
     // Back to the options before the views render: the waiting job is cancelled, views held.
     b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/look`)).json());
     expect(b.look).toBeNull();
-    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held']);
+    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held', 'held']);
     const old = Job.parse((await inject('GET', `/api/jobs/${firstJob}`)).json());
     expect(old.status).toBe('canceled');
 
@@ -219,7 +228,7 @@ describe('views on hold until a look is approved', () => {
         })
       ).json(),
     );
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face']);
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face', 'Full sheet']);
     expect(b.views[0]!.status).toBe('waiting');
 
     // A held view dropped from the Queue comes back when you add a note to it.
@@ -228,11 +237,11 @@ describe('views on hold until a look is approved', () => {
     b = AssetBuild.parse(
       (await inject('PATCH', `/api/asset-builds/${id}`, { hold_views: true })).json(),
     );
-    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held']);
+    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held', 'held']);
     const cancel = await inject('POST', `/api/jobs/${b.views[0]!.job_id}/cancel`);
     expect(cancel.statusCode).toBe(200);
     b = await getBuild(id);
-    expect(b.views.map((v) => v.status)).toEqual(['failed', 'held', 'held']);
+    expect(b.views.map((v) => v.status)).toEqual(['failed', 'held', 'held', 'held']);
     b = AssetBuild.parse(
       (
         await inject('POST', `/api/asset-builds/${id}/views/Turnaround/retry`, {
@@ -240,7 +249,7 @@ describe('views on hold until a look is approved', () => {
         })
       ).json(),
     );
-    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held']);
+    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held', 'held']);
   });
 
   it('the builder can line up an extra view before a look is approved', async () => {
@@ -275,6 +284,7 @@ describe('views on hold until a look is approved', () => {
       ['Turnaround', 'held'],
       ['Bust', 'held'],
       ['Face', 'held'],
+      ['Full sheet', 'held'],
       ['Hands', 'held'],
     ]);
     // The builder is told what waits on hold.
@@ -317,7 +327,7 @@ describe('redo a saved asset', () => {
       await inject('POST', `/api/asset-builds/${b.id}/messages`, { text: 'Hood down' });
       await settleAll();
       b = await getBuild(b.id);
-      expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held']);
+      expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held', 'held']);
       await inject('POST', `/api/asset-builds/${b.id}/look`, {
         job_id: b.rounds[0]!.options[0]!.job_id,
       });
@@ -354,35 +364,49 @@ describe('back to the standard views', () => {
       'Turnaround',
       'Bust',
       'Face',
+      'Full sheet',
       'Hands',
       'Hood down',
     ]);
 
     // One extra goes; its job is cancelled.
-    const hands = b.views[3]!.job_id;
+    const hands = b.views[4]!.job_id;
     b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/views/hands`)).json());
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face', 'Hood down']);
+    expect(b.views.map((v) => v.name)).toEqual([
+      'Turnaround',
+      'Bust',
+      'Face',
+      'Full sheet',
+      'Hood down',
+    ]);
     expect(Job.parse((await inject('GET', `/api/jobs/${hands}`)).json()).status).toBe('canceled');
 
     // Pick a different look, standard views only: extras and notes go, standard views wait.
     b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/look`)).json());
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face', 'Hood down']);
+    expect(b.views.map((v) => v.name)).toEqual([
+      'Turnaround',
+      'Bust',
+      'Face',
+      'Full sheet',
+      'Hood down',
+    ]);
     const before = new Set(b.views.map((v) => v.job_id));
     b = await post(`/api/asset-builds/${id}/views/reset`);
     expect(b.views.map((v) => [v.name, v.status, v.note, v.extra])).toEqual([
       ['Turnaround', 'held', '', false],
       ['Bust', 'held', '', false],
       ['Face', 'held', '', false],
+      ['Full sheet', 'held', '', false],
     ]);
     expect(b.views.some((v) => before.has(v.job_id))).toBe(false);
-    expect((await counts()).held).toBe(3);
+    expect((await counts()).held).toBe(4);
 
     // The next look makes just the standard views, without the old note.
     const n = pod!.prompts.length;
     await post(`/api/asset-builds/${id}/look`, { job_id: b.rounds[0]!.options[1]!.job_id });
     await settleAll();
     const sent = pod!.prompts.slice(n).map((p) => JSON.stringify(p.graph));
-    expect(sent).toHaveLength(3);
+    expect(sent).toHaveLength(4);
     expect(sent.some((g) => g.includes('Less smile'))).toBe(false);
 
     // With a look approved, a reset makes the standard views again from it.
@@ -392,6 +416,7 @@ describe('back to the standard views', () => {
       ['Turnaround', 'waiting'],
       ['Bust', 'waiting'],
       ['Face', 'waiting'],
+      ['Full sheet', 'waiting'],
     ]);
   });
 });
@@ -417,6 +442,7 @@ describe('retaking one sheet view', () => {
       ['Turnaround', true, 'ready'],
       ['Bust', false, 'waiting'],
       ['Face', false, 'ready'],
+      ['Full sheet', false, 'ready'],
     ]);
     expect(b.views[0]!.job_id).toBe(turnaround.job_id);
     expect(b.views[0]!.url).toBe(turnaround.url);
@@ -440,10 +466,11 @@ describe('retaking one sheet view', () => {
     await post(`/api/asset-builds/${id}/views/Turnaround/accept`);
     await post(`/api/asset-builds/${id}/views/Bust/retry`, { note: 'Closer' });
     let b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/look`)).json());
-    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held']);
-    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(3);
+    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held', 'held']);
+    expect(new Set(b.views.map((v) => v.job_id)).size).toBe(4);
     b = await post(`/api/asset-builds/${id}/look`, { job_id: opts[1]!.job_id });
     expect(b.views.map((v) => [v.status, v.accepted])).toEqual([
+      ['waiting', false],
       ['waiting', false],
       ['waiting', false],
       ['waiting', false],
@@ -476,10 +503,10 @@ describe('a build made before a standard view was added', () => {
     sqlite.prepare('UPDATE asset_builds SET views = ? WHERE id = ?').run(JSON.stringify(views), id);
     sqlite.close();
     b = await getBuild(id);
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust']);
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Full sheet']);
     expect(b.views_changed).toBe(true);
     b = await post(`/api/asset-builds/${id}/views/reset`);
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face']);
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face', 'Full sheet']);
     expect(b.views_changed).toBe(false);
   });
 });
@@ -497,14 +524,14 @@ describe('saving with fewer views', () => {
     await post(`/api/asset-builds/${id}/look`, { job_id: first });
     await settleAll();
     let b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/views/Face`)).json());
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust']);
+    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Full sheet']);
     expect(b.views_changed).toBe(true);
     await post(`/api/asset-builds/${id}/views/Turnaround/accept`);
     // The Bust isn't accepted yet: saving asks for it, or for it to go.
     const early = await inject('POST', `/api/asset-builds/${id}/save`, {});
     expect(early.statusCode).toBe(409);
     expect(early.json().detail.message).toContain('or remove it');
-    for (const name of ['Bust', 'Turnaround'])
+    for (const name of ['Bust', 'Turnaround', 'Full sheet'])
       b = AssetBuild.parse(
         (await inject('DELETE', `/api/asset-builds/${id}/views/${name}`)).json(),
       );
@@ -512,5 +539,39 @@ describe('saving with fewer views', () => {
     const saved = await inject('POST', `/api/asset-builds/${id}/save`, {});
     expect(saved.statusCode).toBe(200);
     expect(AssetDetail.parse(saved.json().asset).latest.views).toEqual([]);
+  });
+});
+
+describe('the Full sheet view', () => {
+  it('is only offered by a workflow that makes it', async () => {
+    const fake = looksLlm('A teenage boy in a grey hoodie');
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+    await addPod();
+    const { id } = await startCharacter();
+    await settleAll();
+    let b = await getBuild(id);
+    expect(b.views.map((v) => v.name)).toContain('Full sheet');
+
+    // The Qwen sheet workflow, chosen while the views wait, has no Full sheet to make.
+    const qwen = (await inject('GET', '/api/workflows'))
+      .json()
+      .find((f: { name: string }) => f.name === 'Character turnaround (Qwen-Image-Edit 2511)');
+    await inject('PUT', '/api/workflow-defaults', {
+      purpose: 'character_views',
+      workflow_id: qwen.live.id,
+    });
+    const held = b.views.find((v) => v.name === 'Full sheet')!.job_id;
+    await inject('POST', `/api/asset-builds/${id}/look`, {
+      job_id: b.rounds[0]!.options[0]!.job_id,
+    });
+    await settleAll();
+    b = await getBuild(id);
+    expect(b.views.map((v) => [v.name, v.status])).toEqual([
+      ['Turnaround', 'ready'],
+      ['Bust', 'ready'],
+      ['Face', 'ready'],
+    ]);
+    expect(b.views_changed).toBe(false);
+    expect((await inject('GET', `/api/jobs/${held}`)).statusCode).toBe(404);
   });
 });

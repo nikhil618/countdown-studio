@@ -350,8 +350,8 @@ export function setDefault(
 const BuiltinFile = z.object({
   name: z.string().min(1),
   purpose: WorkflowPurpose,
-  /** File name, without .json, of the older built-in this one takes over from as a default. */
-  replaces: z.string().optional(),
+  /** File names, without .json, of older built-ins this one takes over from as a default. */
+  replaces: z.union([z.string(), z.array(z.string())]).optional(),
   mapping: z.unknown().optional(),
   graph: z.unknown(),
 });
@@ -412,8 +412,9 @@ export function syncBuiltins(db: Db, dir: string, log: (msg: string) => void = (
       .run();
     // Built-ins update with the studio: the new release is used from now on.
     useVersion(db, id);
-    if (!prev && parsed.replaces)
-      takeOverDefaults(db, `builtin:${parsed.replaces}`, parsed.purpose, id, parsed.name, log);
+    if (!prev)
+      for (const old of [parsed.replaces ?? []].flat())
+        takeOverDefaults(db, `builtin:${old}`, parsed.purpose, id, parsed.name, log);
     if (!globalDefaults(db)[parsed.purpose]) setDefault(db, 'global', parsed.purpose, id);
   }
   retireGoneBuiltins(db, new Set(files.map((f) => `builtin:${path.basename(f, '.json')}`)), log);

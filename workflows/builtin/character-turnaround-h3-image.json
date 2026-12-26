@@ -11,6 +11,10 @@
       {
         "node_id": "19",
         "input": "string_b"
+      },
+      {
+        "node_id": "34",
+        "input": "string_b"
       }
     ],
     "seed": [
@@ -24,6 +28,10 @@
       },
       {
         "node_id": "29",
+        "input": "seed"
+      },
+      {
+        "node_id": "37",
         "input": "seed"
       }
     ],
@@ -52,6 +60,10 @@
       {
         "node_id": "33",
         "name": "face"
+      },
+      {
+        "node_id": "39",
+        "name": "full_sheet"
       }
     ]
   },
@@ -248,6 +260,79 @@
       },
       "_meta": {
         "title": "Save face close-ups (Bust)"
+      }
+    },
+    "34": {
+      "class_type": "StringConcatenate",
+      "inputs": {
+        "string_a": "The character in <Picture 1> is <Subject 1>. The target image is one wide character reference sheet that shows <Subject 1> five times in a single row on one plain, seamless light grey backdrop: four full-length standing figures of the same height and scale, evenly spaced with their feet on the same line, and one large face close-up. From the left edge to the right edge of the frame they are, in this order: first, the full-length figure front-facing, looking at the camera; second, the full-length figure back-facing, showing the back of the head, the back and the heels; third, the full-length figure in exact left-facing profile, the nose pointing to the left edge of the frame, showing the character's own left side; fourth, the full-length figure in exact right-facing profile, the nose pointing to the right edge of the frame, showing the character's own right side; fifth, at the far right, the face alone, front-facing and looking into the camera, framed from the top of the head to just below the chin and as tall as most of the frame. <Subject 1> is partially preserved; its face, head shape, hair or fur, skin or body covering, body proportions, anatomy, clothing, footwear, headwear and colours remain exactly as in <Picture 1>, and a creature keeps the same number of legs, jaws, eyes and tail, while only the direction it faces and the closeness of the last view change. Details that sit on one side of the body stay on that same side in every view. The medium and finish are those of <Picture 1>: if it is a photograph, every view is a real photograph with the same skin, fabric and surface detail. If there is a <Picture 2>, it shows the same character and is used only to keep the face true. Each figure holds the character's own neutral standing stance with the whole body in frame, and no two views touch or overlap. The camera is at eye level, the light is soft and even, and the space around the five views is empty and unmarked.",
+        "string_b": "A character.",
+        "delimiter": "\n\nCharacter details:\n"
+      },
+      "_meta": {
+        "title": "Full sheet rules + character details"
+      }
+    },
+    "35": {
+      "class_type": "MiniMaxH3ImageConditioning",
+      "inputs": {
+        "clip": ["2", 0],
+        "vae": ["3", 0],
+        "prompt": ["34", 0],
+        "width": 6272,
+        "height": 2688,
+        "images.image_1": ["7", 0],
+        "images.image_2": ["8", 0]
+      },
+      "_meta": {
+        "title": "Full sheet: prompt and 6272x2688 canvas"
+      }
+    },
+    "36": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+        "conditioning": ["35", 0]
+      },
+      "_meta": {
+        "title": "Full sheet: negative (empty, never read at CFG 1)"
+      }
+    },
+    "37": {
+      "class_type": "KSampler",
+      "inputs": {
+        "model": ["1", 0],
+        "positive": ["35", 0],
+        "negative": ["36", 0],
+        "latent_image": ["35", 1],
+        "seed": 1,
+        "steps": 6,
+        "cfg": 1.0,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "denoise": 1.0
+      },
+      "_meta": {
+        "title": "Full sheet: sampler (6 steps, CFG 1, fixed by the model)"
+      }
+    },
+    "38": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": ["37", 0],
+        "vae": ["3", 0]
+      },
+      "_meta": {
+        "title": "Full sheet: decode"
+      }
+    },
+    "39": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": ["38", 0],
+        "filename_prefix": "studio/character_full_sheet"
+      },
+      "_meta": {
+        "title": "Save full sheet (front, back, left, right, face)"
       }
     },
     "24": {

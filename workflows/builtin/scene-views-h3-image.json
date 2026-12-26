@@ -1,7 +1,10 @@
 {
   "name": "Scene views (MiniMax H3 Image)",
   "purpose": "scene_views",
-  "replaces": "scene-views-qwen-image-edit-2511",
+  "replaces": [
+    "scene-views-qwen-image-edit-2511",
+    "scene-views-with-angles-lora-qwen-image-edit-2511"
+  ],
   "mapping": {
     "prompt": [
       {

@@ -1,0 +1,123 @@
+{
+  "name": "Prop look (MiniMax H3 Image)",
+  "purpose": "prop",
+  "replaces": "prop-look-qwen-image-2512",
+  "mapping": {
+    "prompt": [
+      {
+        "node_id": "4",
+        "input": "string_a"
+      }
+    ],
+    "seed": [
+      {
+        "node_id": "7",
+        "input": "seed"
+      }
+    ],
+    "output_node_id": "9"
+  },
+  "graph": {
+    "1": {
+      "class_type": "UNETLoader",
+      "inputs": {
+        "unet_name": "minimax_h3_image_pruned_int8_convrot.safetensors",
+        "weight_dtype": "default"
+      },
+      "_meta": {
+        "title": "MiniMax H3 Image"
+      }
+    },
+    "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "type": "minimax",
+        "device": "default"
+      },
+      "_meta": {
+        "title": "H3 text encoder (same file as H3 video)"
+      }
+    },
+    "3": {
+      "class_type": "VAELoader",
+      "inputs": {
+        "vae_name": "minimax_h3_image_vae_fp16.safetensors"
+      },
+      "_meta": {
+        "title": "H3 Image VAE"
+      }
+    },
+    "4": {
+      "class_type": "StringConcatenate",
+      "inputs": {
+        "string_a": "An object.",
+        "string_b": "The image is a prop reference picture for a film. Exactly one object is shown whole in the centre of the frame with space around it, in a three-quarter view from slightly above. The backdrop is plain, seamless light grey and otherwise empty. Soft, even studio light leaves a gentle contact shadow under the object. Sharp focus across the whole object, true-to-life materials, colours, scale and wear. The only lettering or markings are those that belong to the object itself.",
+        "delimiter": "\n\n"
+      },
+      "_meta": {
+        "title": "Prop prompt + reference-picture rules"
+      }
+    },
+    "5": {
+      "class_type": "MiniMaxH3ImageConditioning",
+      "inputs": {
+        "clip": ["2", 0],
+        "vae": ["3", 0],
+        "prompt": ["4", 0],
+        "width": 4096,
+        "height": 4096
+      },
+      "_meta": {
+        "title": "Look: prompt and 4096x4096 canvas"
+      }
+    },
+    "6": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+        "conditioning": ["5", 0]
+      },
+      "_meta": {
+        "title": "Look: negative (empty, never read at CFG 1)"
+      }
+    },
+    "7": {
+      "class_type": "KSampler",
+      "inputs": {
+        "model": ["1", 0],
+        "positive": ["5", 0],
+        "negative": ["6", 0],
+        "latent_image": ["5", 1],
+        "seed": 1,
+        "steps": 6,
+        "cfg": 1.0,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "denoise": 1.0
+      },
+      "_meta": {
+        "title": "Look: sampler (6 steps, CFG 1, fixed by the model)"
+      }
+    },
+    "8": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": ["7", 0],
+        "vae": ["3", 0]
+      },
+      "_meta": {
+        "title": "Look: decode"
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": ["8", 0],
+        "filename_prefix": "studio/prop_look"
+      },
+      "_meta": {
+        "title": "Save picture"
+      }
+    }
+  }
+}
