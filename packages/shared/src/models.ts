@@ -23,7 +23,12 @@ export const AssetVersion = z.object({
   bytes: z.number().int().nonnegative(),
   url: z.string(),
   created_at: z.string(),
-  views: z.array(z.object({ name: z.string(), url: z.string() })).default([]),
+  /** What its cover shows, such as Full sheet; empty for the look it was made from. */
+  cover: z.string().default(''),
+  /** Exact words used in every prompt with this version. */
+  exact_words: z.string().default(''),
+  /** Its other pictures. */
+  views: z.array(z.object({ name: z.string(), sha256: z.string(), url: z.string() })).default([]),
 });
 export type AssetVersion = z.infer<typeof AssetVersion>;
 
@@ -39,8 +44,10 @@ export const Asset = z.object({
   kind: AssetKind,
   name: z.string(),
   notes: z.string(),
-  /** Exact words used for this asset in every prompt. */
+  /** Exact words used for this asset in every prompt; the current version's. */
   exact_words: z.string(),
+  /** A character's own voice from the library. */
+  voice: z.object({ id: z.string(), name: z.string(), url: z.string() }).nullable().default(null),
   /** Free labels. Imports that share a tag can be combined into one character. */
   tags: z.array(z.string()).default([]),
   current_version: z.number().int().positive(),
@@ -70,10 +77,73 @@ export const PatchAssetBody = z
   .object({
     name: z.string().trim().min(1).max(200),
     notes: z.string().max(10_000),
+    /** Changes the words of the current version. */
     exact_words: z.string().max(10_000),
     tags: z.array(Tag).max(20),
+    /** Characters: their voice asset, or null for none. */
+    voice_id: z.string().nullable(),
   })
   .partial();
+
+export const MAX_ASSET_PICTURES = 20;
+
+/** What a version's first picture is called when it has no name of its own. */
+export const LOOK_NAME = 'Look';
+
+/**
+ * Saves an asset's pictures and words. New pictures make a new version; with the same pictures
+ * the words change on the version it has.
+ */
+export const EditAssetBody = z.object({
+  /** The version being edited, so two edits can't overwrite each other. */
+  base_version: z.number().int().positive(),
+  /** The first one is the cover. */
+  pictures: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(60),
+        sha256: z.string().regex(/^[0-9a-f]{64}$/),
+      }),
+    )
+    .min(1)
+    .max(MAX_ASSET_PICTURES),
+  exact_words: z.string().max(10_000),
+  /** Projects to move to the saved version. Others keep theirs. */
+  project_ids: z.array(z.string()).max(500).default([]),
+});
+export type EditAssetBody = z.infer<typeof EditAssetBody>;
+
+/** Makes an older version current again. */
+export const UseVersionBody = z.object({
+  version: z.number().int().positive(),
+  project_ids: z.array(z.string()).max(500).default([]),
+});
+export type UseVersionBody = z.infer<typeof UseVersionBody>;
+
+/** A picture uploaded for an asset, not saved on it yet. */
+export const UploadedPicture = z.object({
+  sha256: z.string(),
+  filename: z.string(),
+  url: z.string(),
+});
+export type UploadedPicture = z.infer<typeof UploadedPicture>;
+
+/** Asks a model whether an asset's words describe its picture. */
+export const CheckWordsBody = z.object({
+  kind: z.enum(['character', 'scene', 'prop']),
+  name: z.string().trim().max(200).default(''),
+  words: z.string().max(10_000),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  project_id: z.string().optional(),
+});
+export type CheckWordsBody = z.infer<typeof CheckWordsBody>;
+export const WordsCheck = z.object({
+  /** What the picture shows that the words leave out or say differently. */
+  differences: z.array(z.object({ picture: z.string(), words: z.string() })),
+  /** The words with those differences put right; the same words when there are none. */
+  suggestion: z.string(),
+});
+export type WordsCheck = z.infer<typeof WordsCheck>;
 
 /** Turns every picture that shares a tag into one asset: one main picture, the rest as views. */
 export const CombineTagBody = z.object({
@@ -113,6 +183,8 @@ export const ProjectAsset = z.object({
   /** Newest version in the library; differs from `version` when the library has moved on. */
   latest_version: z.number().int().positive(),
   url: z.string(),
+  /** A character's voice asset. */
+  voice_id: z.string().nullable().default(null),
 });
 export type ProjectAsset = z.infer<typeof ProjectAsset>;
 
@@ -195,6 +267,8 @@ export const ShotRef = z.object({
   url: z.string(),
   /** The picture is a character's full sheet: every side and the face, in one picture. */
   sheet: z.boolean().optional(),
+  /** For a voice: the character it belongs to, as this project calls them. */
+  voice_of: z.string().optional(),
 });
 export type ShotRef = z.infer<typeof ShotRef>;
 

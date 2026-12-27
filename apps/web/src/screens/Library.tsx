@@ -26,6 +26,9 @@ import {
 } from '../components/ui';
 import { Pic } from '../components/Pic';
 import { Spinner } from '../components/Spinner';
+import { CharacterVoice } from '../components/CharacterVoice';
+import { EditAssetDialog, Versions } from '../components/EditAsset';
+import { WordsCheck, wordsPicture } from '../components/WordsCheck';
 import { useExperimental } from '../components/experimental';
 import { BoardCover, boardState, inWork } from '../components/Storyboard';
 
@@ -320,7 +323,12 @@ export function LibraryScreen() {
                   ) : a.kind === 'music' ? (
                     <MusicIcon />
                   ) : (
-                    <Pic src={a.latest.url} alt="" className="h-full w-full object-cover" />
+                    <Pic
+                      src={a.latest.url}
+                      alt=""
+                      /* A sheet is wide: cropped, it would lose the face and the sides. */
+                      className={`h-full w-full ${a.latest.cover ? 'object-contain' : 'object-cover'}`}
+                    />
                   )}
                 </span>
                 <span className="text-[15px] text-ink">
@@ -419,6 +427,7 @@ function AssetPanel(props: {
   });
   const [words, setWords] = useState<string>();
   const [name, setName] = useState<string>();
+  const [editing, setEditing] = useState(false);
   const a = asset.data;
 
   const save = useMutation({
@@ -447,6 +456,10 @@ function AssetPanel(props: {
       </aside>
     );
   const locked = a.used_by.length > 0;
+  const changed = () => {
+    setWords(undefined);
+    onChanged();
+  };
 
   return (
     <aside
@@ -489,6 +502,11 @@ function AssetPanel(props: {
           {KIND_ONE[a.kind]}, version {a.current_version}
         </span>
       </div>
+      {!isAudio(a.kind) && (
+        <button type="button" className={`${btnQuiet} self-start`} onClick={() => setEditing(true)}>
+          Edit
+        </button>
+      )}
       {a.kind === 'music' && a.notes && (
         <p className="m-0 max-h-48 overflow-y-auto px-1 text-[13px] whitespace-pre-wrap text-muted">
           {a.notes}
@@ -522,6 +540,8 @@ function AssetPanel(props: {
         </div>
       )}
 
+      {a.kind === 'character' && <CharacterVoice a={a} onChanged={onChanged} />}
+
       <TagEditor tags={a.tags} busy={save.isPending} onChange={(tags) => save.mutate({ tags })} />
 
       <label className={label}>
@@ -542,6 +562,21 @@ function AssetPanel(props: {
           }
         />
       </label>
+      {(a.kind === 'character' || a.kind === 'prop' || a.kind === 'scene') && (
+        <WordsCheck
+          kind={a.kind}
+          name={a.name}
+          words={words ?? a.exact_words}
+          sha256={
+            wordsPicture([{ name: a.latest.cover, sha256: a.latest.sha256 }, ...a.latest.views])!
+              .sha256
+          }
+          onUse={(w) => {
+            setWords(w);
+            save.mutate({ exact_words: w });
+          }}
+        />
+      )}
 
       <div className="flex flex-col gap-3">
         <h3 className="m-0 text-[15px] font-semibold">
@@ -565,19 +600,21 @@ function AssetPanel(props: {
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <label className={`${btnQuiet} cursor-pointer`}>
-          Replace file
-          <input
-            type="file"
-            className="sr-only"
-            accept={isAudio(a.kind) ? 'audio/*' : 'image/png,image/jpeg,image/webp,image/gif'}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) replace.mutate(f);
-            }}
-          />
-        </label>
+        {isAudio(a.kind) && (
+          <label className={`${btnQuiet} cursor-pointer`}>
+            Replace file
+            <input
+              type="file"
+              className="sr-only"
+              accept="audio/*"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) replace.mutate(f);
+              }}
+            />
+          </label>
+        )}
         <button
           type="button"
           className={btnQuiet}
@@ -611,8 +648,8 @@ function AssetPanel(props: {
             </Link>
           </div>
           <p className="m-0 text-[13px] text-muted">
-            A redo saves as version {a.current_version + 1}. Projects and finished takes keep the
-            version they use until you switch.
+            A redo saves as version {Math.max(...a.versions.map((v) => v.version)) + 1}. Projects
+            and finished takes keep the version they use until you switch.
           </p>
         </div>
       )}
@@ -625,13 +662,9 @@ function AssetPanel(props: {
           {made.data!.length > 1 && <span>({made.data!.length} builds, newest first)</span>}
         </p>
       )}
-      {a.versions.length > 1 && (
-        <p className="m-0 text-[13px] text-muted">
-          {a.versions.length} versions kept. Projects keep the version they started with until you
-          switch.
-        </p>
-      )}
+      {a.versions.length > 1 && <Versions a={a} onChanged={changed} />}
       <ErrorText error={save.error ?? replace.error ?? pin.error ?? remove.error} />
+      {editing && <EditAssetDialog a={a} onClose={() => setEditing(false)} onSaved={changed} />}
     </aside>
   );
 }

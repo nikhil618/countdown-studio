@@ -447,6 +447,8 @@ export const AssetBuild = z.object({
    * build doesn't have yet (one added to the studio after the build started). Reset fixes it.
    */
   views_changed: z.boolean(),
+  /** Views the character workflow can also make, that the build doesn't have. */
+  more_views: z.array(z.string()).default([]),
   /** A new version starts from the asset's current picture (false: from scratch). */
   edit_from_current: z.boolean(),
   saved_asset_id: z.string().nullable(),
@@ -478,17 +480,22 @@ export const PatchBuildBody = z.object({
 });
 export const AddViewBody = z.object({
   name: z.string().trim().min(1).max(60),
+  /** What the camera shows. Not needed for one of the build's `more_views`. */
   ask: z
     .string()
     .trim()
-    .min(1)
     .max(1000)
+    .default('')
     .describe('What the camera shows, e.g. "a close-up of the face"'),
   note: z.string().max(2000).default(''),
 });
 export const AcceptLookBody = z.object({ job_id: z.string() });
 export const RetryViewBody = z.object({ note: z.string().max(2000).default('') });
-export const SaveBuildBody = z.object({ add_to_project: z.boolean().default(true) });
+export const SaveBuildBody = z.object({
+  add_to_project: z.boolean().default(true),
+  /** The view to use as the cover; the accepted look otherwise. */
+  cover: z.string().max(200).optional(),
+});
 
 // ---------- Conversations ----------
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, inArray, ne, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, ne, or } from 'drizzle-orm';
 import type {
   AssetKind,
   CreateShotsBody,
@@ -79,12 +79,14 @@ export function shotDtos(db: Db, projectId: string): Shot[] {
     .all();
   const frameShape = frameShapeOf(db, projectId);
   const joins = shotJoins(db, rows, codes);
+  const speakers = speakersIn(db, projectId);
   return rows.map((r) =>
     toDto(
       r,
       codes.get(r.id)!,
       frameShape,
       refs.filter((x) => x.ref.shotId === r.id),
+      speakers,
       joins.get(r.id) ?? null,
     ),
   );
@@ -92,9 +94,16 @@ export function shotDtos(db: Db, projectId: string): Shot[] {
 
 type Version = typeof assetVersions.$inferSelect;
 
-/** A character's sheet with every side and the face, when that view was made. */
-const fullSheet = (asset: { kind: string }, version: Pick<Version, 'views'>) =>
-  asset.kind === 'character' ? version.views.find((v) => v.name === FULL_SHEET) : undefined;
+/** A character's sheet with every side and the face, when it has one: its cover or another view. */
+const fullSheet = (
+  asset: { kind: string },
+  version: Pick<Version, 'cover' | 'sha256' | 'views'>,
+) =>
+  asset.kind !== 'character'
+    ? undefined
+    : version.cover === FULL_SHEET
+      ? version
+      : version.views.find((v) => v.name === FULL_SHEET);
 
 /** The one picture a shot sends for an asset: a character's full sheet, or else its look. */
 function shotPicture(asset: { kind: string }, version: Version) {
@@ -113,7 +122,30 @@ type RefRow = {
 export const nameIn = (pin: { names: string[] } | null, asset: { name: string }) =>
   pin?.names[0] ?? asset.name;
 
-const fitPrompt = (r: ShotRow, frameShape: string, refs: RefRow[]) =>
+type Speaker = { voiceId: string; assetId: string; name: string };
+
+/** The project's characters that have a voice. */
+const speakersIn = (db: Db, projectId: string): Speaker[] =>
+  db
+    .select({ asset: assets, pin: projectAssets })
+    .from(projectAssets)
+    .innerJoin(assets, eq(assets.id, projectAssets.assetId))
+    .where(and(eq(projectAssets.projectId, projectId), isNotNull(assets.voiceId)))
+    .orderBy(asc(assets.name))
+    .all()
+    .map(({ asset, pin }) => ({
+      voiceId: asset.voiceId!,
+      assetId: asset.id,
+      name: nameIn(pin, asset),
+    }));
+
+/** Whose voice a file is. When characters share one, the one on the shot comes first. */
+const speakerOf = (voiceId: string, speakers: Speaker[], refs: RefRow[]) => {
+  const all = speakers.filter((s) => s.voiceId === voiceId);
+  return (all.find((s) => refs.some((r) => r.asset.id === s.assetId)) ?? all[0])?.name;
+};
+
+const fitPrompt = (r: ShotRow, frameShape: string, refs: RefRow[], speakers: Speaker[]) =>
   repairPrompt(r.promptSections ?? null, {
     duration_s: r.durationS,
     frame_shape: frameShape,
@@ -122,12 +154,15 @@ const fitPrompt = (r: ShotRow, frameShape: string, refs: RefRow[]) =>
       .map((x) => ({
         name: nameIn(x.pin, x.asset),
         kind: x.asset.kind,
-        exact_words: x.asset.exactWords,
+        exact_words: x.version.exactWords,
         ...(fullSheet(x.asset, x.version) && { sheet: true }),
       })),
     voices: refs
       .filter((x) => x.ref.role === 'voice')
-      .map((x) => ({ name: nameIn(x.pin, x.asset) })),
+      .map((x) => ({
+        name: nameIn(x.pin, x.asset),
+        of: speakerOf(x.asset.id, speakers, refs),
+      })),
   });
 
 /** What was put right in a shot's saved prompt to make it fit, for the issue log. */
@@ -151,7 +186,7 @@ export function promptRepairs(db: Db, id: string): PromptRepair[] {
     .where(eq(shotRefs.shotId, id))
     .orderBy(asc(shotRefs.position))
     .all();
-  return fitPrompt(r, frameShapeOf(db, r.projectId), refs).repairs;
+  return fitPrompt(r, frameShapeOf(db, r.projectId), refs, speakersIn(db, r.projectId)).repairs;
 }
 
 const frameShapeOf = (db: Db, projectId: string) =>
@@ -163,6 +198,7 @@ function toDto(
   code: string,
   frameShape: string,
   refs: RefRow[],
+  speakers: Speaker[],
   join: ShotJoin | null,
 ): Shot {
   return {
@@ -176,17 +212,21 @@ function toDto(
     duration_s: r.durationS,
     status: r.status as ShotStatus,
     // Saved prompts are fitted to the shot and the library as they are now.
-    prompt_sections: fitPrompt(r, frameShape, refs).sections,
+    prompt_sections: fitPrompt(r, frameShape, refs, speakers).sections,
     staging: r.staging ?? null,
     card: r.card ?? null,
-    refs: refs.map((x) => ({
-      asset_id: x.asset.id,
-      role: x.ref.role as 'picture' | 'voice',
-      name: nameIn(x.pin, x.asset),
-      kind: x.asset.kind as AssetKind,
-      version: x.version.version,
-      ...shotPicture(x.asset, x.version),
-    })),
+    refs: refs.map((x) => {
+      const of = x.ref.role === 'voice' && speakerOf(x.asset.id, speakers, refs);
+      return {
+        asset_id: x.asset.id,
+        role: x.ref.role as 'picture' | 'voice',
+        name: nameIn(x.pin, x.asset),
+        kind: x.asset.kind as AssetKind,
+        version: x.version.version,
+        ...shotPicture(x.asset, x.version),
+        ...(of && { voice_of: of }),
+      };
+    }),
     cut_job_id: r.cutJobId ?? null,
     join,
     hold_look: r.holdLook,

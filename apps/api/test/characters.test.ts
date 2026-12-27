@@ -183,6 +183,11 @@ describe('built-in picture workflows', () => {
     expect(lookGraph['5']!.inputs).toMatchObject({ width: 3552, height: 4736 });
     expect(lookGraph['7']!.inputs).toMatchObject({ steps: 6, cfg: 1 });
 
+    // The full sheet is lined up by itself; ask for the workflow's other views too.
+    expect(b.views.map((v) => v.name)).toEqual(['Full sheet']);
+    for (const name of ['Turnaround', 'Bust', 'Face'])
+      await inject('POST', `/api/asset-builds/${b.id}/views`, { name });
+
     // Accepting a look makes one job per view; each runs only its own pass of the sheet.
     const pick = b.rounds[0]!.options[2]!.job_id;
     b = AssetBuild.parse(

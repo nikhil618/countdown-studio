@@ -155,7 +155,7 @@ export async function buildApp(
         pods: podCounts(db),
       }));
       await api.register(projectRoutes, { db });
-      await api.register(libraryRoutes, { db, blobs });
+      await api.register(libraryRoutes, { db, blobs, llm });
       await api.register(importRoutes, { db, blobs, previews, llm });
       await api.register(fileRoutes, { db, blobs, previews });
       await api.register(renderRoutes, { db, dispatcher, events });

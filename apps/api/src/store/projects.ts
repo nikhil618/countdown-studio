@@ -24,7 +24,7 @@ import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { sceneCardsOf } from './cards.js';
 import { partsOf } from './codes.js';
-import { fileUrl } from './library.js';
+import { bringVoices, fileUrl } from './library.js';
 import { nameIn, shotDtos } from './shots.js';
 
 type ProjectRow = typeof projects.$inferSelect;
@@ -101,6 +101,7 @@ export function projectAssetList(db: Db, projectId: string): ProjectAsset[] {
       version: r.pin.version,
       latest_version: r.asset.currentVersion,
       url: fileUrl(r.version.sha256),
+      voice_id: r.asset.voiceId,
     }));
 }
 
@@ -138,6 +139,7 @@ export function createProject(
       tx.insert(projectAssets)
         .values(found.map((a) => ({ projectId: id, assetId: a.id, version: a.currentVersion })))
         .run();
+      bringVoices(tx as unknown as Db, ids);
     }
   });
   return getProject(db, id);
@@ -239,6 +241,7 @@ export function pinAsset(
       set: { version: v, names },
     })
     .run();
+  if (!pin) bringVoices(db, [assetId]);
   touch(db, projectId);
   return projectAssetList(db, projectId);
 }

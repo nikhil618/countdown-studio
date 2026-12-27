@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import {
   checkPrompt,
   wrongPlaces,
@@ -8,7 +8,7 @@ import {
 } from '@studio/shared';
 import { heldSeconds } from './joins.js';
 import type { Db } from '../db/index.js';
-import { assets, projects } from '../db/schema.js';
+import { assetVersions, projectAssets, projects } from '../db/schema.js';
 
 /** What the prompt guide needs to know about a shot: its length, frame shape and refs in load order. */
 export function guideShot(db: Db, shot: Shot): GuideShot {
@@ -21,9 +21,18 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
   const words = new Map(
     ids.length
       ? db
-          .select({ id: assets.id, words: assets.exactWords })
-          .from(assets)
-          .where(inArray(assets.id, ids))
+          .select({ id: assetVersions.assetId, words: assetVersions.exactWords })
+          .from(projectAssets)
+          .innerJoin(
+            assetVersions,
+            and(
+              eq(assetVersions.assetId, projectAssets.assetId),
+              eq(assetVersions.version, projectAssets.version),
+            ),
+          )
+          .where(
+            and(eq(projectAssets.projectId, shot.project_id), inArray(projectAssets.assetId, ids)),
+          )
           .all()
           .map((a) => [a.id, a.words])
       : [],
@@ -39,7 +48,9 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
         exact_words: words.get(r.asset_id) ?? '',
         ...(r.sheet && { sheet: true }),
       })),
-    voices: shot.refs.filter((r) => r.role === 'voice').map((r) => ({ name: r.name })),
+    voices: shot.refs
+      .filter((r) => r.role === 'voice')
+      .map((r) => ({ name: r.name, of: r.voice_of })),
     held: heldSeconds(db, shot),
     ...(shot.card && { carded: true }),
   };

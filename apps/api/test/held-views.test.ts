@@ -1,7 +1,4 @@
-import os from 'node:os';
 import path from 'node:path';
-import { mkdtemp } from 'node:fs/promises';
-import Database from 'better-sqlite3';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -71,7 +68,8 @@ const looksLlm = (prompt: string) =>
     };
   });
 
-async function startCharacter(name = 'Kai') {
+/** A character with looks on the way. `all` also asks for every view beside the full sheet. */
+async function startCharacter(name = 'Kai', all = true) {
   const pid = ProjectDetail.parse(
     (await inject('POST', '/api/projects', { name: 'Countdown' })).json(),
   ).project.id;
@@ -81,6 +79,9 @@ async function startCharacter(name = 'Kai') {
     ).json(),
   );
   await inject('POST', `/api/asset-builds/${b.id}/messages`, { text: `${name}, hood up` });
+  if (all)
+    for (const view of ['Turnaround', 'Bust', 'Face'])
+      await inject('POST', `/api/asset-builds/${b.id}/views`, { name: view });
   return { pid, id: b.id };
 }
 
@@ -228,7 +229,7 @@ describe('views on hold until a look is approved', () => {
         })
       ).json(),
     );
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face', 'Full sheet']);
+    expect(b.views.map((v) => v.name)).toEqual(['Full sheet']);
     expect(b.views[0]!.status).toBe('waiting');
 
     // A held view dropped from the Queue comes back when you add a note to it.
@@ -237,19 +238,19 @@ describe('views on hold until a look is approved', () => {
     b = AssetBuild.parse(
       (await inject('PATCH', `/api/asset-builds/${id}`, { hold_views: true })).json(),
     );
-    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held', 'held']);
+    expect(b.views.map((v) => v.status)).toEqual(['held']);
     const cancel = await inject('POST', `/api/jobs/${b.views[0]!.job_id}/cancel`);
     expect(cancel.statusCode).toBe(200);
     b = await getBuild(id);
-    expect(b.views.map((v) => v.status)).toEqual(['failed', 'held', 'held', 'held']);
+    expect(b.views.map((v) => v.status)).toEqual(['failed']);
     b = AssetBuild.parse(
       (
-        await inject('POST', `/api/asset-builds/${id}/views/Turnaround/retry`, {
+        await inject('POST', `/api/asset-builds/${id}/views/Full%20sheet/retry`, {
           note: 'Arms down',
         })
       ).json(),
     );
-    expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held', 'held']);
+    expect(b.views.map((v) => v.status)).toEqual(['held']);
   });
 
   it('the builder can line up an extra view before a look is approved', async () => {
@@ -327,13 +328,14 @@ describe('redo a saved asset', () => {
       await inject('POST', `/api/asset-builds/${b.id}/messages`, { text: 'Hood down' });
       await settleAll();
       b = await getBuild(b.id);
-      expect(b.views.map((v) => v.status)).toEqual(['held', 'held', 'held', 'held']);
+      expect(b.views.map((v) => [v.name, v.status])).toEqual([['Full sheet', 'held']]);
       await inject('POST', `/api/asset-builds/${b.id}/look`, {
         job_id: b.rounds[0]!.options[0]!.job_id,
       });
       await settleAll();
       // From the current picture, the sheet also gets it as the face reference; from scratch, not.
       const sheet = pod!.prompts.at(-1)!.graph;
+      expect(sheet['39']).toBeDefined();
       if (fromCurrent) expect(sheet['8']).toBeDefined();
       else expect(sheet['8']).toBeUndefined();
       await inject('POST', `/api/asset-builds/${b.id}/views/all/accept`);
@@ -393,31 +395,23 @@ describe('back to the standard views', () => {
     const before = new Set(b.views.map((v) => v.job_id));
     b = await post(`/api/asset-builds/${id}/views/reset`);
     expect(b.views.map((v) => [v.name, v.status, v.note, v.extra])).toEqual([
-      ['Turnaround', 'held', '', false],
-      ['Bust', 'held', '', false],
-      ['Face', 'held', '', false],
       ['Full sheet', 'held', '', false],
     ]);
     expect(b.views.some((v) => before.has(v.job_id))).toBe(false);
-    expect((await counts()).held).toBe(4);
+    expect((await counts()).held).toBe(1);
 
-    // The next look makes just the standard views, without the old note.
+    // The next look makes just the full sheet, without the old note.
     const n = pod!.prompts.length;
     await post(`/api/asset-builds/${id}/look`, { job_id: b.rounds[0]!.options[1]!.job_id });
     await settleAll();
     const sent = pod!.prompts.slice(n).map((p) => JSON.stringify(p.graph));
-    expect(sent).toHaveLength(4);
+    expect(sent).toHaveLength(1);
     expect(sent.some((g) => g.includes('Less smile'))).toBe(false);
 
     // With a look approved, a reset makes the standard views again from it.
     await post(`/api/asset-builds/${id}/views`, { name: 'Hands', ask: 'both hands' });
     b = await post(`/api/asset-builds/${id}/views/reset`);
-    expect(b.views.map((v) => [v.name, v.status])).toEqual([
-      ['Turnaround', 'waiting'],
-      ['Bust', 'waiting'],
-      ['Face', 'waiting'],
-      ['Full sheet', 'waiting'],
-    ]);
+    expect(b.views.map((v) => [v.name, v.status])).toEqual([['Full sheet', 'waiting']]);
   });
 });
 
@@ -478,36 +472,60 @@ describe('retaking one sheet view', () => {
   });
 });
 
-describe('a build made before a standard view was added', () => {
-  it('shows its views as changed, and a reset adds the missing view', async () => {
+describe('a character gets its full sheet', () => {
+  it('offers the other views as extras, and a reset goes back to the sheet', async () => {
     const fake = looksLlm('A teenage boy in a grey hoodie');
-    const dataDir = await mkdtemp(path.join(os.tmpdir(), 'studio-'));
-    app = await makeApp(
-      { BUILTIN_WORKFLOWS_DIR: BUILTINS, DATA_DIR: dataDir },
-      { llm: () => fake.client },
-    );
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
     await addPod();
-    const { id } = await startCharacter();
+    const { id } = await startCharacter('Kai', false);
     await settleAll();
     const post = async (url: string, body?: unknown) =>
       AssetBuild.parse((await inject('POST', url, body)).json());
     const first = (await getBuild(id)).rounds[0]!.options[0]!.job_id;
     let b = await post(`/api/asset-builds/${id}/look`, { job_id: first });
+    expect(b.views.map((v) => v.name)).toEqual(['Full sheet']);
     expect(b.views_changed).toBe(false);
-    // Stand in for an older build: drop Face from its stored views.
-    const sqlite = new Database(path.join(dataDir, 'studio.db'));
-    const row = sqlite.prepare('SELECT views FROM asset_builds WHERE id = ?').get(id) as {
-      views: string;
-    };
-    const views = (JSON.parse(row.views) as { name: string }[]).filter((v) => v.name !== 'Face');
-    sqlite.prepare('UPDATE asset_builds SET views = ? WHERE id = ?').run(JSON.stringify(views), id);
-    sqlite.close();
-    b = await getBuild(id);
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Full sheet']);
+    expect(b.more_views).toEqual(['Turnaround', 'Bust', 'Face']);
+
+    // One the workflow makes needs no camera words, and isn't an extra of your own.
+    b = await post(`/api/asset-builds/${id}/views`, { name: 'bust' });
+    expect(b.views.map((v) => [v.name, v.extra])).toEqual([
+      ['Bust', false],
+      ['Full sheet', false],
+    ]);
+    expect(b.more_views).toEqual(['Turnaround', 'Face']);
     expect(b.views_changed).toBe(true);
+    // Any other view does.
+    const vague = await inject('POST', `/api/asset-builds/${id}/views`, { name: 'Hands' });
+    expect(vague.statusCode).toBe(400);
     b = await post(`/api/asset-builds/${id}/views/reset`);
-    expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Face', 'Full sheet']);
+    expect(b.views.map((v) => v.name)).toEqual(['Full sheet']);
     expect(b.views_changed).toBe(false);
+  });
+
+  it('can put a view that was corrected on the cover when it saves', async () => {
+    const fake = looksLlm('A teenage boy in a grey hoodie');
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+    await addPod();
+    const { pid, id } = await startCharacter('Kai', false);
+    await settleAll();
+    const first = (await getBuild(id)).rounds[0]!.options[0]!;
+    await inject('POST', `/api/asset-builds/${id}/look`, { job_id: first.job_id });
+    await settleAll();
+    await inject('POST', `/api/asset-builds/${id}/views/Full%20sheet/retry`, { note: 'Add boots' });
+    await settleAll();
+    const b = AssetBuild.parse(
+      (await inject('POST', `/api/asset-builds/${id}/views/all/accept`)).json(),
+    );
+    const save = (cover: string) =>
+      inject('POST', `/api/asset-builds/${id}/save`, { add_to_project: true, cover });
+    expect((await save('Side')).statusCode).toBe(404);
+    const { latest } = AssetDetail.parse((await save('Full sheet')).json().asset);
+    expect(latest).toMatchObject({ cover: 'Full sheet', url: b.views[0]!.url });
+    // The accepted look stays as one of the other pictures.
+    expect(latest.views.map((v) => [v.name, v.url])).toEqual([['Look', first.url]]);
+    const project = ProjectDetail.parse((await inject('GET', `/api/projects/${pid}`)).json());
+    expect(project.assets[0]!.url).toBe(b.views[0]!.url);
   });
 });
 
@@ -547,7 +565,7 @@ describe('the Full sheet view', () => {
     const fake = looksLlm('A teenage boy in a grey hoodie');
     app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
     await addPod();
-    const { id } = await startCharacter();
+    const { id } = await startCharacter('Kai', false);
     await settleAll();
     let b = await getBuild(id);
     expect(b.views.map((v) => v.name)).toContain('Full sheet');

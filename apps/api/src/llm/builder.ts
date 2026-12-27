@@ -1,8 +1,13 @@
+import { createReadStream } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   BUILD_VIEWS,
   FULL_SHEET,
+  LOOK_NAME,
   type AssetBuild,
   type Attachment,
   type BuildKind,
@@ -11,6 +16,7 @@ import {
 import type { Db } from '../db/index.js';
 import {
   assetBuilds,
+  assets,
   assetVersions,
   blobs,
   jobs,
@@ -20,11 +26,20 @@ import {
 } from '../db/schema.js';
 import { modelFiles, type ComfyGraph } from '../comfy/graph.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
+import { attachmentStore } from '../lib/attachments.js';
 import { newId } from '../lib/ids.js';
+import { ffmpeg } from '../render/ffmpeg.js';
 import { finishJob, queueImageJob } from '../store/jobs.js';
 import { waitingReasons } from '../store/jobmeta.js';
 import { jobPicture, pickOutput } from '../store/pictures.js';
-import { addVersion, getAsset, importAsset, patchAsset } from '../store/library.js';
+import {
+  addVersion,
+  bringVoices,
+  ensureBlob,
+  getAsset,
+  importAsset,
+  patchAsset,
+} from '../store/library.js';
 import { systemPrompt } from '../store/prompts.js';
 import { globalDefaults, loadWorkflow, projectDefaults } from '../store/workflows.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
@@ -105,6 +120,7 @@ export function buildDto(db: Db, r: Row): AssetBuild {
     })),
     hold_views: r.holdViews,
     views_changed: viewsChanged(db, r),
+    more_views: moreViews(db, r),
     edit_from_current: r.editFromCurrent,
     saved_asset_id: r.savedAssetId,
     running: busy.has(r.id),
@@ -250,6 +266,15 @@ const SHEET_VIEWS = [
   { name: FULL_SHEET, output: 'full_sheet' },
 ];
 
+/** The character workflow's own views first, always in the same order, then the extras. */
+const inSheetOrder = (views: ViewRow[]) => {
+  const at = (v: ViewRow) => {
+    const i = SHEET_VIEWS.findIndex((x) => x.output === v.output);
+    return i < 0 ? SHEET_VIEWS.length : i;
+  };
+  return [...views].sort((a, b) => at(a) - at(b));
+};
+
 /** Can this character views workflow make that output? Older and custom ones make fewer. */
 const sheetMakes = (db: Db, workflowId: string, output: string) =>
   loadWorkflow(db, workflowId).mapping.outputs.some((o) => o.name === output);
@@ -267,11 +292,69 @@ function outputRef(db: Db, jobId: string, name: string, output?: string) {
   };
 }
 
+/** How much of a cover that shows several figures, from its left edge, is the front one. */
+const FRONT_SHARE: Record<string, number> = { [FULL_SHEET]: 0.23, Turnaround: 1 / 3 };
+
+const currentVersion = (db: Db, assetId: string) =>
+  db
+    .select({ v: assetVersions, mime: blobs.mime })
+    .from(assetVersions)
+    .innerJoin(
+      assets,
+      and(eq(assets.id, assetVersions.assetId), eq(assets.currentVersion, assetVersions.version)),
+    )
+    .innerJoin(blobs, eq(blobs.sha256, assetVersions.sha256))
+    .where(eq(assets.id, assetId))
+    .get();
+
 /** The asset being edited, as the starting picture for new options. */
 function editRef(db: Db, r: Row) {
   if (!r.editAssetId || !r.editFromCurrent) return [];
-  const a = getAsset(db, r.editAssetId);
-  return [{ sha256: a.latest.sha256, filename: a.latest.filename, mime: a.latest.mime }];
+  const cur = currentVersion(db, r.editAssetId);
+  if (!cur) return [];
+  const { sha256, frontSha256, filename } = cur.v;
+  if (frontSha256) return [{ sha256: frontSha256, filename: 'front.png', mime: 'image/png' }];
+  return [{ sha256, filename, mime: cur.mime }];
+}
+
+/**
+ * Cuts the front figure out of the picture a redo starts from, when that is a sheet of several.
+ * Given the whole sheet, the picture model tends to draw another sheet.
+ */
+async function cutFront(db: Db, r: Row) {
+  const cur = r.editAssetId && r.editFromCurrent && currentVersion(db, r.editAssetId);
+  const share = cur && FRONT_SHARE[cur.v.cover];
+  const store = attachmentStore();
+  if (!cur || !share || !store || cur.v.frontSha256) return;
+  const dir = await mkdtemp(path.join(tmpdir(), 'studio-front-'));
+  try {
+    const to = path.join(dir, 'front.png');
+    await ffmpeg(
+      [
+        '-y',
+        '-i',
+        store.pathOf(cur.v.sha256),
+        '-vf',
+        `crop=iw*${share}:ih:0:0`,
+        '-frames:v',
+        '1',
+        to,
+      ],
+      { timeoutMs: 60_000 },
+    );
+    const { sha256, bytes } = await store.put(createReadStream(to));
+    ensureBlob(db, { sha256, bytes, mime: 'image/png', filename: 'front.png' });
+    db.update(assetVersions)
+      .set({ frontSha256: sha256 })
+      .where(
+        and(eq(assetVersions.assetId, cur.v.assetId), eq(assetVersions.version, cur.v.version)),
+      )
+      .run();
+  } catch {
+    // A picture ffmpeg can't read: the redo starts from it whole.
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 function makeLooks(
@@ -411,19 +494,34 @@ function viewsChanged(db: Db, r: Row): boolean {
   if (!r.views.length || r.savedAssetId) return false;
   if (r.views.some((v) => v.ask || v.note)) return true;
   const want = standardViews(db, r).map((v) => v.name.toLowerCase());
-  const have = new Set(r.views.map((v) => v.name.toLowerCase()));
-  return want.some((n) => !have.has(n));
+  const have = r.views.map((v) => v.name.toLowerCase());
+  return have.length !== want.length || want.some((n) => !have.includes(n));
 }
 
-/** The standard views of a build: a sheet's, else one per BUILD_VIEWS entry. No jobs yet. */
-function standardViews(db: Db, r: Row): ViewRow[] {
+/** The views the character workflow can make. */
+function sheetViews(db: Db, r: Row) {
   const sheet = sheetWorkflowFor(db, r);
-  return sheet
-    ? SHEET_VIEWS.filter((v) => sheetMakes(db, sheet, v.output)).map((v) => ({
-        ...v,
-        job_id: '',
-        accepted: false,
-      }))
+  return sheet ? SHEET_VIEWS.filter((v) => sheetMakes(db, sheet, v.output)) : [];
+}
+
+/** Views to offer as extras: the workflow makes them, and the build doesn't have them. */
+function moreViews(db: Db, r: Row): string[] {
+  if (r.savedAssetId) return [];
+  return sheetViews(db, r)
+    .map((v) => v.name)
+    .filter((n) => !r.views.some((v) => v.name === n));
+}
+
+/**
+ * The standard views of a build, with no jobs yet. A character gets only its full sheet, the one
+ * picture shots send; a workflow that can't make one gives the sheets it has. Everything else has
+ * one per BUILD_VIEWS entry.
+ */
+function standardViews(db: Db, r: Row): ViewRow[] {
+  const all = sheetViews(db, r);
+  const full = all.filter((v) => v.name === FULL_SHEET);
+  return sheetWorkflowFor(db, r)
+    ? (full.length ? full : all).map((v) => ({ ...v, job_id: '', accepted: false }))
     : BUILD_VIEWS[r.kind as BuildKind].map((v) => ({
         name: v.name,
         job_id: '',
@@ -476,9 +574,8 @@ function startViews(db: Db, r: Row, look: ReturnType<typeof outputRef>, prompt: 
   const kind = r.kind as BuildKind;
   const sheet = sheetWorkflowFor(db, r);
   // A view lined up for a workflow that made it is dropped when the one chosen now can't.
-  const views = (
-    r.views.some((v) => !v.ask) ? r.views : [...standardViews(db, r), ...r.views]
-  ).filter((v) => !v.output || !sheet || sheetMakes(db, sheet, v.output));
+  const kept = r.views.filter((v) => !v.output || !sheet || sheetMakes(db, sheet, v.output));
+  const views = kept.some((v) => !v.ask) ? kept : [...standardViews(db, r), ...kept];
   const specs = BUILD_VIEWS[kind];
   const standard = views.filter((v) => !v.ask && !v.output);
   let wf: ReturnType<typeof viewWorkflowFor> | undefined;
@@ -640,7 +737,7 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
 export function addView(
   deps: BuilderDeps,
   id: string,
-  b: { name: string; ask: string; note?: string },
+  b: { name: string; ask?: string; note?: string },
 ) {
   const r0 = row(deps.db, id);
   if (r0.savedAssetId)
@@ -660,19 +757,48 @@ export function addView(
     }
   }
   const r = row(deps.db, id);
-  const wf = viewWorkflowFor(deps.db, r);
   const note = b.note ?? '';
+  const known = sheetViews(deps.db, r).find((v) => v.name.toLowerCase() === name.toLowerCase());
+  if (known) {
+    // One the character workflow makes itself.
+    if (!r.views.some((v) => v.name === known.name)) {
+      const wf = sheetWorkflowFor(deps.db, r)!;
+      const job_id = r.look
+        ? sheetJob(
+            deps.db,
+            r,
+            wf,
+            known.output,
+            r.look.prompt,
+            outputRef(deps.db, r.look.job_id, 'look'),
+            note,
+          )
+        : heldJob(deps.db, r, wf);
+      update(deps.db, id, {
+        views: inSheetOrder([
+          ...r.views,
+          { ...known, job_id, accepted: false, ...(note && { note }) },
+        ]),
+      });
+      deps.kick();
+    }
+    return getBuild(deps.db, id);
+  }
+  const ask = b.ask?.trim();
+  if (!ask)
+    throw badRequest({ code: 'NO_ASK', message: 'Say what the camera shows in this view.' });
+  const wf = viewWorkflowFor(deps.db, r);
   const job = r.look
     ? queueImageJob(deps.db, {
         workflowId: wf.id,
         kind: 'asset_view',
         projectId: r.projectId,
-        prompt: viewPrompt(r.kind as BuildKind, r.look.prompt, { ask: b.ask }, wf.style, note),
+        prompt: viewPrompt(r.kind as BuildKind, r.look.prompt, { ask }, wf.style, note),
         pictures: [outputRef(deps.db, r.look.job_id, 'look')],
       })
     : heldJob(deps.db, r, wf.id);
   update(deps.db, id, {
-    views: [...r.views, { name, job_id: job, accepted: false, ask: b.ask, ...(note && { note }) }],
+    views: [...r.views, { name, job_id: job, accepted: false, ask, ...(note && { note }) }],
   });
   deps.kick();
   return getBuild(deps.db, id);
@@ -740,8 +866,11 @@ export function acceptViews(db: Db, id: string, names: string[] | 'all') {
   return getBuild(db, id);
 }
 
-/** Saves the look and its views to the library: a new asset, or a new version of the one edited. */
-export function saveBuild(db: Db, id: string, addToProject: boolean) {
+/**
+ * Saves the look and its views to the library: a new asset, or a new version of the one edited.
+ * `coverView` puts a view on the cover instead, when it was corrected after the look was accepted.
+ */
+export function saveBuild(db: Db, id: string, addToProject: boolean, coverView?: string) {
   const r = row(db, id);
   const dto = buildDto(db, r);
   const missing = [
@@ -753,16 +882,27 @@ export function saveBuild(db: Db, id: string, addToProject: boolean) {
     throw conflict({ code: 'BUILD_NOT_READY', message: `First ${missing.join(', ')}.` });
   }
   const look = outputRef(db, r.look!.job_id, r.name.trim());
-  const blob = db.select().from(blobs).where(eq(blobs.sha256, look.sha256)).get()!;
-  const file = { ...look, bytes: blob.bytes };
-  const views = r.views.map((v) => ({
+  const pictures = r.views.map((v) => ({
     name: v.name,
-    sha256: outputRef(db, v.job_id, v.name, v.output).sha256,
+    ...outputRef(db, v.job_id, v.name, v.output),
   }));
+  const chosen = pictures.find((v) => v.name === coverView);
+  if (coverView && !chosen) throw notFound('View');
+  const main = chosen ?? look;
+  const blob = db.select().from(blobs).where(eq(blobs.sha256, main.sha256)).get()!;
+  const file = { sha256: main.sha256, filename: look.filename, mime: main.mime, bytes: blob.bytes };
+  const parts = {
+    cover: chosen?.name ?? '',
+    exactWords: r.exactWords,
+    views: [
+      ...(chosen ? [{ name: LOOK_NAME, sha256: look.sha256 }] : []),
+      ...pictures.filter((v) => v !== chosen).map(({ name, sha256 }) => ({ name, sha256 })),
+    ],
+  };
   let assetId: string;
   let version: number;
   if (r.editAssetId) {
-    const res = addVersion(db, r.editAssetId, r.kind, file);
+    const res = addVersion(db, r.editAssetId, r.kind, file, parts);
     assetId = res.asset.id;
     version = res.asset.current_version;
   } else {
@@ -777,12 +917,11 @@ export function saveBuild(db: Db, id: string, addToProject: boolean) {
     version = res.asset.current_version;
   }
   db.update(assetVersions)
-    .set({ views })
+    .set(parts)
     .where(and(eq(assetVersions.assetId, assetId), eq(assetVersions.version, version)))
     .run();
   patchAsset(db, assetId, r.kind, {
     name: r.name.trim(),
-    exact_words: r.exactWords,
     ...(r.look?.description && { notes: r.look.description }),
   });
   if (addToProject && r.projectId && r.editAssetId) {
@@ -790,6 +929,7 @@ export function saveBuild(db: Db, id: string, addToProject: boolean) {
       .values({ projectId: r.projectId, assetId, version })
       .onConflictDoNothing()
       .run();
+    bringVoices(db, [assetId]);
   }
   update(db, id, { savedAssetId: assetId });
   return { build: getBuild(db, id), asset: getAsset(db, assetId) };
@@ -879,7 +1019,7 @@ const TOOLS: ToolParam[] = [
   {
     name: 'add_view',
     description:
-      'Adds an extra reference view beyond the standard ones. Before a look is accepted it waits on hold and is made with the others once the filmmaker accepts one.',
+      'Adds an extra reference view beyond the standard ones. Shots only ever send a character’s full sheet, so add one only when the filmmaker asks. For a person or creature, Turnaround, Bust and Face are ready-made names. Before a look is accepted it waits on hold and is made with the others once the filmmaker accepts one.',
     input_schema: toolSchema(AddView),
   },
 ];
@@ -930,6 +1070,7 @@ export async function builderMessage(
     throw conflict({ code: 'BUILD_BUSY', message: 'Still answering the last message.' });
   busy.add(id);
   try {
+    await cutFront(db, r0);
     const kind = r0.kind as BuildKind;
     const views = buildDto(db, r0).views.map(
       (v) => `${v.name} ${v.accepted ? 'accepted' : v.status === 'held' ? 'on hold' : v.status}`,

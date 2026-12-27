@@ -1,6 +1,14 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { AssetKind, CombineTagBody, PatchAssetBody, Tag } from '@studio/shared';
+import {
+  AssetKind,
+  CheckWordsBody,
+  CombineTagBody,
+  EditAssetBody,
+  PatchAssetBody,
+  Tag,
+  UseVersionBody,
+} from '@studio/shared';
 import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { badRequest, HttpError, parse } from '../lib/http.js';
@@ -8,13 +16,19 @@ import {
   addVersion,
   combineTag,
   deleteAsset,
+  editAsset,
+  ensureBlob,
+  fileUrl,
   getAsset,
   importAsset,
   listAssets,
   listTags,
   patchAsset,
+  useVersion,
   type StoredFile,
 } from '../store/library.js';
+import type { ClientFactory } from '../llm/settings.js';
+import { checkWords } from '../llm/words.js';
 
 const IMAGE = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 const AUDIO = [
@@ -74,8 +88,11 @@ async function readUpload(
   return { fields, file };
 }
 
-export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; blobs: BlobStore }) {
-  const { db, blobs } = opts;
+export async function libraryRoutes(
+  app: FastifyInstance,
+  opts: { db: Db; blobs: BlobStore; llm: ClientFactory },
+) {
+  const { db, blobs, llm } = opts;
 
   app.get('/library', async (req) => {
     const q = parse(
@@ -114,6 +131,18 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; blobs:
     return reply.status(result.deduplicated ? 200 : 201).send(result);
   });
 
+  /** Stores a picture for an edit. It is on no asset until the edit is saved. */
+  app.post('/library/pictures', async (req, reply) => {
+    const { file } = await readUpload(req, blobs, () => 'character');
+    ensureBlob(db, file);
+    const { sha256, filename } = file;
+    return reply.status(201).send({ sha256, filename, url: fileUrl(sha256) });
+  });
+  /** Compares an asset's words with its picture. Changes nothing. */
+  app.post('/library/check-words', async (req) =>
+    checkWords(db, llm, parse(CheckWordsBody, req.body)),
+  );
+
   app.get('/library/tags', async () => listTags(db));
   app.post('/library/combine', async (req, reply) =>
     reply.status(201).send(combineTag(db, parse(CombineTagBody, req.body))),
@@ -127,6 +156,15 @@ export async function libraryRoutes(app: FastifyInstance, opts: { db: Db; blobs:
   app.patch('/library/:kind/:id', async (req) => {
     const p = parse(KindParam, req.params);
     return patchAsset(db, p.id, p.kind, parse(PatchAssetBody, req.body));
+  });
+
+  app.post('/library/:kind/:id/edit', async (req) => {
+    const p = parse(KindParam, req.params);
+    return editAsset(db, p.id, p.kind, parse(EditAssetBody, req.body));
+  });
+  app.post('/library/:kind/:id/current', async (req) => {
+    const p = parse(KindParam, req.params);
+    return useVersion(db, p.id, p.kind, parse(UseVersionBody, req.body));
   });
 
   app.delete('/library/:kind/:id', async (req, reply) => {

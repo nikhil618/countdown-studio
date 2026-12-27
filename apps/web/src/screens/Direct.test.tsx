@@ -423,6 +423,27 @@ describe('Direct screen', () => {
     expect(screen.queryByRole('link', { name: 'Make a storyboard first' })).toBeNull();
   });
 
+  it('offers a character’s own voice in one press', async () => {
+    const june = { asset_id: 'ast_j', kind: 'character', name: 'June', url: '/x' };
+    const voice = { asset_id: 'ast_v', kind: 'voice', name: 'VOICE_june', url: '/v' };
+    const known = { also: [], version: 1, latest_version: 1 };
+    mount(history, undefined, {
+      ...detail,
+      shots: [{ ...shot, refs: [{ ...june, role: 'picture', version: 1 }] }],
+      assets: [
+        { ...june, ...known, voice_id: 'ast_v' },
+        { ...voice, ...known },
+      ],
+    } as unknown as typeof detail);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add the voice of June' }));
+    await waitFor(() =>
+      expect(body().refs).toEqual([
+        { asset_id: 'ast_j', role: 'picture' },
+        { asset_id: 'ast_v', role: 'voice' },
+      ]),
+    );
+  });
+
   it('leaves storyboards and blockouts out until they are switched on', async () => {
     const kai = { asset_id: 'ast_k', kind: 'character', name: 'Kai', role: 'picture', url: '/x' };
     const ready = {
