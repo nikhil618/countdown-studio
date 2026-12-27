@@ -26,6 +26,7 @@ import {
 } from '../components/ui';
 import { Pic } from '../components/Pic';
 import { Spinner } from '../components/Spinner';
+import { useExperimental } from '../components/experimental';
 import { BoardCover, boardState, inWork } from '../components/Storyboard';
 
 const isAudio = (k: AssetKind) => k === 'voice' || k === 'music';
@@ -51,6 +52,7 @@ export function LibraryScreen() {
   const [importTag, setImportTag] = useState('');
   const [tag, setTag] = useState<string | undefined>();
   const [makingMusic, setMakingMusic] = useState(false);
+  const experimental = useExperimental();
   const navigate = useNavigate();
   // In the address, so the way back from a storyboard lands on the list it came from.
   const onBoards = useSearch({ strict: false }).show === 'storyboards';
@@ -204,9 +206,11 @@ export function LibraryScreen() {
                 {KIND_LABEL[k]} <span className="text-muted">{counts(k)}</span>
               </Chip>
             ))}
-            <Chip on={onBoards} onClick={() => showKind(undefined, true)}>
-              Storyboards <span className="text-muted">{boards.data?.length ?? 0}</span>
-            </Chip>
+            {(experimental || onBoards) && (
+              <Chip on={onBoards} onClick={() => showKind(undefined, true)}>
+                Storyboards <span className="text-muted">{boards.data?.length ?? 0}</span>
+              </Chip>
+            )}
           </div>
           {project.data && (
             <label className="flex items-center gap-2 text-sm">

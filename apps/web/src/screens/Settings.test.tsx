@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { makeRouter } from '../router';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const health = {
   ok: true,
@@ -190,6 +193,30 @@ describe('Workflows screen', () => {
     expect(prompt).toHaveDisplayValue('Positive, text');
     expect(screen.getByText('Everything is connected.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Default for shot video' })).toBeDisabled();
+  });
+
+  it('switches storyboards and blockouts on', async () => {
+    const llm = {
+      ...{ provider: 'anthropic', model: 'claude-opus-5-5', small_model: 'same', debug: false },
+      ...{ key_env: 'ANTHROPIC_API_KEY', effort: 'high', max_steps: 12, key_set: true },
+    };
+    let on = false;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT')
+        on = (JSON.parse(init.body as string) as { experimental: boolean }).experimental;
+      return url === '/api/director/model'
+        ? Response.json({ ...llm, experimental: on })
+        : Response.json(routes[url as keyof typeof routes] ?? {}, {
+            status: url in routes ? 200 : 404,
+          });
+    });
+    open('/settings');
+    const box = await screen.findByRole('switch', { name: 'Storyboards and blockouts' });
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    await waitFor(() => expect(box).toBeChecked());
+    expect(on).toBe(true);
   });
 
   it('shows what a clean up frees and asks before deleting', async () => {

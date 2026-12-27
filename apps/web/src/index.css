@@ -87,6 +87,20 @@ select {
   }
 }
 
+/* The dots after Thinking. */
+@keyframes thinking {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
 @keyframes arrive {
   from {
     opacity: 0;

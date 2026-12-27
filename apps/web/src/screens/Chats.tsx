@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import type { Conversation, ConversationList } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
+import { useExperimental } from '../components/experimental';
 import { Chip, ErrorText, btn, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 import { ago, useNow } from '../components/time';
 import type { ChatsKind, ChatsSearch, ChatsShow } from '../router';
@@ -93,6 +94,7 @@ export function ChatsScreen() {
     refetchInterval: 3000,
   });
   const [q, setQ] = useState(s.q ?? '');
+  const experimental = useExperimental();
 
   if (!projectId || project.isError)
     return (
@@ -140,7 +142,10 @@ export function ChatsScreen() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="What they're about" className="flex flex-wrap gap-2">
-            {KINDS.map(([k, l]) => (
+            {KINDS.filter(
+              ([k]) =>
+                k !== 'storyboard' || experimental || k === s.kind || all.some((c) => c.kind === k),
+            ).map(([k, l]) => (
               <Chip key={l} on={k === s.kind} onClick={() => go({ kind: k ?? null })}>
                 {l}
               </Chip>

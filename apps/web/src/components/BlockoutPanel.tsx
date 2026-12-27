@@ -13,7 +13,14 @@ const busyNow = (v?: Blockout) => v?.status === 'writing' || v?.status === 'draw
  * A shot's blockout: say how it is staged and how the camera moves, watch it as plain shapes,
  * change it, and let it guide the shot's renders.
  */
-export function BlockoutPanel({ shot }: { shot: Shot }) {
+export function BlockoutPanel({
+  shot,
+  offered = true,
+}: {
+  shot: Shot;
+  /** False hides it, unless a blockout already guides the shot's renders. */
+  offered?: boolean;
+}) {
   const qc = useQueryClient();
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
@@ -50,6 +57,7 @@ export function BlockoutPanel({ shot }: { shot: Shot }) {
   /** Only a version with a scene can be changed. */
   const base = current?.camera.length ? current : undefined;
 
+  if (!offered && !guide_id && !waiting) return null;
   return (
     <section aria-label="Blockout" className="flex flex-col gap-3 border-t border-line pt-3.5">
       <div className="flex flex-col gap-1">

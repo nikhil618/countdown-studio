@@ -258,6 +258,8 @@ An import you leave is under **Imports you started** until you create or discard
 
 ### Make a storyboard before the prompt
 
+Storyboards are experimental. Switch them on in **Settings**, **Experimental features**.
+
 Once a shot has its pictures, its chat on **Direct** offers **Make a storyboard first** and **Write the prompt directly**.
 
 1. **Make a storyboard first** opens the shot's storyboard in the **Library**, with its own chat, like the builder for characters, props and places. The first message is ready to send; nothing is planned or drawn before that.
@@ -292,6 +294,8 @@ The checks before a render say when a card changed after the prompt was saved. T
 own prompt is on **Prompts**, as **Card writer**.
 
 ### Block out a shot first
+
+Blockouts are experimental. Switch them on in **Settings**, **Experimental features**.
 
 A blockout is the shot played with plain 3D shapes: colored people with arms and legs on a gray set. It settles where everyone is and how the camera moves before you spend a render on it.
 

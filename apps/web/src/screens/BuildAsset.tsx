@@ -13,6 +13,7 @@ import { useCurrent } from '../state';
 import type { BuildSearch } from '../router';
 import { DebugPrompts } from '../components/DebugPrompts';
 import { Markdown } from '../components/Markdown';
+import { Thinking } from '../components/Thinking';
 import { BuildChat, type QueueRow } from '../components/BuildChat';
 import { SentAttachments } from '../components/Attachments';
 import { UseFromLibrary } from '../components/UseFromLibrary';
@@ -681,7 +682,7 @@ function Builder({
             <Markdown key={i} text={m.text} />
           ),
         )}
-        {say.isPending && <p className="m-0 text-muted">Thinking…</p>}
+        {say.isPending && <Thinking />}
         {debug && !say.isPending && b.chat.some((m) => m.you) && (
           <DebugPrompts key={b.chat.length} buildId={b.id} />
         )}

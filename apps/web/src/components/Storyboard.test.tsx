@@ -77,6 +77,13 @@ function serve(state: ShotStoryboards, talk = chat) {
       if (url.endsWith('/shots/shot_1/storyboard-chat')) return Response.json(talk);
       if (url.endsWith('/shots/shot_1/storyboards')) return Response.json(state);
       if (url.endsWith('/api/storyboards')) return Response.json([card]);
+      if (url.endsWith('/director/model'))
+        return Response.json({
+          provider: 'anthropic',
+          model: 'm',
+          experimental: true,
+          key_set: true,
+        });
       if (url.includes('/api/library')) return Response.json([]);
       return Response.json({ detail: 'Not found' }, { status: 404 });
     }),
