@@ -16,7 +16,6 @@ import {
   projects,
   shotRefs,
   shots,
-  storyboards,
 } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
@@ -77,18 +76,6 @@ export function assetDtos(db: Db, rows: AssetRow[]): AssetDetail[] {
     .innerJoin(projects, eq(projects.id, shots.projectId))
     .where(inArray(shotRefs.assetId, ids))
     .all();
-  // A storyboard is used by the shot that follows it.
-  for (const b of db
-    .select({
-      ...{ assetId: storyboards.assetId, id: storyboards.id, shotId: shots.id },
-      ...{ projectId: projects.id, projectName: projects.name, follows: shots.storyboard },
-    })
-    .from(storyboards)
-    .innerJoin(shots, eq(shots.id, storyboards.shotId))
-    .innerJoin(projects, eq(projects.id, shots.projectId))
-    .where(inArray(storyboards.assetId, ids))
-    .all())
-    if (b.follows?.id === b.id) uses.push({ ...b, assetId: b.assetId! });
   const codes = shotCodes(db, [...new Set(uses.map((u) => u.projectId))]);
 
   return rows.map((r) => {
@@ -250,14 +237,8 @@ export function importAsset(
   });
 }
 
-/** Stores a new version and makes it current. Projects keep their pinned version. */
-export function addVersion(
-  db: Db,
-  id: string,
-  kind: string,
-  file: StoredFile,
-  views: { name: string; sha256: string }[] = [],
-) {
+/** Replace file: stores a new version and makes it current. Projects keep their pinned version. */
+export function addVersion(db: Db, id: string, kind: string, file: StoredFile) {
   return db.transaction((tx) => {
     const row = tx.select().from(assets).where(eq(assets.id, id)).get();
     if (!row || row.kind !== kind) throw notFound('Asset');
@@ -278,10 +259,7 @@ export function addVersion(
     const version = (last?.v ?? 0) + 1;
     const t = now();
     tx.insert(assetVersions)
-      .values({
-        ...{ assetId: id, version, sha256: file.sha256, filename: file.filename },
-        ...{ createdAt: t, views },
-      })
+      .values({ assetId: id, version, sha256: file.sha256, filename: file.filename, createdAt: t })
       .run();
     tx.update(assets).set({ currentVersion: version, updatedAt: t }).where(eq(assets.id, id)).run();
     return { asset: getAsset(tx as unknown as Db, id), deduplicated: false };
@@ -314,11 +292,7 @@ export function deleteAsset(db: Db, id: string, kind: string) {
       used_by: a.used_by,
     });
   }
-  db.transaction((tx) => {
-    // A storyboard goes with its panels, or it would come back as one still to merge.
-    tx.delete(storyboards).where(eq(storyboards.assetId, id)).run();
-    tx.delete(assets).where(eq(assets.id, id)).run();
-  });
+  db.delete(assets).where(eq(assets.id, id)).run();
 }
 
 /** Every tag in the library, with how many pictures carry it. */
@@ -347,9 +321,7 @@ export function combineTag(db: Db, body: CombineTagBody) {
       .from(assets)
       .orderBy(assets.createdAt)
       .all()
-      .filter(
-        (r) => !['voice', 'music', 'storyboard'].includes(r.kind) && r.tags.includes(body.tag),
-      );
+      .filter((r) => r.kind !== 'voice' && r.kind !== 'music' && r.tags.includes(body.tag));
     if (rows.length < 1)
       throw badRequest({ code: 'TAG_EMPTY', message: `No pictures are tagged ${body.tag}.` });
     if (

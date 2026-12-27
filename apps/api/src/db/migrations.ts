@@ -461,8 +461,18 @@ export const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX storyboards_shot ON storyboards(shot_id, number);
   ALTER TABLE shots ADD COLUMN storyboard TEXT;
   `,
-  // The library asset a merged storyboard is saved as.
+  // Kept so a studio that ran a test version with a change here stays in step.
+  `SELECT 1;`,
+  // The chat where a shot's storyboard is planned and drawn, panel by panel.
   `
-  ALTER TABLE storyboards ADD COLUMN asset_id TEXT;
+  CREATE TABLE storyboard_chats (
+    id TEXT PRIMARY KEY,
+    shot_id TEXT NOT NULL UNIQUE REFERENCES shots(id) ON DELETE CASCADE,
+    messages TEXT NOT NULL,
+    log TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  DELETE FROM assets WHERE kind = 'storyboard';
   `,
 ];

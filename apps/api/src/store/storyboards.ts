@@ -1,30 +1,28 @@
 import { createHash } from 'node:crypto';
-import { desc, eq, inArray, isNull } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import {
   isOldLayout,
   type BuildPicture,
   type Shot,
   type ShotStoryboards,
   type Storyboard,
+  type StoryboardPanel,
   type StoryboardSummary,
   type UseStoryboardBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import {
-  assetVersions,
-  assets,
   jobs,
-  projectAssets,
   projects,
   shots,
+  storyboardChats,
   storyboards,
   type TakeFile,
 } from '../db/schema.js';
-import { badRequest, notFound, now } from '../lib/http.js';
-import { newId } from '../lib/ids.js';
+import { badRequest, notFound } from '../lib/http.js';
 import { waitingReasons } from './jobmeta.js';
 import { joinedSides } from './joins.js';
-import { addVersion, fileUrl } from './library.js';
+import { fileUrl } from './library.js';
 import { jobPicture, pickOutput } from './pictures.js';
 import { getShot } from './shots.js';
 import { loadWorkflow, projectDefaults } from './workflows.js';
@@ -64,7 +62,8 @@ export const drawnFor = (s: Shot) =>
   `${refsMark(s)}:${mark([s.description, s.staging && [s.staging.action_in, s.staging.camera_in]])}`;
 
 /** Are the shot's pictures still the ones a storyboard's <Subject N> tags count? */
-export const sameRefs = (r: StoryboardRow, s: Shot) => r.drawnFor.split(':')[0] === refsMark(s);
+export const sameRefs = (r: Pick<StoryboardRow, 'drawnFor'>, s: Shot) =>
+  r.drawnFor.split(':')[0] === refsMark(s);
 
 function rowsById(db: Db, ids: string[]): Map<string, JobRow> {
   const found = ids.length ? db.select().from(jobs).where(inArray(jobs.id, ids)).all() : [];
@@ -205,52 +204,14 @@ export function shotStoryboards(db: Db, shotId: string): ShotStoryboards {
   };
 }
 
-/**
- * Saves a merged storyboard in the library, with its panels as views. Merging it again adds a
- * version.
- */
-export function shelve(db: Db, id: string) {
-  const r = storyboardRow(db, id);
-  if (!r.sheet) return;
-  const shot = getShot(db, r.shotId);
-  const { sha256 } = r.sheet;
-  const filename = `storyboard_${r.number}.jpg`;
-  const views = r.sheet.panels.map((p, i) => ({ name: `Panel ${i + 1}`, sha256: p.sha256 }));
-  if (r.assetId && db.select().from(assets).where(eq(assets.id, r.assetId)).get()) {
-    addVersion(
-      db,
-      r.assetId,
-      'storyboard',
-      { sha256, bytes: 0, mime: 'image/jpeg', filename },
-      views,
-    );
-    return;
-  }
-  const assetId = newId('ast');
-  const t = now();
-  db.transaction((tx) => {
-    tx.insert(assets)
-      .values({
-        ...{ id: assetId, kind: 'storyboard', name: `${shot.title}, storyboard ${r.number}` },
-        ...{ notes: '', createdAt: t, updatedAt: t },
-      })
-      .run();
-    tx.insert(assetVersions)
-      .values({ assetId, version: 1, sha256, filename, views, createdAt: t })
-      .run();
-    tx.insert(projectAssets).values({ projectId: shot.project_id, assetId, version: 1 }).run();
-    tx.update(storyboards).set({ assetId }).where(eq(storyboards.id, id)).run();
-  });
-}
-
-/** Puts storyboards merged before the library kept them in it. */
-export function shelveMerged(db: Db) {
-  for (const r of db.select().from(storyboards).where(isNull(storyboards.assetId)).all())
-    if (r.sheet) shelve(db, r.id);
-}
-
-/** Every storyboard in the library, and each shot's newest while it is still to be merged. */
+/** Every shot with a storyboard, or a chat about one, the last worked on first, for the Library. */
 export function allStoryboards(db: Db): StoryboardSummary[] {
+  const last = new Map<string, string>();
+  const seen = (shotId: string, at: string) => {
+    if (at > (last.get(shotId) ?? '')) last.set(shotId, at);
+  };
+  for (const r of db.select().from(storyboards).all()) seen(r.shotId, r.createdAt);
+  for (const c of db.select().from(storyboardChats).all()) seen(c.shotId, c.updatedAt);
   const names = new Map(
     db
       .select({ id: projects.id, name: projects.name })
@@ -258,25 +219,19 @@ export function allStoryboards(db: Db): StoryboardSummary[] {
       .all()
       .map((p) => [p.id, p.name]),
   );
-  const seen = new Set<string>();
-  const rows = db
-    .select()
-    .from(storyboards)
-    .orderBy(desc(storyboards.createdAt), desc(storyboards.number))
-    .all()
-    .filter((r) => {
-      const newest = !seen.has(r.shotId);
-      seen.add(r.shotId);
-      return r.assetId || newest;
-    });
-  return rows.map((r) => {
-    const shot = getShot(db, r.shotId);
+  const newest = [...last].sort(([, a], [, b]) => b.localeCompare(a));
+  return newest.map(([shotId]) => {
+    const shot = getShot(db, shotId);
+    const mine = storyboardRows(db, shotId);
+    const used = inUse(db, shotId)?.row;
+    // A newer one being worked on is what the filmmaker is looking for.
+    const show = mine[0];
     return {
-      ...{ shot_id: shot.id, shot_code: shot.code, shot_title: shot.title },
+      ...{ shot_id: shotId, shot_code: shot.code, shot_title: shot.title },
       ...{ project_id: shot.project_id, project_name: names.get(shot.project_id) ?? '' },
-      storyboard: toDto(db, r, shot),
-      in_use: inUse(db, shot.id)?.row.id === r.id,
-      asset_id: r.assetId,
+      versions: mine.length,
+      storyboard: show ? toDto(db, show, shot) : null,
+      in_use: !!show && show.id === used?.id,
     };
   });
 }
@@ -313,7 +268,14 @@ export function pickPanel(db: Db, id: string, number: number, jobId: string): Sh
 export const savePanels = (db: Db, id: string, panels: StoryboardRow['panels']) =>
   db.update(storyboards).set({ panels }).where(eq(storyboards.id, id)).run();
 
-/** A shot's storyboard in words, for the Director. */
+function panelState({ takes, picked }: StoryboardPanel): string {
+  if (takes.some((t) => t.status === 'waiting' || t.status === 'making')) return 'being drawn';
+  if (!takes.length) return 'not drawn yet';
+  if (!picked) return 'drawing it failed';
+  return takes.length === 1 ? 'drawn' : `drawn, ${takes.length} takes`;
+}
+
+/** A shot's storyboard in words, for the Director and the storyboard's own chat. */
 export function describeStoryboard(db: Db, shotId: string): string {
   const all = shotStoryboards(db, shotId);
   const b = all.versions[0];
@@ -327,6 +289,8 @@ export function describeStoryboard(db: Db, shotId: string): string {
       : `not merged yet${merged ? `; the prompt still follows storyboard ${merged.number}` : ''}`;
   return [
     `Storyboard ${b.number}, ${state}.`,
-    ...b.panels.map((p, i) => `Panel ${i + 1} (${p.moment}), ${p.caption}: ${p.view}`),
+    ...b.panels.map(
+      (p, i) => `Panel ${i + 1} (${p.moment}), ${panelState(p)}. ${p.caption}: ${p.view}`,
+    ),
   ].join('\n');
 }

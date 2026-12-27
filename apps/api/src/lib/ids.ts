@@ -16,7 +16,8 @@ export function newId(
     | 'prob'
     | 'exp'
     | 'blk'
-    | 'board',
+    | 'board'
+    | 'bchat',
 ): string {
   return `${prefix}_${randomBytes(10).toString('base64url')}`;
 }

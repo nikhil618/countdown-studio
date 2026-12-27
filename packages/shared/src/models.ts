@@ -8,8 +8,6 @@ export const AssetKind = z.enum([
   'costume',
   'scene',
   'prop',
-  /** Made by merging a shot's panels, never imported; goes with that shot only. */
-  'storyboard',
   'layout',
   'voice',
   'music',

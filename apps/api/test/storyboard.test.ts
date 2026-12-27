@@ -3,26 +3,25 @@ import { copyFile, mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
-  type Asset,
   ChatHistory,
+  ConversationList,
   Job,
   Preflight,
   ProjectDetail,
   ShotStoryboards,
+  StoryboardChat,
   WorkflowDetail,
   type Shot,
 } from '@studio/shared';
 import { openDb } from '../src/db/index.js';
-import { assets, jobs, storyboards } from '../src/db/schema.js';
+import { jobs, storyboardChats, storyboards } from '../src/db/schema.js';
 import { BlobStore } from '../src/lib/blobs.js';
 import { sheetLayout } from '../src/llm/storyboard.js';
 import { ffmpegPath } from '../src/render/clipcheck.js';
 import { ensureBlob, importAsset } from '../src/store/library.js';
-import { shelveMerged } from '../src/store/storyboards.js';
 import { H3_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { fakeLlm, sse } from './fake-llm.js';
 import { run } from './film-helpers.js';
@@ -87,30 +86,35 @@ describe('storyboards of a shot', () => {
     ...{ shot: 'S1-C1', action_in: 'on the street', camera_in: 'on the street' },
     ...{ camera_sees: 'the wet street', place_name: 'Street' },
   };
+  const panels = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      ...{ moment: `${i} s`, caption: `Beat ${i + 1}` },
+      view: `VIEW-${i + 1} of <Subject 1>.`,
+    }));
+  const draw = (panel: number, view?: string): [string, object] => [
+    'draw_panel',
+    { panel, ...(view && { view }) },
+  ];
   const SECTIONS = {
     ...{ summary: '<Subject 1> stops.', retention: '<Subject 1>: fully_preserved.' },
     ...{ description: '[Shot 1] <Subject 1> stops.', soundscape: 'Rain.', music: 'N/A' },
   };
 
   /** One shot with Kai's picture; the model answers a message with the tools `steps` names. */
-  async function studio(planned = 4, slots = 3) {
+  async function studio(slots = 3) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'builtin-'));
     await copyFile(path.join(BUILTINS, PANEL_FILE), path.join(dir, PANEL_FILE));
     const data = await mkdtemp(path.join(os.tmpdir(), 'studio-'));
     const db = openDb(path.join(data, 'studio.db'));
     const blobs = new BlobStore(path.join(data, 'blobs'));
     let steps: [string, object][] = [];
+    let failing = false;
     const llm = fakeLlm((p) => {
+      if (failing) {
+        failing = false;
+        throw new Error('Down');
+      }
       const text = (t: string) => ({ content: [{ type: 'text', text: t }] });
-      if (String(p.system).startsWith('You plan the storyboard'))
-        return text(
-          JSON.stringify({
-            panels: Array.from({ length: planned }, (_, i) => ({
-              ...{ moment: `${i} s`, caption: `Beat ${i + 1}` },
-              view: `VIEW-${i + 1} of <Subject 1>.`,
-            })),
-          }),
-        );
       if (p.output_config?.format) return text(JSON.stringify(SECTIONS));
       const s = steps.shift();
       return s
@@ -182,17 +186,35 @@ describe('storyboards of a shot', () => {
     };
     const boards = async () =>
       ShotStoryboards.parse((await inject('GET', `/shots/${first!.id}/storyboards`)).json());
-    /** Plans the shot, then makes its storyboard. */
-    const make = () =>
-      tell([
-        ['plan_shot', PLAN],
-        ['make_storyboard', { shot: 'S1-C1', keep_place: true }],
-      ]);
+    const at = `/shots/${first!.id}/storyboard-chat`;
+    /** A message in the storyboard's chat, answered with the tools `next` names. */
+    const say = async (next: [string, object][], text = 'Go on') => {
+      steps = next;
+      const r = await inject('POST', at, { text });
+      expect(r.statusCode, r.body).toBe(200);
+      return StoryboardChat.parse(r.json());
+    };
+    /** Plans a storyboard and draws every panel of it. */
+    const make = (n = 4) =>
+      say([['plan_panels', { panels: panels(n) }], ...panels(n).map((_, i) => draw(i + 1))]);
     const history = async () =>
       ChatHistory.parse(
         (await inject('GET', `/projects/${project.id}/chat/history?shot_id=${first!.id}`)).json(),
       );
-    return { db, blobs, llm, project, shot: first!, list, tell, make, boards, history };
+    return {
+      db,
+      blobs,
+      llm,
+      project,
+      shot: first!,
+      list,
+      tell,
+      say,
+      make,
+      boards,
+      history,
+      fail: () => (failing = true),
+    };
   }
   const ok = (r: { statusCode: number; json: () => unknown; body: string }) => {
     expect(r.statusCode, r.body).toBe(200);
@@ -213,12 +235,48 @@ describe('storyboards of a shot', () => {
 
   it('draws panels one by one, retakes and picks, merges, and follows it into the render', async () => {
     const s = await studio();
-    await s.make();
+    // Before the first message there is a page, but nothing in the Library.
+    const chatAt = `/shots/${s.shot.id}/storyboard-chat`;
+    expect((await inject('GET', chatAt)).json()).toMatchObject({
+      id: null,
+      log: [],
+      blocked: null,
+    });
+    expect((await inject('GET', '/storyboards')).json()).toEqual([]);
+
+    // The plan, and only the first panel on a pod.
+    let chat = await s.say([['plan_panels', { panels: panels(4) }], draw(1)], 'Plan it');
     let [b] = (await s.boards()).versions;
     expect(b!.panels.map((p) => p.caption)).toEqual(['Beat 1', 'Beat 2', 'Beat 3', 'Beat 4']);
-    expect((await s.history()).turns[0]!.steps.map((x) => x.storyboard_id)).toContain(b!.id);
+    expect(b!.panels.map((p) => p.takes.length)).toEqual([1, 0, 0, 0]);
+    expect(chat.log).toEqual([
+      { you: true, text: 'Plan it' },
+      { you: false, text: '', board: b!.id },
+      {
+        ...{ you: false, text: '' },
+        panel: { board: b!.id, n: 1, job_id: b!.panels[0]!.takes[0]!.job_id },
+      },
+      { you: false, text: 'Done.' },
+    ]);
+    await settle();
+    expect(pod!.prompts).toHaveLength(1);
     const early = await inject('POST', `/storyboards/${b!.id}/merge`, {});
-    expect(early.json().detail.message).toContain('Panels 1, 2, 3, 4 have no finished picture');
+    expect(early.json().detail.message).toContain('Panels 2, 3, 4 have no finished picture');
+
+    // Words can change before a panel is drawn, and the next message sees where it all stands.
+    chat = await s.say([
+      ['reword_panel', { panel: 4, caption: 'The end' }],
+      ['reword_panel', { panel: 4, caption: 'Beat 4' }],
+      draw(7),
+      draw(2),
+    ]);
+    expect(chat.log.filter((m) => m.panel)).toHaveLength(2);
+    expect(String(s.llm.requests.at(-1)!.system)).toContain('Panel 1 (0 s), drawn. Beat 1');
+    expect(String(s.llm.requests.at(-1)!.system)).toContain('Panel 2 (1 s), not drawn yet');
+    expect(JSON.stringify(s.llm.requests.at(-1)!.messages)).toContain('expected number to be <=6');
+    // A panel can also be drawn with the button under it.
+    await s.say([draw(3)]);
+    ok(await inject('POST', `/storyboards/${b!.id}/panels/4/retake`, {}));
 
     await settle();
     // Four pictures, each with its own words, Kai's reference and the 4 MP size.
@@ -236,8 +294,7 @@ describe('storyboards of a shot', () => {
 
     // A retake with new words leaves the others alone; the earlier take can be chosen again.
     const others = [0, 2, 3].map((i) => b!.panels[i]!.takes.length);
-    const retake = `/storyboards/${b!.id}/panels/2/retake`;
-    ok(await inject('POST', retake, { view: 'VIEW-6 of <Subject 1>.' }));
+    await s.say([draw(2, 'VIEW-6 of <Subject 1>.')], 'Closer in panel 2');
     await settle();
     [b] = (await s.boards()).versions;
     expect(b!.panels[1]!.takes).toHaveLength(2);
@@ -265,34 +322,19 @@ describe('storyboards of a shot', () => {
     const again = s.db.select().from(storyboards).get()!.sheet!.sha256;
     expect(await places(s.blobs.pathOf(again), 2, 2)).toEqual(['100', '010', '001', '110']);
 
-    // It is one library item, with a version per merge and the panels as views.
-    const items = async () =>
-      (await inject('GET', '/library')).json().filter((a: Asset) => a.kind === 'storyboard');
-    const [item] = (await items()) as Asset[];
-    expect(await items()).toHaveLength(1);
-    expect(item).toMatchObject({ name: 'Drain, storyboard 1', current_version: 2 });
-    expect(item!.latest.views.map((v) => v.name)).toEqual([1, 2, 3, 4].map((n) => `Panel ${n}`));
-    expect(item!.used_by.map((u) => u.shot_code)).toEqual(['S1-C1']);
-    expect(item!.projects.map((p) => p.project_id)).toEqual([s.project.id]);
-    const own = `/library/storyboard/${item!.id}`;
-    expect((await inject('DELETE', own)).statusCode).toBe(409);
-    // It isn't something the Director or a shot can pick as a ref.
-    const film = ProjectDetail.parse((await inject('GET', `/projects/${s.project.id}`)).json());
-    expect(film.assets.map((a) => a.name)).toEqual(['Kai']);
-    const asRef = await inject('PUT', `/shots/${s.shot.id}/materials`, {
-      expected_revision: film.shots[0]!.revision,
-      refs: [{ asset_id: item!.id, role: 'picture' }],
-    });
-    expect(asRef.json().detail.code).toBe('NOT_A_SHOT_REF');
+    // The Library lists it once, under its shot and project.
     const shelf = (await inject('GET', '/storyboards')).json();
     expect(shelf).toHaveLength(1);
     expect(shelf[0]).toMatchObject({
-      ...{ shot_code: 'S1-C1', shot_title: 'Drain', project_name: 'Film' },
-      ...{ in_use: true, asset_id: item!.id, storyboard: { id: b!.id } },
+      ...{ shot_code: 'S1-C1', shot_title: 'Drain', project_name: 'Film', versions: 1 },
+      ...{ in_use: true, storyboard: { id: b!.id } },
     });
 
     // The prompt writer reads every panel and sees the merged picture.
-    await s.tell([['write_prompt', { shot: 'S1-C1', keep_place: true }]]);
+    await s.tell([
+      ['plan_shot', PLAN],
+      ['write_prompt', { shot: 'S1-C1', keep_place: true }],
+    ]);
     const asked = s.llm.requests.find((r) => JSON.stringify(r).includes('STORYBOARD. The film'))!;
     const words = JSON.stringify(asked);
     for (const w of ['Panel 1 (0 s), Beat 1', 'VIEW-6', 'Panel 4 (3 s), Beat 4', '"image"'])
@@ -326,18 +368,58 @@ describe('storyboards of a shot', () => {
     expect(gone.statusCode, gone.body).toBe(204);
     expect(s.db.select().from(storyboards).all()).toEqual([]);
     expect(inputs().filter((j) => j.kind === 'storyboard')).toEqual([]);
-  }, 30_000);
+    expect(s.db.select().from(storyboardChats).all()).toEqual([]);
+  });
 
-  it('keeps the last frame when five panels come back', async () => {
-    const s = await studio(5);
+  it('takes 4 or 6 panels, and starts over without losing the storyboard before', async () => {
+    const s = await studio();
+    await s.say([['plan_panels', { panels: panels(5) }]]);
+    expect(JSON.stringify(s.llm.requests.at(-1)!.messages)).toContain('Give exactly 4 or 6 panels');
+    expect((await s.boards()).versions).toEqual([]);
+    // Only talked about, it is in the Library already.
+    expect((await inject('GET', '/storyboards')).json()).toMatchObject([{ storyboard: null }]);
+
+    await s.say([['plan_panels', { panels: panels(4) }], draw(1)]);
+    await s.say([['plan_panels', { panels: panels(6) }]]);
+    const { versions } = await s.boards();
+    expect(versions.map((v) => [v.number, v.panels.length])).toEqual([
+      [2, 6],
+      [1, 4],
+    ]);
+    // The panel still waiting for the old one isn't wanted any more.
+    expect(s.db.select().from(jobs).get()!.status).toBe('canceled');
+  });
+
+  it('is a chat in Chats, and deleting it keeps the storyboard', async () => {
+    const s = await studio();
     await s.make();
-    const [b] = (await s.boards()).versions;
-    expect(b!.panels.map((p) => p.caption)).toEqual(['Beat 1', 'Beat 2', 'Beat 3', 'Beat 5']);
+    const key = `storyboard:${s.shot.id}`;
+    const row = async () => {
+      const r = await inject('GET', `/projects/${s.project.id}/conversations`);
+      return ConversationList.parse(r.json()).conversations.find((c) => c.key === key);
+    };
+    expect(await row()).toMatchObject({ kind: 'storyboard', title: 'S1-C1 Drain', messages: 1 });
+    await settle();
+    expect(await row()).toMatchObject({ status: 'needs_you', done: 4 });
+    expect((await inject('DELETE', `/conversations/${key}`)).statusCode).toBe(200);
+    expect(await row()).toBeUndefined();
+    expect((await s.boards()).versions).toHaveLength(1);
+  });
+
+  it('keeps the message when the model fails, and answers it with the next one', async () => {
+    const s = await studio();
+    s.fail();
+    const at = `/shots/${s.shot.id}/storyboard-chat`;
+    expect((await inject('POST', at, { text: 'First' })).statusCode).toBe(502);
+    const chat = await s.say([], 'Second');
+    expect(chat.running).toBe(false);
+    expect(chat.log.map((m) => m.text)).toEqual(['First', 'Second', 'Done.']);
+    expect(s.llm.requests.at(-1)!.messages).toHaveLength(1);
   });
 
   it('merges six wide panels two in a row', async () => {
-    const s = await studio(6);
-    await s.make();
+    const s = await studio();
+    await s.make(6);
     await settle();
     const [b] = (await s.boards()).versions;
     ok(await inject('POST', `/storyboards/${b!.id}/merge`, {}));
@@ -346,32 +428,8 @@ describe('storyboards of a shot', () => {
     expect(at).toEqual(['100', '010', '001', '110', '111', '101']);
   });
 
-  it('saves one merged before the library kept them, and removes it with its panels', async () => {
-    const s = await studio();
-    await s.make();
-    await settle();
-    const [b] = (await s.boards()).versions;
-    expect((await inject('GET', '/storyboards')).json()[0].asset_id).toBeNull();
-    ok(await inject('POST', `/storyboards/${b!.id}/merge`, {}));
-    const kept = async () =>
-      (await inject('GET', '/library')).json().filter((a: Asset) => a.kind === 'storyboard');
-    // As the first release left it.
-    s.db.update(storyboards).set({ assetId: null }).run();
-    s.db.delete(assets).where(eq(assets.kind, 'storyboard')).run();
-    shelveMerged(s.db);
-    shelveMerged(s.db);
-    const [item] = await kept();
-    expect(await kept()).toHaveLength(1);
-    expect((await inject('GET', '/storyboards')).json()[0].asset_id).toBe(item.id);
-
-    await inject('PUT', `/shots/${s.shot.id}/storyboard`, { storyboard_id: null });
-    expect((await inject('DELETE', `/library/storyboard/${item.id}`)).statusCode).toBe(204);
-    expect(await kept()).toEqual([]);
-    expect((await inject('GET', '/storyboards')).json()).toEqual([]);
-  });
-
   it('says so when the workflow has no free place for it', async () => {
-    const s = await studio(4, 1);
+    const s = await studio(1);
     await s.make();
     await settle();
     const [b] = (await s.boards()).versions;
@@ -384,9 +442,12 @@ describe('storyboards of a shot', () => {
   it('refuses a shot without pictures, or one that carries on from the shot before', async () => {
     const s = await studio();
     const [, second] = await s.list();
+    const at = `/shots/${second!.id}/storyboard-chat`;
     const ask = async () => {
-      await s.tell([['make_storyboard', { shot: 'S1-C2', keep_place: true }]], second);
-      return JSON.stringify(s.llm.requests.at(-1)!.messages.at(-1));
+      const r = await inject('POST', at, { text: 'Go' });
+      expect(r.statusCode).toBe(400);
+      expect((await inject('GET', at)).json().blocked).toBe(r.json().detail.message);
+      return r.json().detail.message;
     };
     expect(await ask()).toContain('has no Picture refs yet');
     const joined = await inject('PUT', `/shots/${second!.id}/join`, { start: true });

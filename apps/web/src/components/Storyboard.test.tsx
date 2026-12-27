@@ -7,7 +7,13 @@ import {
   createRootRoute,
   createRouter,
 } from '@tanstack/react-router';
-import type { Shot, ShotStoryboards, Storyboard, StoryboardPanel } from '@studio/shared';
+import type {
+  Shot,
+  ShotStoryboards,
+  Storyboard,
+  StoryboardChat,
+  StoryboardPanel,
+} from '@studio/shared';
 import { makeRouter } from '../router';
 import { useCurrent } from '../state';
 import { StoryboardCard, StoryboardInUse } from './Storyboard';
@@ -46,41 +52,32 @@ const shot: Shot = {
   ...{ hold_look: false, revision: 1, created_at: t, updated_at: t },
 } as Shot;
 
-const asset = (id: string, kind: string, name: string) => ({
-  ...{ id, kind, name, notes: '', exact_words: '', tags: [], current_version: 1 },
-  latest: {
-    ...{ version: 1, sha256: 'a'.repeat(64), filename: 'x.png', mime: 'image/png', bytes: 1 },
-    ...{ url: `/api/files/${id}`, created_at: t, views: [] },
-  },
-  ...{ created_at: t, updated_at: t, projects: [], used_by: [] },
-});
-const kai = asset('ast_k', 'character', 'Kai');
-const item = asset('ast_b', 'storyboard', 'The stalk, storyboard 1');
-
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-function serve(state: ShotStoryboards) {
+const chat: StoryboardChat = {
+  ...{ id: null, shot_id: 'shot_1', log: [], running: false, blocked: null },
+};
+
+function serve(state: ShotStoryboards, talk = chat) {
   const sent: { call: string; body: unknown }[] = [];
-  const b = state.versions[0]!;
+  const b = state.versions[0] ?? null;
   const card = {
     ...{ shot_id: 'shot_1', shot_code: 'S1-C1', shot_title: 'The stalk', project_id: 'prj_1' },
-    ...{ project_name: 'The Countdown', storyboard: b, in_use: !!state.in_use },
-    asset_id: b.sheet_url ? 'ast_b' : null,
+    ...{ project_name: 'The Countdown', versions: 1, storyboard: b, in_use: !!state.in_use },
   };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method && init.method !== 'GET') {
         sent.push({ call: `${init.method} ${url}`, body: JSON.parse(String(init.body)) });
+        if (url.endsWith('/storyboard-chat')) return Response.json(talk);
         return Response.json(state);
       }
       if (url.endsWith('/shots/shot_1')) return Response.json(shot);
+      if (url.endsWith('/shots/shot_1/storyboard-chat')) return Response.json(talk);
       if (url.endsWith('/shots/shot_1/storyboards')) return Response.json(state);
       if (url.endsWith('/api/storyboards')) return Response.json([card]);
-      if (url.endsWith('/library/storyboard/ast_b'))
-        return Response.json({ ...item, versions: [item.latest] });
-      if (url.endsWith('/api/library')) return Response.json(b.sheet_url ? [kai, item] : [kai]);
-      if (url.includes('/api/library')) return Response.json({ ...kai, versions: [kai.latest] });
+      if (url.includes('/api/library')) return Response.json([]);
       return Response.json({ detail: 'Not found' }, { status: 404 });
     }),
   );
@@ -88,8 +85,8 @@ function serve(state: ShotStoryboards) {
 }
 
 /** The studio, opened at an address. */
-function open(state: ShotStoryboards, at = '/library/storyboards/shot_1') {
-  const sent = serve(state);
+function open(state: ShotStoryboards, at = '/library/storyboards/shot_1', talk = chat) {
+  const sent = serve(state, talk);
   const router = createRouter({
     routeTree: makeRouter().routeTree,
     history: createMemoryHistory({ initialEntries: [at] }),
@@ -109,7 +106,7 @@ function onDirect(state: ShotStoryboards) {
   const root = createRootRoute({
     component: () => (
       <>
-        <StoryboardCard shot={shot} id="board_1" onSend={onSend} />
+        <StoryboardCard shot={shot} all={state} onSend={onSend} />
         <StoryboardInUse shot={shot} />
       </>
     ),
@@ -169,7 +166,7 @@ it('writes the prompt from the merged one, and keeps it from H3 when switched of
   const { sent, onSend } = onDirect(list(merged, { in_use: 'board_1' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Write the prompt from it' }));
   expect(onSend).toHaveBeenCalledWith('Write the prompt for S1-C1 from storyboard 1.');
-  const page = screen.getByRole('region', { name: 'Storyboard in use' });
+  const page = await screen.findByRole('region', { name: 'Storyboard in use' });
   fireEvent.click(within(page).getByRole('checkbox', { name: /Send it to H3/ }));
   await waitFor(() =>
     expect(sent.at(-1)).toEqual({
@@ -187,19 +184,17 @@ it('shows how far it is in the chat, and leaves the panels to the Library', asyn
   const card = await screen.findByRole('region', { name: 'Storyboard 1' });
   expect(within(card).getByText('Ready to merge')).toBeVisible();
   expect(within(card).queryByRole('button')).toBeNull();
-  expect(within(card).getByRole('link', { name: 'Open in the Library' })).toHaveAttribute(
+  expect(within(card).getByRole('link', { name: 'Carry on with it' })).toHaveAttribute(
     'href',
-    '/library/storyboards/shot_1?version=1',
+    '/library/storyboards/shot_1',
   );
 });
 
-it('waits beside the other library items until it is merged, and leads back to its shot', async () => {
+it('has a card per shot in the Library, which opens its page and leads back to the shot', async () => {
   const { router } = open(list(board()), '/library');
-  // Under All, with Kai.
-  const card = await screen.findByRole('link', { name: /The stalk, storyboard 1.*ready to merge/ });
-  expect(await screen.findByRole('button', { name: /^Kai/ })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'All 2' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Storyboards 1' })).toBeVisible();
+  fireEvent.click(await screen.findByRole('button', { name: 'Storyboards 1' }));
+  const card = await screen.findByRole('link', { name: /S1-C1, The stalk.*Ready to merge/ });
+  expect(card).toHaveTextContent('The Countdown');
   fireEvent.click(card);
   expect(await screen.findByRole('heading', { name: 'S1-C1, The stalk' })).toBeVisible();
   // The way back opens the shot's own project.
@@ -209,19 +204,58 @@ it('waits beside the other library items until it is merged, and leads back to i
   expect(useCurrent.getState().projectId).toBe('prj_1');
 });
 
-it('opens a merged one in the same side panel as a character, with a way to its panels', async () => {
-  const merged = board({ sheet_url: '/api/files/sheet', sheet_current: true });
-  open(list(merged, { in_use: 'board_1' }), '/library');
-  fireEvent.click(await screen.findByRole('button', { name: 'Storyboards 1' }));
-  fireEvent.click(await screen.findByRole('button', { name: /^The stalk, storyboard 1/ }));
-  const side = await screen.findByRole('complementary', { name: 'Selected reference' });
-  expect(await within(side).findByRole('link', { name: 'Open its panels' })).toHaveAttribute(
-    'href',
-    '/library/storyboards/shot_1?version=1',
+it('opens on a chat with the first message ready, and sends nothing by itself', async () => {
+  const { sent } = open({ ...list(board()), versions: [] });
+  const say = await screen.findByLabelText('About S1-C1, The stalk');
+  expect(say).toHaveValue('Plan the storyboard for S1-C1 and draw the first panel.');
+  expect(screen.getByText(/Press Send in the chat to plan the panels/)).toBeVisible();
+  expect(sent).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() =>
+    expect(sent.at(-1)).toEqual({
+      call: 'POST /api/shots/shot_1/storyboard-chat',
+      body: {
+        text: 'Plan the storyboard for S1-C1 and draw the first panel.',
+        attachments: [],
+      },
+    }),
   );
-  expect(within(side).getByText(/in The Countdown. Merged, in use/)).toBeVisible();
-  // It follows its panels and its shot, so it has no file to replace and no words of its own.
-  expect(within(side).queryByText('Replace file')).toBeNull();
-  expect(within(side).queryByText(/Exact words/)).toBeNull();
-  expect(within(side).getByRole('button', { name: 'Remove' })).toBeVisible();
+});
+
+it('shows the plan and each picture in the chat, and draws the next panel from its button', async () => {
+  const blank = { ...panel(2), takes: [], picked: null } as StoryboardPanel;
+  const talk = {
+    ...chat,
+    id: 'bchat_1',
+    log: [
+      { you: true, text: 'Plan it' },
+      { you: false, text: '', board: 'board_1' },
+      { you: false, text: '', panel: { board: 'board_1', n: 1, job_id: 'j1' } },
+      { you: false, text: 'Panel 1 is being drawn.' },
+    ],
+  };
+  const { sent } = open(
+    list(board({ panels: [panel(1), blank, blank, blank] })),
+    '/library/storyboards/shot_1',
+    talk,
+  );
+  const side = await screen.findByRole('region', { name: 'Director chat' });
+  expect(within(side).getByText('Storyboard 1, 4 panels')).toBeVisible();
+  expect(within(side).getByRole('img', { name: 'Panel 1' })).toBeVisible();
+  expect(within(side).getByText('Panel 1 is being drawn.')).toBeVisible();
+  expect(within(side).getByLabelText('About storyboard 1')).toHaveValue('');
+  fireEvent.click(screen.getByRole('button', { name: 'Draw panel 2' }));
+  await waitFor(() =>
+    expect(sent.at(-1)!.call).toBe('POST /api/storyboards/board_1/panels/2/retake'),
+  );
+  fireEvent.click(within(side).getByRole('button', { name: 'Queue' }));
+  expect(within(side).getByRole('button', { name: /Panel 1.*Done/ })).toBeVisible();
+});
+
+it('says why a shot can’t have one, and sends nothing', async () => {
+  const blocked = 'S1-C1 has no Picture refs yet.';
+  open({ ...list(board()), versions: [] }, undefined, { ...chat, blocked });
+  expect(await screen.findByText(blocked)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('About S1-C1, The stalk'), { target: { value: 'Go' } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
 });

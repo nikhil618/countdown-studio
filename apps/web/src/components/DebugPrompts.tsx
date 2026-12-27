@@ -11,6 +11,7 @@ const JOB: Record<string, string> = {
   asset_character: 'Asset builder, character',
   asset_scene: 'Asset builder, scene',
   asset_prop: 'Asset builder, prop',
+  storyboard: 'Storyboard builder',
   story_analysis: 'Story analysis',
   shot_assist: 'Shot assist',
   blockout: 'Blockout writer',

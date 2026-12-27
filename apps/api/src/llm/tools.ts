@@ -12,8 +12,6 @@ import {
   type AssetNeed,
   type GuideCheck,
   type Shot,
-  MAX_PANELS,
-  PanelCount,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { HttpError } from '../lib/http.js';
@@ -27,9 +25,8 @@ import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
 import { cutBrief } from './cutbrief.js';
 import { guideBrief } from '../store/blockouts.js';
-import { storyboardRows } from '../store/storyboards.js';
 import { joinBrief } from './joinbrief.js';
-import { boardBrief, makeStoryboard, retakePanel, storyboardBlock } from './storyboard.js';
+import { boardBrief } from './storyboard.js';
 import { PlacesBusy, planShot } from './places.js';
 import { createProposal, savePrompt, type NewProposal } from './proposals.js';
 
@@ -51,7 +48,7 @@ export type ToolEnv = {
 
 export class ToolError extends Error {}
 
-type ToolOut = { result: string; label: string; needs?: AssetNeed[]; storyboard_id?: string };
+type ToolOut = { result: string; label: string; needs?: AssetNeed[] };
 
 type ToolDef<S extends z.ZodType> = {
   name: string;
@@ -592,60 +589,6 @@ export const TOOLS = [
     },
   }),
   tool({
-    name: 'make_storyboard',
-    description:
-      "Makes a storyboard of the shot before its prompt is written: 4 or 6 moments of its one take, each drawn as its own picture from the shot's Picture refs. Needs plan_shot first. The filmmaker picks or retakes each panel in the Library and merges them into one storyboard. Only when they ask for a storyboard. To change one panel, use retake_panel.",
-    input: z.object({
-      shot: ShotCode,
-      panels: PanelCount.optional().describe('4 or 6, only when the filmmaker said how many'),
-      notes: z
-        .string()
-        .max(600)
-        .default('')
-        .describe('Only what the filmmaker asked for that the shot does not say. Usually empty'),
-      keep_place: z
-        .boolean()
-        .default(false)
-        .describe('Only when the filmmaker asked to keep a place picture that does not fit'),
-    }),
-    run: async (env, i) => {
-      const s = changeable(env, i.shot);
-      const block = storyboardBlock(env.db, s);
-      if (block) throw new ToolError(block);
-      if (!s.staging) throw needsPlan(s);
-      if (!i.keep_place) refuseWrongPlace(s, 'make the storyboard');
-      const b = await makeStoryboard(env, s, { panels: i.panels, notes: i.notes });
-      env.kick();
-      return {
-        result: `Storyboard ${b.number} of ${s.code} is being drawn: ${b.panels.map((p, n) => `${n + 1}. ${p.caption}`).join('; ')}. The filmmaker picks or retakes each panel and merges them. Don't write the prompt until they have.`,
-        label: `Drawing storyboard ${b.number}, ${b.panels.length} panels`,
-        storyboard_id: b.id,
-      };
-    },
-  }),
-  tool({
-    name: 'retake_panel',
-    description:
-      "Draws one panel of the shot's newest storyboard again, when the filmmaker asks for a change to it. The other panels stay. Give the panel's whole new view: its words as they are now with only the change made.",
-    input: z.object({
-      shot: ShotCode,
-      panel: z.number().int().min(1).max(MAX_PANELS),
-      view: z.string().trim().min(1).max(4000),
-    }),
-    run: async (env, i) => {
-      const s = changeable(env, i.shot);
-      const b = storyboardRows(env.db, s.id)[0];
-      if (!b) throw new ToolError(`${s.code} has no storyboard yet. Call make_storyboard.`);
-      retakePanel(env.db, b.id, i.panel, i.view);
-      env.kick();
-      return {
-        result: `Panel ${i.panel} of storyboard ${b.number} is being drawn again. The filmmaker merges the storyboard again once they like it.`,
-        label: `Drawing panel ${i.panel} again`,
-        storyboard_id: b.id,
-      };
-    },
-  }),
-  tool({
     name: 'write_prompt',
     description:
       'Writes the structured H3 prompt for a shot from its description, plan and refs. Needs plan_shot first. A first prompt is a suggestion: the shot cannot render or be staged until the filmmaker accepts it. A new prompt for a shot that already has one is saved right away and is what renders next; the filmmaker can go back to the old one.',
@@ -797,7 +740,7 @@ const TOOL_PARAMS: Anthropic.Beta.Messages.BetaTool[] = TOOLS.map((t) => {
 
 /** Whole film has the story and the storyboard in its instructions already. */
 const NOT_IN = {
-  film: ['read_story', 'make_storyboard', 'retake_panel'],
+  film: ['read_story'],
   shot: ['get_storyboard'],
 };
 const allowed = (name: string, oneShot: boolean) =>

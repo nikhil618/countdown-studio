@@ -231,14 +231,16 @@ pictures and clips made from them. You can delete it; the studio makes them agai
 
 Once a shot has its pictures, its chat on **Direct** offers **Make a storyboard first** and **Write the prompt directly**.
 
-1. **Make a storyboard first** plans 4 or 6 moments of the shot, from its first frame to its last. MiniMax H3 Image draws each one as its own picture, from the shot's character, place and prop pictures.
-2. The panels open in the **Library**, where storyboards sit beside characters, places and props. The chat shows how far they are and links there. Under each panel, **Retake** draws it again and **Edit** lets you change its words first. Every take is kept: tap an earlier one to use it. The other panels stay as they are.
-3. **Merge into one storyboard** puts the panels you picked in one picture, 2048 pixels along the short side, which is the most H3 reads of a reference (3648x2048 for 4 panels in 16:9, 2432x2048 for 6). If you change a panel later, press **Merge again**. The merged storyboard is saved as a library item, with its panels as views. It goes with its own shot, so it isn’t offered as a reference for other shots.
+1. **Make a storyboard first** opens the shot's storyboard in the **Library**, with its own chat, like the builder for characters, props and places. The first message is ready to send; nothing is planned or drawn before that.
+2. The Director plans 4 or 6 moments of the shot, from its first frame to its last, and draws the first one. MiniMax H3 Image draws each panel as its own picture, from the shot's character, place and prop pictures. Say what to change, or ask for the next panel. Under each panel, **Draw** and **Retake** do the same without the chat, and **Edit** lets you change its words first. Every take is kept: tap an earlier one to use it. Asking for a different storyboard starts a new version and keeps the old one.
+3. **Merge into one storyboard** puts the panels you picked in one picture, 2048 pixels along the short side, which is the most H3 reads of a reference (3648x2048 for 4 panels in 16:9, 2432x2048 for 6). If you change a panel later, press **Merge again**.
 4. Back in the shot’s chat, **Write the prompt from it** has the Director describe every panel in order, as one continuous take.
 
 The merged storyboard also goes to H3 as one more reference picture. On the shot's page you can switch that off, or stop using the storyboard. It needs a free picture input in your shot video workflow. A shot that carries on from the one before has no storyboard, because the take before it already sets how it opens.
 
-Panels use the default **Storyboard panel** workflow in **Settings**. The instructions the model gets are under **Prompts**, **Storyboard writer**.
+Every storyboard is in the **Library**, under **Storyboards**, one card per shot, and its chat is in **Chats**. Deleting the chat there keeps the storyboard.
+
+Panels use the default **Storyboard panel** workflow in **Settings**. The instructions the model gets are under **Prompts**, **Storyboard builder**.
 
 ### Block out a shot first
 

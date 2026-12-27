@@ -19,16 +19,20 @@ import {
   projects,
   proposals,
   shots,
+  storyboardChats,
 } from '../db/schema.js';
 import { badRequest, conflict, now } from '../lib/http.js';
 import { buildBusy, buildDto } from '../llm/builder.js';
 import { chatHistory, isRunning } from '../llm/director.js';
+import { boardChatBusy } from '../llm/storyboardchat.js';
 import { shotCodes } from './codes.js';
 import { projectAssetList } from './projects.js';
+import { shotStoryboards } from './storyboards.js';
 
 type Mark = typeof conversationMarks.$inferSelect;
 
 export const buildKey = (id: string) => `build:${id}`;
+export const boardKey = (shotId: string) => `storyboard:${shotId}`;
 /** A Director chat: a shot's own, or Whole film. */
 export const directorKey = (projectId: string, shotId: string | null) =>
   shotId ? `director:${projectId}:${shotId}` : `director:${projectId}`;
@@ -136,6 +140,74 @@ function buildConversations(db: Db, projectId: string): Conversation[] {
   return out;
 }
 
+/** The chats where shots' storyboards are planned and drawn. */
+function boardConversations(db: Db, projectId: string): Conversation[] {
+  const rows = db
+    .select({ chat: storyboardChats, title: shots.title })
+    .from(storyboardChats)
+    .innerJoin(shots, eq(shots.id, storyboardChats.shotId))
+    .where(eq(shots.projectId, projectId))
+    .all();
+  if (!rows.length) return [];
+  const codes = shotCodes(db, [projectId]);
+  return rows.map(({ chat, title }) => {
+    const all = shotStoryboards(db, chat.shotId);
+    const b = all.versions[0];
+    const code = codes.get(chat.shotId) ?? '';
+    const takes = b?.panels.flatMap((p) => p.takes) ?? [];
+    const making = takes.filter((t) => t.status === 'making').length;
+    const waiting = takes.filter((t) => t.status === 'waiting');
+    const drawn = b?.panels.filter((p) => p.picked).length ?? 0;
+    const pictures = (b?.panels ?? []).flatMap((p) => {
+      const url = p.takes.find((t) => t.job_id === p.picked)?.url;
+      return url ? [url] : [];
+    });
+    let status: Conversation['status'] = 'paused';
+    let text = b ? `${drawn} of ${b.panels.length} panels drawn.` : 'Only talk so far.';
+    if (boardChatBusy(chat.shotId)) {
+      status = 'making';
+      text = 'The Director is answering.';
+    } else if (making) {
+      status = 'making';
+      text = `Drawing ${plural(making + waiting.length, 'panel')}.`;
+    } else if (waiting.length) {
+      status = 'waiting';
+      text = waiting[0]!.waiting_for ?? 'Waiting for a pod.';
+    } else if (b?.sheet_url && b.sheet_current) {
+      status = 'saved';
+      text = all.in_use === b.id ? `Merged. ${code} follows it.` : 'Merged.';
+    } else if (b && drawn === b.panels.length) {
+      status = 'needs_you';
+      text = 'Every panel is drawn. Merge them.';
+    }
+    return {
+      key: boardKey(chat.shotId),
+      type: 'storyboard',
+      kind: 'storyboard',
+      title: `${code} ${title}`.trim(),
+      project_id: projectId,
+      build_id: null,
+      shot_id: chat.shotId,
+      turn_id: null,
+      last_text: snippet(chat.log.findLast((m) => m.text)?.text ?? ''),
+      last_at: chat.updatedAt,
+      messages: chat.log.filter((m) => m.you).length,
+      status,
+      status_text: text,
+      pending: making + waiting.length,
+      done: takes.filter((t) => t.status === 'ready').length,
+      thumbs: (b?.sheet_url && b.sheet_current ? [b.sheet_url] : pictures).slice(0, 4),
+      options: [],
+      views_to_accept: 0,
+      ready_to_save: false,
+      saved_asset_id: null,
+      starred: false,
+      tags: [],
+      archived: false,
+    };
+  });
+}
+
 /** The Whole film chat and every shot's own chat that has messages. */
 function directorConversations(db: Db, projectId: string): Conversation[] {
   const used = db
@@ -219,7 +291,11 @@ function directorConversations(db: Db, projectId: string): Conversation[] {
 
 /** Every conversation in a project, newest first, with its star, tags and archive. */
 export function listConversations(db: Db, projectId: string): ConversationList {
-  const all = [...buildConversations(db, projectId), ...directorConversations(db, projectId)];
+  const all = [
+    ...buildConversations(db, projectId),
+    ...boardConversations(db, projectId),
+    ...directorConversations(db, projectId),
+  ];
   const keys = all.map((c) => c.key);
   const marks = new Map<string, Mark>(
     keys.length
@@ -243,9 +319,9 @@ export function listConversations(db: Db, projectId: string): ConversationList {
     tags: [...counts]
       .map(([tag, count]) => ({ tag, count }))
       .sort((a, b) => a.tag.localeCompare(b.tag)),
-    // Two chats at most: the Director, and the Library with its builds.
+    // Two chats at most: the Director, and the Library with its builds and storyboards.
     needs_you: new Set(
-      all.filter((c) => !c.archived && c.status === 'needs_you').map((c) => c.type),
+      all.filter((c) => !c.archived && c.status === 'needs_you').map((c) => c.type === 'director'),
     ).size,
   };
 }
@@ -260,6 +336,10 @@ function projectOf(db: Db, key: string): string | null {
       .where(eq(assetBuilds.id, a))
       .get();
     if (r) return r.p;
+  }
+  if (type === 'storyboard' && a && b === undefined) {
+    const s = db.select({ p: shots.projectId }).from(shots).where(eq(shots.id, a)).get();
+    if (s) return s.p;
   }
   if (type === 'director' && a && c === undefined) {
     const known = b
@@ -295,8 +375,8 @@ export function patchConversation(db: Db, key: string, body: PatchConversationBo
 /**
  * Deletes a conversation for good, not just archived.
  * A build goes with its pictures (the jobs that made them leave the queue and Takes); an asset
- * it already saved stays in the library. A Director chat goes with its suggested changes;
- * shots and their renders stay. Refused while it is answering or a picture is on a pod.
+ * it already saved stays in the library. A storyboard's panels stay when its chat goes, as the shot
+ * may follow them. A Director chat goes with its suggested changes; shots and their renders stay. Refused while it is answering or a picture is on a pod.
  */
 export function deleteConversation(db: Db, key: string) {
   const projectId = projectOf(db, key);
@@ -334,6 +414,17 @@ export function deleteConversation(db: Db, key: string) {
       tx.delete(assetBuilds).where(eq(assetBuilds.id, id)).run();
     });
     return { key, deleted: true, pictures: jobIds.length };
+  }
+  if (type === 'storyboard') {
+    if (boardChatBusy(id))
+      throw conflict({ code: 'CHAT_BUSY', message: 'Still answering. Try again in a moment.' });
+    const chat = db.select().from(storyboardChats).where(eq(storyboardChats.shotId, id)).get();
+    db.transaction((tx) => {
+      if (chat) tx.delete(llmDebug).where(eq(llmDebug.buildId, chat.id)).run();
+      tx.delete(conversationMarks).where(eq(conversationMarks.key, key)).run();
+      tx.delete(storyboardChats).where(eq(storyboardChats.shotId, id)).run();
+    });
+    return { key, deleted: true, pictures: 0 };
   }
   const chat = shotId ?? null;
   if (isRunning(projectId!, chat))

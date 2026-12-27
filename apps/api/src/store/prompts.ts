@@ -104,8 +104,8 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
     ],
   },
   storyboard: {
-    name: 'Storyboard writer',
-    when: 'Storyboard in a shot’s chat. Plans the panels, which are then drawn one by one.',
+    name: 'Storyboard builder',
+    when: 'A storyboard’s chat in the Library. Plans the panels with you and draws them one at a time.',
     vars: [
       'project.name',
       'project.direction',
@@ -114,6 +114,7 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'shot.seconds',
       'shot.description',
       'shot.pictures',
+      'shot.storyboard',
     ],
   },
   shot_prompt: {

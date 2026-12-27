@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BuildPicture } from './llm.js';
+import { Attachment, BuildPicture } from './llm.js';
 
 /**
  * A shot's storyboard: a few moments of its one take, each drawn on its own from the shot's
@@ -51,17 +51,40 @@ export const ShotStoryboards = z.object({
 });
 export type ShotStoryboards = z.infer<typeof ShotStoryboards>;
 
-/** A storyboard with its shot, for the Library. */
+/** The chat where a shot's storyboard is worked out and its panels are drawn one at a time. */
+export const StoryboardChat = z.object({
+  /** Null until the first message. */
+  id: z.string().nullable(),
+  shot_id: z.string(),
+  log: z.array(
+    z.object({
+      you: z.boolean(),
+      text: z.string(),
+      attachments: z.array(Attachment.extend({ url: z.string() })).optional(),
+      /** The storyboard planned at this point. */
+      board: z.string().optional(),
+      /** The panel picture sent to the pods at this point. */
+      panel: z.object({ board: z.string(), n: z.number().int(), job_id: z.string() }).optional(),
+    }),
+  ),
+  running: z.boolean(),
+  /** Why the shot can't have a storyboard now. */
+  blocked: z.string().nullable(),
+});
+export type StoryboardChat = z.infer<typeof StoryboardChat>;
+
+/** A shot's storyboards as one card in the Library: the one it follows, else the newest. */
 export const StoryboardSummary = z.object({
   shot_id: z.string(),
   shot_code: z.string(),
   shot_title: z.string(),
   project_id: z.string(),
   project_name: z.string(),
-  storyboard: Storyboard,
+  /** How many the shot has. */
+  versions: z.number().int(),
+  /** Null while it is only talked about. */
+  storyboard: Storyboard.nullable(),
   in_use: z.boolean(),
-  /** The library asset its merged picture is saved as; null until it is merged. */
-  asset_id: z.string().nullable(),
 });
 export type StoryboardSummary = z.infer<typeof StoryboardSummary>;
 

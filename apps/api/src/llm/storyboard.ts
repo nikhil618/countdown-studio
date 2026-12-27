@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { eq, inArray } from 'drizzle-orm';
-import { z } from 'zod';
 import {
   assetKindWords,
   type FrameShape,
@@ -21,11 +20,9 @@ import { newId } from '../lib/ids.js';
 import { smallPicture } from '../lib/smallpicture.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { ffmpeg } from '../render/ffmpeg.js';
-import { guideBrief } from '../store/blockouts.js';
 import { filesFor, finishJob, queueImageJob } from '../store/jobs.js';
 import { ensureBlob } from '../store/library.js';
 import { guideShot } from '../store/promptguide.js';
-import { systemPrompt } from '../store/prompts.js';
 import { getShot } from '../store/shots.js';
 import {
   drawnFor,
@@ -34,15 +31,12 @@ import {
   pickedFiles,
   sameRefs,
   savePanels,
-  shelve,
-  shotStoryboards,
   storyboardRow,
   storyboardRows,
   useStoryboard,
   type StoryboardRow,
 } from '../store/storyboards.js';
 import { projectDefaults } from '../store/workflows.js';
-import { callModel, textOf, type CallContext } from './call.js';
 
 /** About 4 megapixels, which H3 Image is tuned for. The sides are multiples of 32. */
 const PANEL_SIZE: Record<FrameShape, { width: number; height: number }> = {
@@ -60,9 +54,7 @@ const ASPECT: Record<FrameShape, number> = {
   '2.39:1': 2.39,
 };
 
-const Panels = z.object({
-  panels: z.array(z.object({ moment: z.string(), caption: z.string(), view: z.string() })),
-});
+export type PanelPlan = { moment: string; caption: string; view: string };
 
 const frameShape = (db: Db, projectId: string) =>
   db.select({ f: projects.frameShape }).from(projects).where(eq(projects.id, projectId)).get()!
@@ -109,59 +101,31 @@ export function storyboardBlock(db: Db, shot: Shot): string | undefined {
   return undefined;
 }
 
-/** Plans a shot's panels with the model and sends each one to the pods as its own picture. */
-export async function makeStoryboard(
-  env: { db: Db; projectId: string; call: Omit<CallContext, 'purpose' | 'promptVersion'> },
+/** The shot's pictures changed, so the `<Subject N>` tags in the words no longer fit them. */
+const shotChanged = (code: string) =>
+  conflict({
+    code: 'SHOT_CHANGED',
+    message: `The pictures on ${code} changed after this storyboard was planned. Plan a new one.`,
+  });
+
+/** Starts a new storyboard of a shot. Nothing is drawn until a panel is asked for. */
+export function planStoryboard(
+  db: Db,
+  /** The shot as the panels were written for. */
   shot: Shot,
-  { panels, notes }: { panels?: PanelCount; notes: string },
-): Promise<StoryboardRow> {
-  const { db } = env;
-  const sys = systemPrompt(db, 'storyboard', { projectId: env.projectId, shotId: shot.id });
-  const schema = z.toJSONSchema(Panels) as Record<string, unknown>;
-  delete schema.$schema;
-  const last = storyboardRows(db, shot.id)[0];
-  const ask = [
-    `Write the storyboard for ${shot.code} in ${panels ?? '4 or 6'} panels.`,
-    notes && `The filmmaker asks: ${notes}`,
-    notes && last && sameRefs(last, shot)
-      ? `The storyboard before this one. Keep what they don't ask to change:\n${last.panels.map((p, i) => `Panel ${i + 1} (${p.moment}), ${p.caption}: ${p.view}`).join('\n')}`
-      : '',
-    guideBrief(db, shot),
-  ];
-  const msg = await callModel(
-    { ...env.call, purpose: 'storyboard', promptVersion: sys.version, shotId: shot.id },
-    {
-      max_tokens: 12000,
-      system: sys.text,
-      messages: [{ role: 'user', content: ask.filter(Boolean).join('\n\n') }],
-      output_config: { format: { type: 'json_schema', schema } },
-    },
-  );
-  const refused = (message: string) => badRequest({ code: 'STORYBOARD_FAILED', message });
-  if (msg.stop_reason === 'refusal') throw refused('The model declined to write it.');
-  if (msg.stop_reason === 'max_tokens') throw refused('The storyboard was cut off.');
-  let written: z.infer<typeof Panels>['panels'];
-  try {
-    written = Panels.parse(JSON.parse(textOf(msg))).panels.filter((p) => p.view.trim());
-  } catch {
-    throw refused('The storyboard came back in the wrong shape.');
-  }
-  const count = panels ?? (written.length >= 6 ? 6 : 4);
-  if (written.length < count) throw refused(`Only ${written.length} panels came back. Try again.`);
-  // Five would leave an empty place: keep the first frame, the last one and those between.
-  written = [...written.slice(0, count - 1), written.at(-1)!];
-  // Writing takes a while; the tags count the refs the shot had then.
+  panels: PanelPlan[],
+  request: string,
+): StoryboardRow {
   const at = getShot(db, shot.id);
-  if (at.revision !== shot.revision)
-    throw conflict({
-      code: 'SHOT_CHANGED',
-      message: `${shot.code} changed while its storyboard was being written. Try again.`,
-    });
+  const block = storyboardBlock(db, at);
+  if (block) throw badRequest({ code: 'NO_STORYBOARD', message: block });
+  if (!sameRefs({ drawnFor: drawnFor(shot) }, at)) throw shotChanged(shot.code);
   const id = newId('board');
   db.transaction((tx) => {
     const t = tx as unknown as Db;
-    // Panels of the one before that no pod has taken yet aren't wanted any more.
-    const old = storyboardRows(t, shot.id).flatMap((r) => r.panels.flatMap((p) => p.job_ids));
+    const before = storyboardRows(t, shot.id);
+    // Panels of the ones before that no pod has taken yet aren't wanted any more.
+    const old = before.flatMap((r) => r.panels.flatMap((p) => p.job_ids));
     if (old.length)
       for (const j of t.select().from(jobs).where(inArray(jobs.id, old)).all())
         if (j.status === 'queued') finishJob(t, j.id, 'canceled');
@@ -169,17 +133,11 @@ export async function makeStoryboard(
       .values({
         id,
         shotId: shot.id,
-        number: (storyboardRows(t, shot.id)[0]?.number ?? 0) + 1,
-        request: notes,
-        panels: written.map((p, i) => ({
-          moment: p.moment.trim(),
-          caption: p.caption.trim(),
-          view: p.view.trim(),
-          job_ids: [drawPanel(t, shot, i + 1, p.view)],
-          picked: null,
-        })),
+        number: (before[0]?.number ?? 0) + 1,
+        request,
+        panels: panels.map((p) => ({ ...p, job_ids: [], picked: null })),
         sheet: null,
-        drawnFor: drawnFor(shot),
+        drawnFor: drawnFor(at),
         createdAt: now(),
       })
       .run();
@@ -187,26 +145,38 @@ export async function makeStoryboard(
   return storyboardRow(db, id);
 }
 
-/** Draws one panel again, with new words when given. The newest finished take is used. */
-export function retakePanel(db: Db, id: string, number: number, view?: string): ShotStoryboards {
-  const r = storyboardRow(db, id);
+function panelOf(r: StoryboardRow, number: number) {
   const p = r.panels[number - 1];
   if (!p)
     throw badRequest({
       code: 'NO_PANEL',
       message: `Storyboard ${r.number} has ${r.panels.length} panels.`,
     });
+  return p;
+}
+
+/** Changes what a panel says without drawing it. */
+export function rewordPanel(db: Db, id: string, number: number, to: Partial<PanelPlan>) {
+  const r = storyboardRow(db, id);
+  savePanels(db, id, r.panels.with(number - 1, { ...panelOf(r, number), ...to }));
+}
+
+/**
+ * Draws one panel, for the first time or again, with new words when given. The newest finished
+ * take is used. Returns the job.
+ */
+export function drawOnePanel(db: Db, id: string, number: number, view?: string): string {
+  const r = storyboardRow(db, id);
+  const p = panelOf(r, number);
   const shot = getShot(db, r.shotId);
-  if (!sameRefs(r, shot))
-    throw conflict({
-      code: 'SHOT_CHANGED',
-      message: `The pictures on ${shot.code} changed after this storyboard was drawn. Make a new one.`,
-    });
+  const block = storyboardBlock(db, shot);
+  if (block) throw badRequest({ code: 'NO_STORYBOARD', message: block });
+  if (!sameRefs(r, shot)) throw shotChanged(shot.code);
   const words = view?.trim() || p.view;
   const job = drawPanel(db, shot, number, words);
   const next = { ...p, view: words, job_ids: [...p.job_ids, job], picked: null };
   savePanels(db, id, r.panels.with(number - 1, next));
-  return shotStoryboards(db, r.shotId);
+  return job;
 }
 
 /** The most H3 video reads of a reference picture, along its short side. */
@@ -271,7 +241,6 @@ export async function mergeStoryboard(
     const { sha256, bytes } = await blobs.put(createReadStream(to));
     ensureBlob(db, { sha256, bytes, mime: 'image/jpeg', filename: `storyboard_${r.number}.jpg` });
     db.update(storyboards).set({ sheet: { sha256, panels } }).where(eq(storyboards.id, id)).run();
-    shelve(db, id);
   } finally {
     await rm(to, { force: true });
   }

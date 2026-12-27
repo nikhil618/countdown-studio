@@ -5,6 +5,7 @@ import {
   BlockoutPlay,
   ShotBlockouts,
   ShotStoryboards,
+  StoryboardChat,
   StoryboardSummary,
   type UseStoryboardBody,
   type MakeBlockoutBody,
@@ -356,8 +357,13 @@ export const api = {
   /** Every shot's storyboard, for the Library. */
   allStoryboards: () => call('GET', '/api/storyboards', z.array(StoryboardSummary)),
   storyboards: (shotId: string) => call('GET', `/api/shots/${shotId}/storyboards`, ShotStoryboards),
-  /** Draws one panel again, with new words when given. */
-  retakePanel: (id: string, n: number, view?: string) =>
+  /** The chat where a shot's storyboard is planned and drawn. */
+  storyboardChat: (shotId: string) =>
+    call('GET', `/api/shots/${shotId}/storyboard-chat`, StoryboardChat),
+  storyboardMessage: (shotId: string, text: string, attachments: Attachment[]) =>
+    call('POST', `/api/shots/${shotId}/storyboard-chat`, StoryboardChat, { text, attachments }),
+  /** Draws one panel, for the first time or again, with new words when given. */
+  drawPanel: (id: string, n: number, view?: string) =>
     call('POST', `/api/storyboards/${id}/panels/${n}/retake`, ShotStoryboards, { view }),
   /** Which take of a panel goes in the storyboard. */
   pickPanel: (id: string, n: number, job_id: string) =>
