@@ -58,6 +58,8 @@ export const LlmSettings = z.object({
   max_steps: z.number().int().min(1).max(40).default(12),
   /** Keep the exact system and user prompts of each model call, to show beside the replies. */
   debug: z.boolean().default(false),
+  /** Offer the features still being tried out: storyboards and blockouts. */
+  experimental: z.boolean().default(false),
 });
 export type LlmSettings = z.infer<typeof LlmSettings>;
 

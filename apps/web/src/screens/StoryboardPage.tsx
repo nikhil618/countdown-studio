@@ -5,6 +5,7 @@ import type { Attachment, Shot, ShotStoryboards, StoryboardChat } from '@studio/
 import { api } from '../api';
 import { useCurrent } from '../state';
 import { SentAttachments } from '../components/Attachments';
+import { Thinking } from '../components/Thinking';
 import { BuildChat, type QueueRow } from '../components/BuildChat';
 import { DebugPrompts } from '../components/DebugPrompts';
 import { Markdown } from '../components/Markdown';
@@ -161,7 +162,7 @@ function Chat({ shot, chat, all }: { shot: Shot; chat: StoryboardChat; all: Shot
         }
         return <Markdown key={i} text={m.text} />;
       })}
-      {busy && <p className="m-0 text-muted">Thinking…</p>}
+      {busy && <Thinking />}
       {debug && !busy && chat.id && length > 0 && <DebugPrompts key={length} buildId={chat.id} />}
       <ErrorText error={say.error} />
     </BuildChat>

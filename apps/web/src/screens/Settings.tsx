@@ -37,6 +37,7 @@ export function SettingsScreen() {
         <h1 className="m-0 mb-3 text-2xl font-medium tracking-tight">Settings</h1>
         {[
           ['#llm', 'Cloud model'],
+          ['#experimental', 'Experimental features'],
           ['#defaults', 'Workflow defaults'],
           ['#pods', 'Pods'],
           ['#studio', 'Time limits and backups'],
@@ -57,6 +58,7 @@ export function SettingsScreen() {
       </nav>
       <div className="flex min-w-0 flex-[999_1_640px] flex-col gap-10">
         <CloudModel />
+        <Experimental />
         <Defaults />
         <Pods />
         <Studio />
@@ -280,6 +282,42 @@ function CloudModel() {
           </div>
         </>
       )}
+    </section>
+  );
+}
+
+/** Features still being tried out, off until switched on. */
+function Experimental() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['llm'], queryFn: api.llmSettings });
+  const save = useMutation({
+    mutationFn: (experimental: boolean) => api.setLlmSettings({ experimental }),
+    onSuccess: (v) => qc.setQueryData(['llm'], v),
+  });
+  const on = !!q.data?.experimental;
+  return (
+    <section id="experimental" aria-labelledby="experimental-h" className="flex flex-col gap-2">
+      <h2 id="experimental-h" className="m-0 text-xl font-medium">
+        Experimental features
+      </h2>
+      <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15px]">
+        <input
+          type="checkbox"
+          role="switch"
+          aria-checked={on}
+          className="size-[18px] flex-none accent-accent"
+          checked={on}
+          disabled={!q.data || save.isPending}
+          onChange={(e) => save.mutate(e.target.checked)}
+        />
+        Storyboards and blockouts
+      </label>
+      <p className="m-0 text-[13px] text-muted">
+        Adds storyboards to Direct and the Library, and blockouts to each shot. While this is off,
+        the ones you made are kept, and a shot whose renders already follow one still shows it, so
+        you can stop using it there.
+      </p>
+      <ErrorText error={q.error ?? save.error} />
     </section>
   );
 }

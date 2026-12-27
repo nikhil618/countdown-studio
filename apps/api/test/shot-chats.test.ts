@@ -103,6 +103,9 @@ describe('shot chats', () => {
     expect(tools.map((t) => t.name)).toContain('read_story');
     expect(tools.map((t) => t.name)).not.toContain('get_storyboard');
 
+    // Storyboards are only offered once they are switched on.
+    expect(rain).toContain('never offer one');
+
     // Whole film keeps the story and the storyboard, and hears nothing from the shots.
     await s.tell('FILM-TALK again', s.shots[0], 'film');
     const film = s.sent();
@@ -117,6 +120,10 @@ describe('shot chats', () => {
       'RAIN-TALK second',
     ]);
     expect((await s.history(s.shots[2])).turns).toEqual([]);
+
+    await inject('PUT', '/api/director/model', { experimental: true });
+    await s.tell('RAIN-TALK third', s.shots[0]);
+    expect(s.sent()).not.toContain('never offer one');
   });
 
   it('changes only its own shot, and reports decisions to the chat that suggested', async () => {

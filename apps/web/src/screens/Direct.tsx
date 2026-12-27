@@ -54,12 +54,16 @@ import {
 import { Chip, ErrorText, VoiceIcon, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 import { Pic } from '../components/Pic';
 import { PageSpinner } from '../components/Spinner';
+import { Thinking } from '../components/Thinking';
+import { useExperimental } from '../components/experimental';
 
 const MAX_PICTURES = 9;
 const MAX_VOICES = 3;
 
 /** The turn being streamed, shown under the saved ones until it ends. */
 type Live = {
+  /** Known once the Director starts on it. */
+  turnId?: string;
   user: string;
   files: ChatTurn['attachments'];
   reply: string;
@@ -173,8 +177,9 @@ function Chat({
   const history = useQuery({
     queryKey: ['chat', pid, own ?? 'film'],
     queryFn: () => api.chatHistory(pid, own),
-    // Answering in another chat: look again until it is free.
-    refetchInterval: (q) => (q.state.data?.busy_in ? 2000 : false),
+    // Answering in another chat, or here without us hearing it: look again until it is free.
+    refetchInterval: (q) =>
+      q.state.data?.busy_in || (q.state.data?.running && !live) ? 2000 : false,
   });
   const llm = useQuery({ queryKey: ['llm'], queryFn: api.llmSettings });
   const [draft, setDraftState] = useState(() => drafts.get(draftKey) ?? '');
@@ -196,6 +201,7 @@ function Chat({
   const onEvent = (e: ChatEvent) => {
     setLive((l) => {
       if (!l) return l;
+      if (e.type === 'turn') return { ...l, turnId: e.turn_id };
       if (e.type === 'text') return { ...l, reply: l.reply + e.text };
       if (e.type === 'step') return { ...l, steps: [...l.steps, e.step] };
       if (e.type === 'proposal') return { ...l, proposals: [...l.proposals, e.proposal] };
@@ -252,7 +258,10 @@ function Chat({
   const current = turns.slice(freshAt + 1);
   const [showEarlier, setShowEarlier] = useState<boolean | null>(null);
   const earlierOpen = showEarlier ?? earlier.some((t) => t.turn_id === turnAsked);
-  const visible = earlierOpen ? turns : current;
+  // The turn being answered is saved as it goes, so it is in the history too. Shown only once, at
+  // the end, or accepting a card halfway would leave a second copy of it.
+  const saved = live && turns.find((t) => t.turn_id === live.turnId);
+  const visible = (earlierOpen ? turns : current).filter((t) => t !== saved);
   const [promptOpen, setPromptOpen] = useState(() => promptOpened.has(draftKey));
   const openPrompt = () => {
     promptOpened.add(draftKey);
@@ -279,12 +288,18 @@ function Chat({
   };
   const files = useAttachments();
   const busyIn = live ? null : (history.data?.busy_in ?? null);
+  /** The Director is answering here, even if this page has yet to pick the answer up. */
+  const thinking = !!live || !!history.data?.running;
   const canSend =
-    !live && !busyIn && !files.uploading && (!!draft.trim() || files.attachments.length > 0);
+    !thinking &&
+    !history.isPending &&
+    !busyIn &&
+    !files.uploading &&
+    (!!draft.trim() || files.attachments.length > 0);
   const send = (text: string) => {
     const sent = files.attachments;
     const t = text.trim() || (sent.length ? 'Here are the attached files.' : '');
-    if (!t || live || busyIn || files.uploading) return;
+    if (!t || thinking || history.isPending || busyIn || files.uploading) return;
     // The first shots appear while it answers; stay in this chat instead of jumping to theirs.
     if (film) onChat('film');
     setDraft('');
@@ -323,23 +338,25 @@ function Chat({
   );
   const noRefs = !!shot && (unbuilt || !shot.refs.some((r) => r.role === 'picture'));
   const written = !!shot && !!joinPromptSections(shot.prompt_sections);
+  const experimental = useExperimental();
   const boards = useStoryboards(film ? undefined : shot).query.data;
   const board = boards?.versions[0];
   /** Until the prompt is written from it, the storyboard shows at the end of the chat. */
   const boardCard =
+    experimental &&
     !!board &&
     !(written && boardDone(boards)) &&
     // Starting fresh leaves one from before it behind; its button still opens it.
     !(history.data?.fresh_at && board.created_at < history.data.fresh_at);
   /** Storyboards are made in their own chat, for a shot that has its pictures. */
-  const canBoard = !film && !!shot && !noRefs && shot.join?.kind !== 'continues';
+  const canBoard = experimental && !film && !!shot && !noRefs && shot.join?.kind !== 'continues';
   const chips = !shot
     ? ['Break the story into shots']
     : film
       ? ['Plan the next shots', 'Check the storyboard for gaps']
       : noRefs
         ? [`Find what ${shot.code} needs`]
-        : shot.join?.kind === 'continues'
+        : !experimental || shot.join?.kind === 'continues'
           ? [`Write the prompt for ${shot.code}`, `Check ${shot.code} for continuity`]
           : [
               ...(!board || !boardDone(boards)
@@ -409,7 +426,7 @@ function Chat({
             Whole film
           </Chip>
         </div>
-        {remembers && !live && !history.data?.running && (
+        {remembers && !thinking && (
           <button
             type="button"
             aria-expanded={askFresh}
@@ -485,7 +502,7 @@ function Chat({
               have={have}
               debug={!!llm.data?.debug}
               onOpen={film ? openShot : undefined}
-              onSend={live || busyIn ? undefined : send}
+              onSend={thinking || busyIn ? undefined : send}
             />
             {t.turn_id === history.data?.fresh_after && (
               <p
@@ -506,8 +523,8 @@ function Chat({
             live
             turn={{
               turn_id: 'live',
-              user: live.user,
-              attachments: live.files,
+              user: live.user || saved?.user || '',
+              attachments: live.files.length ? live.files : (saved?.attachments ?? []),
               shot_id: own ?? null,
               reply: live.reply,
               steps: live.steps,
@@ -542,7 +559,7 @@ function Chat({
           </p>
         )}
         <div className="flex flex-wrap gap-2">
-          {!live && canBoard && !boardCard && (
+          {!thinking && canBoard && !boardCard && (
             <BoardLink
               shotId={shot.id}
               className="inline-flex min-h-9 items-center rounded-lg border border-line px-3 text-[13px] text-[#cfd3e5] no-underline"
@@ -550,7 +567,7 @@ function Chat({
               {board ? OPEN_BOARD : written ? NEW_BOARD : BOARD_FIRST}
             </BoardLink>
           )}
-          {!live &&
+          {!thinking &&
             !busyIn &&
             chips.map((c) => (
               <button
@@ -562,7 +579,7 @@ function Chat({
                 {c}
               </button>
             ))}
-          {!live && !film && noRefs && (
+          {!thinking && !film && noRefs && (
             <Link
               to="/library/build"
               search={{ from: 'direct' }}
@@ -595,26 +612,25 @@ function Chat({
           />
           <PendingAttachments state={files} />
           <div className="flex items-center justify-between gap-2">
-            <AttachButton state={files} disabled={!!live} />
+            <AttachButton state={files} disabled={thinking} />
             <span className="mr-auto text-[12px] text-faint">
               {history.data && history.data.tokens.input > 0
                 ? `${tokens(history.data.tokens.input)} tokens in, ${tokens(history.data.tokens.output)} out so far`
                 : ''}
             </span>
-            {live ? (
+            {thinking && (
               <button type="button" className={btnQuiet} onClick={() => api.cancelChat(pid)}>
                 Stop
               </button>
-            ) : (
-              <button
-                type="button"
-                className={btnPrimary}
-                disabled={!canSend}
-                onClick={() => send(draft)}
-              >
-                Send
-              </button>
             )}
+            <button
+              type="button"
+              className={btnPrimary}
+              disabled={!canSend}
+              onClick={() => send(draft)}
+            >
+              Send
+            </button>
           </div>
         </div>
       </div>
@@ -665,11 +681,7 @@ function Turn({
           ))}
         </p>
       )}
-      {turn.reply ? (
-        <Markdown text={turn.reply} />
-      ) : (
-        live && <p className="m-0 text-muted">Thinking…</p>
-      )}
+      {turn.reply && <Markdown text={turn.reply} />}
       {debug && !live && <DebugPrompts turnId={turn.turn_id} />}
       {needs.length > 0 && <NeedsCard pid={pid} needs={needs} have={have} onSend={onSend} />}
       {turn.proposals.map((p) => (
@@ -685,6 +697,7 @@ function Turn({
         />
       ))}
       {turn.note && <p className="m-0 text-sm text-warn">{turn.note}</p>}
+      {live && <Thinking />}
     </div>
   );
 }
@@ -857,6 +870,7 @@ function ProposalCard({
   onSend?: (text: string) => void;
 }) {
   const qc = useQueryClient();
+  const experimental = useExperimental();
   const written = !!joinPromptSections(shot?.prompt_sections ?? null);
   const suggested = (p.after.prompt_sections ?? {}) as Record<string, string>;
   /** The filmmaker's version of a suggested prompt, while they edit it. */
@@ -970,7 +984,7 @@ function ProposalCard({
           </p>
           {!awaiting && (
             <div className="flex flex-wrap gap-2">
-              {!onOpen && shot.join?.kind !== 'continues' && (
+              {experimental && !onOpen && shot.join?.kind !== 'continues' && (
                 <BoardLink shotId={shot.id} className={btnQuiet}>
                   {BOARD_FIRST}
                 </BoardLink>
@@ -1224,6 +1238,7 @@ function ShotPane({
     onSettled: refresh,
   });
 
+  const experimental = useExperimental();
   const pictures = shot.refs.filter((r) => r.role === 'picture');
   const voices = shot.refs.filter((r) => r.role === 'voice');
   const take = takes.data?.[0];
@@ -1440,7 +1455,7 @@ function ShotPane({
         <Staging shot={shot} />
         <CardsPanel detail={detail} shot={shot} />
         <StoryboardInUse shot={shot} />
-        <BlockoutPanel key={shot.id} shot={shot} />
+        <BlockoutPanel key={shot.id} shot={shot} offered={experimental} />
       </div>
 
       <aside

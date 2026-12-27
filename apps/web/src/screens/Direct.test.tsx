@@ -100,6 +100,7 @@ const llm = {
   key_env: 'ANTHROPIC_API_KEY',
   effort: 'high',
   max_steps: 12,
+  experimental: true,
   key_set: true,
 };
 
@@ -420,6 +421,68 @@ describe('Direct screen', () => {
     mount(history, undefined, ready({ join: { ...(two.shots[1]!.join! as object) } }));
     expect(await screen.findByRole('button', { name: 'Write the prompt for S1-C1' })).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Make a storyboard first' })).toBeNull();
+  });
+
+  it('leaves storyboards and blockouts out until they are switched on', async () => {
+    const kai = { asset_id: 'ast_k', kind: 'character', name: 'Kai', role: 'picture', url: '/x' };
+    const ready = {
+      ...detail,
+      shots: [{ ...shot, refs: [{ ...kai, version: 1 }] }],
+    } as unknown as typeof detail;
+    llm.experimental = false;
+    try {
+      mount(history, undefined, ready);
+      expect(
+        await screen.findByRole('button', { name: 'Write the prompt for S1-C1' }),
+      ).toBeVisible();
+      expect(screen.queryByRole('link', { name: /storyboard/i })).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Blockout' })).toBeNull();
+    } finally {
+      llm.experimental = true;
+    }
+    cleanup();
+    mount(history, undefined, ready);
+    expect(await screen.findByRole('region', { name: 'Blockout' })).toBeVisible();
+  });
+
+  it('keeps Thinking last and Send off while the Director answers', async () => {
+    const running = {
+      ...history,
+      running: true,
+      turns: [{ ...history.turns[0]!, reply: 'Reading the shot.' }],
+    };
+    mount(running);
+    const mocked = globalThis.fetch;
+    const line = (e: unknown) => `data: ${JSON.stringify(e)}\n\n`;
+    let end = () => {};
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!url.includes('/chat/stream')) return mocked(url, init);
+      const body = new ReadableStream({
+        start(c) {
+          const say = (e: unknown) => c.enqueue(new TextEncoder().encode(line(e)));
+          say({ type: 'turn', turn_id: 'turn_1' });
+          say({ type: 'text', text: 'Reading the shot.' });
+          say({ type: 'proposal', proposal });
+          end = () => c.close();
+        },
+      });
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+    });
+    const thinking = await screen.findByText('Thinking');
+    const accept = await screen.findByRole('button', { name: 'Accept change' });
+    // The history holds the same turn; it shows once, with what they asked.
+    expect(screen.getAllByText('Make the threat visible')).toHaveLength(1);
+    const after = () => accept.compareDocumentPosition(thinking) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(after()).toBeTruthy();
+    fireEvent.click(accept);
+    await waitFor(() => expect(accept).toBeEnabled());
+    expect(screen.getAllByText('Make the threat visible')).toHaveLength(1);
+    expect(after()).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/^About S1-C1/), { target: { value: 'More rain' } });
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible();
+    end();
   });
 
   it('leaves a storyboard from before a fresh start behind its button', async () => {

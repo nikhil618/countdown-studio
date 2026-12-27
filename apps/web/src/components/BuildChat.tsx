@@ -39,7 +39,7 @@ export function BuildChat<Q extends QueueRow>({
   emptyQueue: string;
   /** A queued row was opened; gives the message in the chat to scroll to, or null for the end. */
   onOpen: (row: Q) => string | null;
-  /** How many messages there are; a new one scrolls the chat to its end. */
+  /** How many messages there are; a new one, or Thinking, scrolls the chat to its end. */
   length: number;
   initialDraft: string;
   about: string;
@@ -79,7 +79,7 @@ export function BuildChat<Q extends QueueRow>({
   };
   useEffect(() => {
     if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
-  }, [length]);
+  }, [length, busy]);
   return (
     <section
       aria-label="Director chat"

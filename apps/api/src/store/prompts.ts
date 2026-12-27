@@ -20,6 +20,7 @@ import { getShot } from './shots.js';
 import { projectPlaces } from './places.js';
 import { guideShot } from './promptguide.js';
 import { describeStoryboard } from './storyboards.js';
+import { getLlmSettings } from '../llm/settings.js';
 
 type VarDef = { about: string };
 
@@ -486,7 +487,11 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
         )
         .join('\n') || '(none)';
     v['shot.prompt'] = joinPromptSections(s.prompt_sections) || '(not written)';
-    v['shot.storyboard'] = describeStoryboard(db, s.id);
+    const board = describeStoryboard(db, s.id);
+    v['shot.storyboard'] =
+      board === '(none)' && !getLlmSettings(db).experimental
+        ? '(none, and storyboards are switched off: never offer one)'
+        : board;
     v['shot.voices'] = g.voices.map((r, i) => `<Audio ${i + 1}> ${r.name}`).join('\n') || '(none)';
     v['shot.references'] = studioSections(g).subjects || '(no references)';
     v['shot.retention'] = retentionFor(g) || '(no references)';
