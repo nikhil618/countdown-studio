@@ -475,4 +475,16 @@ export const MIGRATIONS: string[] = [
   );
   DELETE FROM assets WHERE kind = 'storyboard';
   `,
+  // Scene cards and shot cards, and which cards a saved prompt was written from.
+  `
+  CREATE TABLE scene_cards (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    part TEXT NOT NULL,
+    card TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, part)
+  );
+  ALTER TABLE shots ADD COLUMN card TEXT;
+  ALTER TABLE shots ADD COLUMN prompt_cards TEXT;
+  `,
 ];

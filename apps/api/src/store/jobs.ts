@@ -74,7 +74,7 @@ import {
   unpromptedJoins,
 } from './joins.js';
 import { fileUrl, importAsset } from './library.js';
-import { getShot, promptRepairs } from './shots.js';
+import { cardsChanged, getShot, promptRepairs } from './shots.js';
 import { checkShotPrompt } from './promptguide.js';
 import { panelFile, pickOutput } from './pictures.js';
 import { globalDefaults, loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
@@ -613,6 +613,12 @@ export function preflight(
   );
   problems.push(...guide.problems);
   warnings.push(...guide.warnings);
+  if (text && cardsChanged(db, shotId))
+    warnings.push({
+      code: 'CARD_PROMPT',
+      message:
+        'The scene card or shot card changed after this prompt was saved. Write the prompt again to follow it.',
+    });
   if (text && guidePromptStale(db, shot))
     warnings.push({
       code: 'BLOCKOUT_PROMPT',

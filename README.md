@@ -242,6 +242,23 @@ Every storyboard is in the **Library**, under **Storyboards**, one card per shot
 
 Panels use the default **Storyboard panel** workflow in **Settings**. The instructions the model gets are under **Prompts**, **Storyboard builder**.
 
+### Scene cards and shot cards
+
+Cards settle how a scene is directed before any prompt is written, so its shots agree. A scene is
+the shots that share a part.
+
+1. Open a shot on **Direct** and scroll to **Cards**. **Draft cards** has the model write the scene
+   card and a card for every shot of that scene, from the story, the shot list and what your
+   pictures show. It also lists lines and events of the story that no shot has.
+2. Change any field. A card saves when you click outside it. **Draft the missing cards** never
+   touches a card that is there; **Draft them again** writes over them, after asking.
+3. Write the shot's prompt, or write it again. The prompt writer follows the cards: the framing
+   first, then the action in order, in about 120 to 220 words. Without a shot card it writes as
+   before.
+
+The checks before a render say when a card changed after the prompt was saved. The card writer's
+own prompt is on **Prompts**, as **Card writer**.
+
 ### Block out a shot first
 
 A blockout is the shot played with plain 3D shapes: colored people with arms and legs on a gray set. It settles where everyone is and how the camera moves before you spend a render on it.

@@ -166,6 +166,18 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'request',
     ],
   },
+  scene_cards: {
+    name: 'Card writer',
+    when: 'Draft cards on Direct. Writes the scene card and the shot cards of one scene.',
+    vars: [
+      'project.name',
+      'project.direction',
+      'project.frame_shape',
+      'story.text',
+      'library.assets',
+      'shots.list',
+    ],
+  },
   blockout: {
     name: 'Blockout writer',
     when: 'Blockout on Direct. Turns what you describe into a 3D scene with camera moves.',

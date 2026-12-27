@@ -13,6 +13,7 @@ import {
   SaveBuildBody,
   ChatBody,
   ChatScope,
+  DraftCardsBody,
   ShotAssistBody,
   WritePromptBody,
   type ChatEvent,
@@ -64,6 +65,7 @@ import {
   saveBuild,
 } from '../llm/builder.js';
 import { analyzeStory, assistShot, writeShotPrompt } from '../llm/jobs.js';
+import { draftCards } from '../llm/cards.js';
 import { clearDebugCalls, listDebugCalls } from '../llm/call.js';
 import { acceptProposal, declineProposal, restorePrompt } from '../llm/proposals.js';
 import { badRequest, conflict } from '../lib/http.js';
@@ -266,6 +268,14 @@ export async function llmRoutes(
   app.post('/shots/:id/write-prompt', async (req) =>
     writeShotPrompt(deps, parse(ProjectId, req.params).id, parse(WritePromptBody, req.body).notes),
   );
+
+  // ---------- Cards ----------
+
+  /** Drafts a scene's cards with the model and saves the ones that are missing. */
+  app.post('/projects/:id/draft-cards', async (req) => {
+    const b = parse(DraftCardsBody, req.body);
+    return draftCards(deps, parse(ProjectId, req.params).id, b.part, b.replace);
+  });
 
   // ---------- Conversations ----------
 

@@ -9,10 +9,11 @@ import {
   PatchShotBody,
   PinAssetBody,
   SetJoinBody,
+  SetSceneCardBody,
   ShotMaterialsBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { parse } from '../lib/http.js';
+import { notFound, parse } from '../lib/http.js';
 import {
   createProject,
   deleteProject,
@@ -23,6 +24,7 @@ import {
   projectAssetList,
   unpinAsset,
 } from '../store/projects.js';
+import { saveSceneCard } from '../store/cards.js';
 import { setJoin } from '../store/joins.js';
 import { createShots, deleteShot, getShot, patchShot, setMaterials } from '../store/shots.js';
 
@@ -64,6 +66,14 @@ export async function projectRoutes(app: FastifyInstance, opts: { db: Db }) {
   app.delete('/projects/:id/assets/:assetId', async (req) => {
     const p = parse(PinParams, req.params);
     return unpinAsset(db, p.id, p.assetId);
+  });
+
+  app.put('/projects/:id/scene-card', async (req) => {
+    const { id } = parse(Id, req.params);
+    const b = parse(SetSceneCardBody, req.body);
+    if (!getProject(db, id).parts.some((p) => p.title === b.part)) throw notFound('Scene');
+    saveSceneCard(db, id, b.part, b.card);
+    return getProject(db, id);
   });
 
   // Shots

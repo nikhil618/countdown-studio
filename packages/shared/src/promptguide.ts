@@ -143,6 +143,8 @@ export type GuideShot = {
   voices: { name: string }[];
   /** Seconds at each end that are another take's, already filmed; the clip is that much longer. */
   held?: { start_s: number; end_s: number };
+  /** It has a shot card, so its prompt is short: the card settled what the shot needs. */
+  carded?: boolean;
 };
 
 const KIND_WORD: Record<string, string> = {
@@ -855,11 +857,14 @@ function r2vChecks(sections: Record<string, string>, shot: GuideShot, warnings: 
           'Two or more people, and nothing says who is on which side, so H3 can swap them. Say who is on the left half of the frame, who is on the right half and which way each one faces, and that the camera stays on the same side of them.',
       });
     const words = description.split(/\s+/).filter(Boolean).length;
-    if (words < 200 || words > 650)
+    const [least, most] = shot.carded ? [90, 650] : [200, 650];
+    if (words < least || words > most)
       warnings.push({
         code: 'DESCRIPTION_LENGTH',
         section: 'description',
-        message: `detailed_description is ${words} words. H3's guide asks for about 350 to 500: the composition, each subject's look and place in the frame, the light, the action, the camera and the sound.`,
+        message: shot.carded
+          ? `detailed_description is ${words} words. A shot with a card reads best at about 120 to 220: the framing, the light, then each action once.`
+          : `detailed_description is ${words} words. H3's guide asks for about 350 to 500: the composition, each subject's look and place in the frame, the light, the action, the camera and the sound.`,
       });
   }
 
