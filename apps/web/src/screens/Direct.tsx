@@ -140,6 +140,9 @@ const askBoard = (code: string) => `Make a storyboard for ${code} before writing
 /** Messages typed but not sent, by chat, so looking at another shot doesn't lose them. */
 const drafts = new Map<string, string>();
 
+/** Chats that started fresh where the shot's saved prompt was opened again, by chat. */
+const promptOpened = new Set<string>();
+
 function Chat({
   detail,
   shot,
@@ -232,9 +235,28 @@ function Chat({
     } else el.scrollTop = el.scrollHeight;
   }, [history.data, live, turnAsked]);
 
+  // Starting fresh folds away everything before it; a link to one of those turns opens them.
+  const turns = history.data?.turns ?? [];
+  const freshAt = turns.findIndex((t) => t.turn_id === history.data?.fresh_after);
+  const earlier = turns.slice(0, freshAt + 1);
+  const current = turns.slice(freshAt + 1);
+  const [showEarlier, setShowEarlier] = useState<boolean | null>(null);
+  const earlierOpen = showEarlier ?? earlier.some((t) => t.turn_id === turnAsked);
+  const visible = earlierOpen ? turns : current;
+  const [promptOpen, setPromptOpen] = useState(() => promptOpened.has(draftKey));
+  const openPrompt = () => {
+    promptOpened.add(draftKey);
+    setPromptOpen(true);
+  };
+  /** The saved prompt is from before the fresh start, and nothing here has touched it since. */
+  const promptFolded =
+    earlier.length > 0 &&
+    !promptOpen &&
+    !current.some((t) => t.proposals.some((p) => p.kind === 'set_prompt'));
+
   /** Shots with a prompt from the Director still waiting for a yes or no. */
   const awaiting = new Set(
-    [...(history.data?.turns ?? []).flatMap((t) => t.proposals), ...(live?.proposals ?? [])]
+    [...visible.flatMap((t) => t.proposals), ...(live?.proposals ?? [])]
       .filter((p) => p.kind === 'set_prompt' && p.status === 'pending')
       .map((p) => p.shot_id),
   );
@@ -251,6 +273,8 @@ function Chat({
     [...boardTurn].filter(([, t]) => t === turnId).map(([id]) => id);
   const setShot = useCurrent((s) => s.setShot);
   const openShot = (id: string) => {
+    // Asked for by name, so it shows even if that chat started fresh.
+    promptOpened.add(`${pid}:${id}`);
     setShot(pid, id);
     onChat('shot');
   };
@@ -284,13 +308,14 @@ function Chat({
     mutationFn: () => api.freshChat(pid, own),
     onSuccess: () => {
       setAskFresh(false);
+      setShowEarlier(false);
+      promptOpened.delete(draftKey);
+      setPromptOpen(false);
       refresh();
     },
   });
   // Something the Director still remembers.
-  const remembers = (history.data?.turns ?? []).some(
-    (t, i, all) => i > all.findIndex((x) => x.turn_id === history.data?.fresh_after),
-  );
+  const remembers = current.length > 0;
   const modelName = llm.data && modelLabel(llm.data.provider, llm.data.model);
   // A shot with no Picture refs has nothing to lock its look, and the Director's last
   // request may still be unbuilt: in both cases, building comes before writing the prompt.
@@ -390,8 +415,8 @@ function Chat({
           className="flex flex-wrap items-center gap-2 border-b border-line bg-[#272431] px-5 py-3"
         >
           <p className="m-0 w-full text-[13px]">
-            The Director forgets this chat so far. The messages stay here to read, and{' '}
-            {film ? 'your shots keep' : `${shot!.code} keeps`} everything saved on{' '}
+            The Director forgets this chat so far. The messages fold away but can be opened again,
+            and {film ? 'your shots keep' : `${shot!.code} keeps`} everything saved on{' '}
             {film ? 'them' : 'it'}.
           </p>
           <div className="flex gap-2">
@@ -423,7 +448,22 @@ function Chat({
               : `This chat is only about ${shot!.code}. The Director sees this shot, its references and the shots on either side, not the rest of your talk. For planning, and anything said earlier, open Whole film.`}
           </p>
         )}
-        {history.data?.turns.map((t) => (
+        {earlier.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={earlierOpen}
+            onClick={() => setShowEarlier(!earlierOpen)}
+            className={`${btnLink} shrink-0 self-center`}
+          >
+            {earlierOpen ? 'Hide earlier messages' : 'Show earlier messages'}
+          </button>
+        )}
+        {earlier.length > 0 && !earlierOpen && (
+          <p className="m-0 text-center text-[13px] text-muted">
+            Started fresh. The Director doesn’t see the earlier messages.
+          </p>
+        )}
+        {visible.map((t) => (
           <Fragment key={t.turn_id}>
             <Turn
               turn={t}
@@ -436,7 +476,7 @@ function Chat({
               onOpen={film ? openShot : undefined}
               onSend={live || busyIn ? undefined : send}
             />
-            {t.turn_id === history.data.fresh_after && (
+            {t.turn_id === history.data?.fresh_after && (
               <p
                 role="separator"
                 className="m-0 border-t border-line pt-2 text-center text-[13px] text-muted"
@@ -468,10 +508,15 @@ function Chat({
             }}
           />
         )}
-        {!film && shot && joinPromptSections(shot.prompt_sections) && (
+        {!film && shot && !history.isPending && joinPromptSections(shot.prompt_sections) && (
           // Out of the way of an answer, but still holding any words being edited.
           <div className={live ? 'hidden' : ''}>
-            <SavedPrompt shot={shot} awaiting={awaiting.has(shot.id)} />
+            <SavedPrompt
+              shot={shot}
+              awaiting={awaiting.has(shot.id)}
+              folded={promptFolded}
+              onOpen={openPrompt}
+            />
           </div>
         )}
         <ErrorText error={error ?? history.error} />
@@ -958,7 +1003,18 @@ function ProposalCard({
 }
 
 /** The prompt the next render of this shot sends, to read or change right before rendering. */
-function SavedPrompt({ shot, awaiting }: { shot: Shot; awaiting: boolean }) {
+function SavedPrompt({
+  shot,
+  awaiting,
+  folded,
+  onOpen,
+}: {
+  shot: Shot;
+  awaiting: boolean;
+  /** One line instead of the words, after the chat started fresh. Words being edited stay open. */
+  folded: boolean;
+  onOpen: () => void;
+}) {
   const qc = useQueryClient();
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
   /** The prompt the edits started from. */
@@ -979,6 +1035,20 @@ function SavedPrompt({ shot, awaiting }: { shot: Shot; awaiting: boolean }) {
   });
   const render = useMutation({ mutationFn: () => api.submitShot(shot.id), onSettled: refresh });
   const busy = shot.status === 'queued' || shot.status === 'running';
+  if (folded && !edit)
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-line px-3.5 py-1">
+        <span className="text-[13px] text-muted">{shot.code} still has its saved prompt</span>
+        <button
+          type="button"
+          aria-label="Show saved prompt"
+          className={`${btnLink} -mr-3`}
+          onClick={onOpen}
+        >
+          Show
+        </button>
+      </div>
+    );
   return (
     <section
       aria-label={`Prompt for ${shot.code}`}
