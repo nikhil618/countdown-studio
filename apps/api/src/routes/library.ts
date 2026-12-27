@@ -53,6 +53,8 @@ async function readUpload(
     if (f && f.type === 'field') fields[k] = String(f.value);
   }
   const kind = kindOf(fields);
+  if (kind === 'storyboard')
+    throw badRequest('Storyboards are made by merging the panels of a shot');
   if (!allowedMime(kind, part.mimetype)) {
     part.file.resume();
     throw new HttpError(

@@ -441,6 +441,13 @@ export function setMaterials(db: Db, id: string, body: ShotMaterialsBody): Shot 
             asset_id: ref.asset_id,
           });
         }
+        if (refKind === 'storyboard') {
+          throw badRequest({
+            code: 'NOT_A_SHOT_REF',
+            message: 'A storyboard goes with the shot it was drawn for, not into the refs.',
+            asset_id: ref.asset_id,
+          });
+        }
         const isVoice = refKind === 'voice';
         if (isVoice !== (ref.role === 'voice')) {
           throw badRequest({

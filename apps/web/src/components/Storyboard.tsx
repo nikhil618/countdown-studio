@@ -25,7 +25,8 @@ export function useStoryboards(shot: Shot) {
     onSuccess: (data) => {
       qc.setQueriesData({ queryKey: key }, data);
       void qc.invalidateQueries({ queryKey: ['preflight', shot.id] });
-      void qc.invalidateQueries({ queryKey: ['library', 'storyboards'] });
+      void qc.invalidateQueries({ queryKey: ['library'] });
+      void qc.invalidateQueries({ queryKey: ['asset'] });
     },
   });
   return { query, act };
@@ -81,6 +82,10 @@ export function StoryboardCard({
   const { query } = useStoryboards(shot);
   const all = query.data;
   const b = all?.versions.find((v) => v.id === id);
+  if (all && !b)
+    return (
+      <p className="m-0 text-[13px] text-muted">This storyboard was removed from the Library.</p>
+    );
   if (!b) return query.error ? <ErrorText error={query.error} /> : <Working />;
   const using = all?.in_use === b.id;
   const write = using && b.sheet_current;

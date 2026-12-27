@@ -46,6 +46,17 @@ const shot: Shot = {
   ...{ hold_look: false, revision: 1, created_at: t, updated_at: t },
 } as Shot;
 
+const asset = (id: string, kind: string, name: string) => ({
+  ...{ id, kind, name, notes: '', exact_words: '', tags: [], current_version: 1 },
+  latest: {
+    ...{ version: 1, sha256: 'a'.repeat(64), filename: 'x.png', mime: 'image/png', bytes: 1 },
+    ...{ url: `/api/files/${id}`, created_at: t, views: [] },
+  },
+  ...{ created_at: t, updated_at: t, projects: [], used_by: [] },
+});
+const kai = asset('ast_k', 'character', 'Kai');
+const item = asset('ast_b', 'storyboard', 'The stalk, storyboard 1');
+
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 function serve(state: ShotStoryboards) {
@@ -53,7 +64,8 @@ function serve(state: ShotStoryboards) {
   const b = state.versions[0]!;
   const card = {
     ...{ shot_id: 'shot_1', shot_code: 'S1-C1', shot_title: 'The stalk', project_id: 'prj_1' },
-    ...{ project_name: 'The Countdown', versions: 1, storyboard: b, in_use: !!state.in_use },
+    ...{ project_name: 'The Countdown', storyboard: b, in_use: !!state.in_use },
+    asset_id: b.sheet_url ? 'ast_b' : null,
   };
   vi.stubGlobal(
     'fetch',
@@ -65,7 +77,10 @@ function serve(state: ShotStoryboards) {
       if (url.endsWith('/shots/shot_1')) return Response.json(shot);
       if (url.endsWith('/shots/shot_1/storyboards')) return Response.json(state);
       if (url.endsWith('/api/storyboards')) return Response.json([card]);
-      if (url.includes('/api/library')) return Response.json([]);
+      if (url.endsWith('/library/storyboard/ast_b'))
+        return Response.json({ ...item, versions: [item.latest] });
+      if (url.endsWith('/api/library')) return Response.json(b.sheet_url ? [kai, item] : [kai]);
+      if (url.includes('/api/library')) return Response.json({ ...kai, versions: [kai.latest] });
       return Response.json({ detail: 'Not found' }, { status: 404 });
     }),
   );
@@ -178,11 +193,13 @@ it('shows how far it is in the chat, and leaves the panels to the Library', asyn
   );
 });
 
-it('has a card per shot in the Library, which opens its page and leads back to the shot', async () => {
+it('waits beside the other library items until it is merged, and leads back to its shot', async () => {
   const { router } = open(list(board()), '/library');
-  fireEvent.click(await screen.findByRole('button', { name: 'Storyboards 1' }));
-  const card = await screen.findByRole('link', { name: /S1-C1, The stalk.*Ready to merge/ });
-  expect(card).toHaveTextContent('The Countdown');
+  // Under All, with Kai.
+  const card = await screen.findByRole('link', { name: /The stalk, storyboard 1.*ready to merge/ });
+  expect(await screen.findByRole('button', { name: /^Kai/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'All 2' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Storyboards 1' })).toBeVisible();
   fireEvent.click(card);
   expect(await screen.findByRole('heading', { name: 'S1-C1, The stalk' })).toBeVisible();
   // The way back opens the shot's own project.
@@ -190,4 +207,21 @@ it('has a card per shot in the Library, which opens its page and leads back to t
   fireEvent.click(screen.getByRole('link', { name: 'Back to S1-C1' }));
   await waitFor(() => expect(router.state.location.pathname).toBe('/direct'));
   expect(useCurrent.getState().projectId).toBe('prj_1');
+});
+
+it('opens a merged one in the same side panel as a character, with a way to its panels', async () => {
+  const merged = board({ sheet_url: '/api/files/sheet', sheet_current: true });
+  open(list(merged, { in_use: 'board_1' }), '/library');
+  fireEvent.click(await screen.findByRole('button', { name: 'Storyboards 1' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^The stalk, storyboard 1/ }));
+  const side = await screen.findByRole('complementary', { name: 'Selected reference' });
+  expect(await within(side).findByRole('link', { name: 'Open its panels' })).toHaveAttribute(
+    'href',
+    '/library/storyboards/shot_1?version=1',
+  );
+  expect(within(side).getByText(/in The Countdown. Merged, in use/)).toBeVisible();
+  // It follows its panels and its shot, so it has no file to replace and no words of its own.
+  expect(within(side).queryByText('Replace file')).toBeNull();
+  expect(within(side).queryByText(/Exact words/)).toBeNull();
+  expect(within(side).getByRole('button', { name: 'Remove' })).toBeVisible();
 });

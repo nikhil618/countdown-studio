@@ -51,17 +51,17 @@ export const ShotStoryboards = z.object({
 });
 export type ShotStoryboards = z.infer<typeof ShotStoryboards>;
 
-/** A shot's storyboards as one card in the Library: the one it follows, else the newest. */
+/** A storyboard with its shot, for the Library. */
 export const StoryboardSummary = z.object({
   shot_id: z.string(),
   shot_code: z.string(),
   shot_title: z.string(),
   project_id: z.string(),
   project_name: z.string(),
-  /** How many the shot has. */
-  versions: z.number().int(),
   storyboard: Storyboard,
   in_use: z.boolean(),
+  /** The library asset its merged picture is saved as; null until it is merged. */
+  asset_id: z.string().nullable(),
 });
 export type StoryboardSummary = z.infer<typeof StoryboardSummary>;
 

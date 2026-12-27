@@ -34,6 +34,7 @@ import { ClipChecker } from './render/clipchecker.js';
 import { FilmExporter } from './render/exporter.js';
 import { EventHub } from './render/events.js';
 import { podCounts } from './store/pods.js';
+import { shelveMerged } from './store/storyboards.js';
 import { syncBuiltins } from './store/workflows.js';
 
 export const VERSION = '0.0.0';
@@ -68,6 +69,7 @@ export async function buildApp(
   setAttachmentStore(blobs);
   const llm = deps.llm ?? defaultClientFactory;
   syncBuiltins(db, config.builtinWorkflowsDir, (m) => app.log.warn(m));
+  shelveMerged(db);
   const previews = new Previews(path.join(config.dataDir, 'cache', 'previews'), app.log);
   const warm = (shas?: string[]) =>
     void previews.warm(picturesOf(db, shas).map((b) => ({ ...b, file: blobs.pathOf(b.sha256) })));

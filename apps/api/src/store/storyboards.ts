@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { desc, eq, inArray, isNull } from 'drizzle-orm';
 import {
   isOldLayout,
   type BuildPicture,
@@ -10,11 +10,21 @@ import {
   type UseStoryboardBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { jobs, projects, shots, storyboards, type TakeFile } from '../db/schema.js';
-import { badRequest, notFound } from '../lib/http.js';
+import {
+  assetVersions,
+  assets,
+  jobs,
+  projectAssets,
+  projects,
+  shots,
+  storyboards,
+  type TakeFile,
+} from '../db/schema.js';
+import { badRequest, notFound, now } from '../lib/http.js';
+import { newId } from '../lib/ids.js';
 import { waitingReasons } from './jobmeta.js';
 import { joinedSides } from './joins.js';
-import { fileUrl } from './library.js';
+import { addVersion, fileUrl } from './library.js';
 import { jobPicture, pickOutput } from './pictures.js';
 import { getShot } from './shots.js';
 import { loadWorkflow, projectDefaults } from './workflows.js';
@@ -195,9 +205,52 @@ export function shotStoryboards(db: Db, shotId: string): ShotStoryboards {
   };
 }
 
-/** Every shot that has a storyboard, the one drawn last first, for the Library. */
+/**
+ * Saves a merged storyboard in the library, with its panels as views. Merging it again adds a
+ * version.
+ */
+export function shelve(db: Db, id: string) {
+  const r = storyboardRow(db, id);
+  if (!r.sheet) return;
+  const shot = getShot(db, r.shotId);
+  const { sha256 } = r.sheet;
+  const filename = `storyboard_${r.number}.jpg`;
+  const views = r.sheet.panels.map((p, i) => ({ name: `Panel ${i + 1}`, sha256: p.sha256 }));
+  if (r.assetId && db.select().from(assets).where(eq(assets.id, r.assetId)).get()) {
+    addVersion(
+      db,
+      r.assetId,
+      'storyboard',
+      { sha256, bytes: 0, mime: 'image/jpeg', filename },
+      views,
+    );
+    return;
+  }
+  const assetId = newId('ast');
+  const t = now();
+  db.transaction((tx) => {
+    tx.insert(assets)
+      .values({
+        ...{ id: assetId, kind: 'storyboard', name: `${shot.title}, storyboard ${r.number}` },
+        ...{ notes: '', createdAt: t, updatedAt: t },
+      })
+      .run();
+    tx.insert(assetVersions)
+      .values({ assetId, version: 1, sha256, filename, views, createdAt: t })
+      .run();
+    tx.insert(projectAssets).values({ projectId: shot.project_id, assetId, version: 1 }).run();
+    tx.update(storyboards).set({ assetId }).where(eq(storyboards.id, id)).run();
+  });
+}
+
+/** Puts storyboards merged before the library kept them in it. */
+export function shelveMerged(db: Db) {
+  for (const r of db.select().from(storyboards).where(isNull(storyboards.assetId)).all())
+    if (r.sheet) shelve(db, r.id);
+}
+
+/** Every storyboard in the library, and each shot's newest while it is still to be merged. */
 export function allStoryboards(db: Db): StoryboardSummary[] {
-  const rows = db.select().from(storyboards).orderBy(desc(storyboards.createdAt)).all();
   const names = new Map(
     db
       .select({ id: projects.id, name: projects.name })
@@ -205,16 +258,25 @@ export function allStoryboards(db: Db): StoryboardSummary[] {
       .all()
       .map((p) => [p.id, p.name]),
   );
-  return [...new Set(rows.map((r) => r.shotId))].map((shotId) => {
-    const shot = getShot(db, shotId);
-    const mine = storyboardRows(db, shotId);
-    const used = inUse(db, shotId)?.row;
+  const seen = new Set<string>();
+  const rows = db
+    .select()
+    .from(storyboards)
+    .orderBy(desc(storyboards.createdAt), desc(storyboards.number))
+    .all()
+    .filter((r) => {
+      const newest = !seen.has(r.shotId);
+      seen.add(r.shotId);
+      return r.assetId || newest;
+    });
+  return rows.map((r) => {
+    const shot = getShot(db, r.shotId);
     return {
-      ...{ shot_id: shotId, shot_code: shot.code, shot_title: shot.title },
+      ...{ shot_id: shot.id, shot_code: shot.code, shot_title: shot.title },
       ...{ project_id: shot.project_id, project_name: names.get(shot.project_id) ?? '' },
-      versions: mine.length,
-      storyboard: toDto(db, used ?? mine[0]!, shot),
-      in_use: !!used,
+      storyboard: toDto(db, r, shot),
+      in_use: inUse(db, shot.id)?.row.id === r.id,
+      asset_id: r.assetId,
     };
   });
 }

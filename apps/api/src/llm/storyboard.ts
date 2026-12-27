@@ -34,6 +34,7 @@ import {
   pickedFiles,
   sameRefs,
   savePanels,
+  shelve,
   shotStoryboards,
   storyboardRow,
   storyboardRows,
@@ -270,6 +271,7 @@ export async function mergeStoryboard(
     const { sha256, bytes } = await blobs.put(createReadStream(to));
     ensureBlob(db, { sha256, bytes, mime: 'image/jpeg', filename: `storyboard_${r.number}.jpg` });
     db.update(storyboards).set({ sheet: { sha256, panels } }).where(eq(storyboards.id, id)).run();
+    shelve(db, id);
   } finally {
     await rm(to, { force: true });
   }

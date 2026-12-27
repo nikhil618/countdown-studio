@@ -232,8 +232,8 @@ pictures and clips made from them. You can delete it; the studio makes them agai
 Once a shot has its pictures, its chat on **Direct** offers **Make a storyboard first** and **Write the prompt directly**.
 
 1. **Make a storyboard first** plans 4 or 6 moments of the shot, from its first frame to its last. MiniMax H3 Image draws each one as its own picture, from the shot's character, place and prop pictures.
-2. The panels open in the **Library**, under **Storyboards**, one card per shot. The chat shows how far they are and links there. Under each panel, **Retake** draws it again and **Edit** lets you change its words first. Every take is kept: tap an earlier one to use it. The other panels stay as they are.
-3. **Merge into one storyboard** puts the panels you picked in one picture, 2048 pixels along the short side, which is the most H3 reads of a reference (3648x2048 for 4 panels in 16:9, 2432x2048 for 6). If you change a panel later, press **Merge again**.
+2. The panels open in the **Library**, where storyboards sit beside characters, places and props. The chat shows how far they are and links there. Under each panel, **Retake** draws it again and **Edit** lets you change its words first. Every take is kept: tap an earlier one to use it. The other panels stay as they are.
+3. **Merge into one storyboard** puts the panels you picked in one picture, 2048 pixels along the short side, which is the most H3 reads of a reference (3648x2048 for 4 panels in 16:9, 2432x2048 for 6). If you change a panel later, press **Merge again**. The merged storyboard is saved as a library item, with its panels as views. It goes with its own shot, so it isn’t offered as a reference for other shots.
 4. Back in the shot’s chat, **Write the prompt from it** has the Director describe every panel in order, as one continuous take.
 
 The merged storyboard also goes to H3 as one more reference picture. On the shot's page you can switch that off, or stop using the storyboard. It needs a free picture input in your shot video workflow. A shot that carries on from the one before has no storyboard, because the take before it already sets how it opens.

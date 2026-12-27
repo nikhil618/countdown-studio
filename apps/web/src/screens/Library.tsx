@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
 import {
   AssetKind,
   type Asset,
@@ -32,7 +32,7 @@ const isAudio = (k: AssetKind) => k === 'voice' || k === 'music';
 
 const TAG_HELP =
   'Give pictures of one character the same tag, like front, side and face shots, then combine them into one character.';
-const BOARDS_HELP = 'Each shot’s storyboard. Open one to pick or retake its panels and merge them.';
+const BOARDS_HELP = 'Open a storyboard’s panels to pick or retake them and merge again.';
 
 function usedLine(a: Asset) {
   const n = a.used_by.length;
@@ -42,7 +42,9 @@ function usedLine(a: Asset) {
 export function LibraryScreen() {
   const qc = useQueryClient();
   const { projectId } = useCurrent();
-  const [kind, setKind] = useState<AssetKind | undefined>();
+  // The way back from a storyboard's page lands on the storyboards.
+  const from = useSearch({ strict: false }).show === 'storyboards' ? 'storyboard' : undefined;
+  const [kind, setKind] = useState<AssetKind | undefined>(from);
   const [onlyHere, setOnlyHere] = useState(false);
   const [importKind, setImportKind] = useState<AssetKind>('character');
   const [selected, setSelected] = useState<{ kind: AssetKind; id: string } | undefined>();
@@ -50,21 +52,11 @@ export function LibraryScreen() {
   const [importTag, setImportTag] = useState('');
   const [tag, setTag] = useState<string | undefined>();
   const [makingMusic, setMakingMusic] = useState(false);
-  const navigate = useNavigate();
-  // In the address, so the way back from a storyboard lands on the list it came from.
-  const onBoards = useSearch({ strict: false }).show === 'storyboards';
-  const showKind = (k: AssetKind | undefined, boards = false) => {
-    setKind(k);
-    if (boards !== onBoards)
-      void navigate({ to: '/library', search: boards ? { show: 'storyboards' } : {} });
-  };
   const boards = useQuery({
     queryKey: ['library', 'storyboards'],
     queryFn: api.allStoryboards,
     refetchInterval: (q) =>
-      onBoards && q.state.data?.some((s) => s.storyboard.panels.some((p) => !p.picked))
-        ? 5000
-        : false,
+      q.state.data?.some((s) => s.storyboard.panels.some((p) => !p.picked)) ? 5000 : false,
   });
   const tags = useQuery({ queryKey: ['library', 'tags'], queryFn: api.tags });
 
@@ -75,15 +67,25 @@ export function LibraryScreen() {
     retry: false,
   });
   const all = useQuery({ queryKey: ['library', {}], queryFn: () => api.library() });
-  const here = new Set(project.data?.assets.map((a) => a.asset_id));
+  const pid = project.data?.project.id;
+  const isHere = (a: Asset) => a.projects.some((p) => p.project_id === pid);
   const assets = (all.data ?? []).filter(
-    (a) =>
-      (!kind || a.kind === kind) && (!onlyHere || here.has(a.id)) && (!tag || a.tags.includes(tag)),
+    (a) => (!kind || a.kind === kind) && (!onlyHere || isHere(a)) && (!tag || a.tags.includes(tag)),
   );
   const tagged = tag
-    ? (all.data ?? []).filter((a) => !isAudio(a.kind) && a.tags.includes(tag))
+    ? (all.data ?? []).filter(
+        (a) => !isAudio(a.kind) && a.kind !== 'storyboard' && a.tags.includes(tag),
+      )
     : [];
-  const counts = (k?: AssetKind) => (all.data ?? []).filter((a) => !k || a.kind === k).length;
+  // A storyboard is a library item once merged; before that it waits here for its panels.
+  const open = (boards.data ?? []).filter((s) => !s.asset_id);
+  const openShown = open.filter(
+    (s) => (!kind || kind === 'storyboard') && !tag && (!onlyHere || s.project_id === pid),
+  );
+  const boardOf = (id: string) => boards.data?.find((s) => s.asset_id === id);
+  const counts = (k?: AssetKind) =>
+    (all.data ?? []).filter((a) => !k || a.kind === k).length +
+    (!k || k === 'storyboard' ? open.length : 0);
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['library'] });
@@ -128,7 +130,7 @@ export function LibraryScreen() {
       const t = importTag.trim().toLowerCase();
       if (t) {
         setTag(t);
-        showKind(undefined);
+        setKind(undefined);
       }
       refresh();
     },
@@ -154,7 +156,7 @@ export function LibraryScreen() {
                 onChange={(e) => setImportKind(e.target.value as AssetKind)}
               >
                 {AssetKind.options
-                  .filter((k) => k !== 'voice')
+                  .filter((k) => k !== 'voice' && k !== 'storyboard')
                   .map((k) => (
                     <option key={k} value={k}>
                       {KIND_ONE[k]}
@@ -197,17 +199,14 @@ export function LibraryScreen() {
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div aria-label="Show" role="group" className="flex flex-wrap gap-2">
-            <Chip on={!kind && !onBoards} onClick={() => showKind(undefined)}>
+            <Chip on={!kind} onClick={() => setKind(undefined)}>
               All <span className="text-muted">{counts()}</span>
             </Chip>
             {AssetKind.options.map((k) => (
-              <Chip key={k} on={kind === k && !onBoards} onClick={() => showKind(k)}>
+              <Chip key={k} on={kind === k} onClick={() => setKind(k)}>
                 {KIND_LABEL[k]} <span className="text-muted">{counts(k)}</span>
               </Chip>
             ))}
-            <Chip on={onBoards} onClick={() => showKind(undefined, true)}>
-              Storyboards <span className="text-muted">{boards.data?.length ?? 0}</span>
-            </Chip>
           </div>
           {project.data && (
             <label className="flex items-center gap-2 text-sm">
@@ -223,10 +222,10 @@ export function LibraryScreen() {
         </div>
 
         <p id="tag-help" className="m-0 -mt-2 text-[13px] text-muted">
-          {onBoards ? BOARDS_HELP : TAG_HELP}
+          {kind === 'storyboard' ? BOARDS_HELP : TAG_HELP}
         </p>
 
-        {!onBoards && (tags.data?.length ?? 0) > 0 && (
+        {(tags.data?.length ?? 0) > 0 && (
           <div aria-label="Tags" role="group" className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] text-muted">Tags</span>
             {tags.data!.map((t) => (
@@ -241,7 +240,7 @@ export function LibraryScreen() {
           </div>
         )}
 
-        {!onBoards && tag && tagged.length > 0 && (
+        {tag && tagged.length > 0 && (
           <CombineBar
             key={tag}
             tag={tag}
@@ -270,7 +269,7 @@ export function LibraryScreen() {
             onClose={() => setMakingMusic(false)}
             onQueued={(n) => {
               setMakingMusic(false);
-              showKind('music');
+              setKind('music');
               setNews(
                 `Queued ${n} track${n === 1 ? '' : 's'}. ${n === 1 ? 'It lands' : 'They land'} here when a pod finishes; follow along on Render, Queue.`,
               );
@@ -281,28 +280,21 @@ export function LibraryScreen() {
         {news && <p className="m-0 text-sm">{news}</p>}
         <ErrorText error={bring.error ?? all.error} />
 
-        {onBoards ? (
-          boards.error ? (
-            <ErrorText error={boards.error} />
-          ) : boards.isPending ? (
-            <Spinner label="Loading the storyboards" />
-          ) : (
-            <Storyboards
-              list={boards.data.filter(
-                (s) => !onlyHere || s.project_id === project.data?.project.id,
-              )}
-            />
-          )
-        ) : all.isPending ? (
+        {all.isPending ? (
           <Spinner label="Loading the library" />
-        ) : assets.length === 0 ? (
+        ) : assets.length + openShown.length === 0 ? (
           <p className="m-0 text-muted">
             {kind === 'music'
               ? 'No music yet. Make some, or import a track as Music.'
-              : 'Nothing here yet. Import images or voice clips to start your library.'}
+              : kind === 'storyboard'
+                ? 'No storyboards yet. Press Make a storyboard first in a shot’s chat on Direct.'
+                : 'Nothing here yet. Import images or voice clips to start your library.'}
           </p>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(min(220px,100%),1fr))] gap-4">
+            {openShown.map((s) => (
+              <OpenBoard key={s.storyboard.id} s={s} />
+            ))}
             {assets.map((a) => (
               <button
                 key={a.id}
@@ -325,6 +317,7 @@ export function LibraryScreen() {
                   <br />
                   <span className="text-[13px] text-muted">
                     {usedLine(a)}
+                    {boardOf(a.id)?.storyboard.sheet_current === false && ', merge again'}
                     {a.latest.views.length > 0 && `, ${a.latest.views.length + 1} pictures`}
                   </span>
                   {a.tags.length > 0 && (
@@ -342,14 +335,18 @@ export function LibraryScreen() {
         )}
       </section>
 
-      {shown && !onBoards && (
+      {shown && (
         <AssetPanel
           key={shown.id}
           kind={shown.kind}
           id={shown.id}
           projectId={project.data?.project.id}
           projectName={project.data?.project.name}
-          pinned={project.data?.assets.find((p) => p.asset_id === shown.id)?.version}
+          pinned={
+            all.data?.find((a) => a.id === shown.id)?.projects.find((p) => p.project_id === pid)
+              ?.version
+          }
+          board={boardOf(shown.id)}
           onChanged={refresh}
           onRemoved={() => {
             setSelected(undefined);
@@ -361,40 +358,26 @@ export function LibraryScreen() {
   );
 }
 
-/** One card per shot that has a storyboard; its page is where panels are picked and merged. */
-function Storyboards({ list }: { list: StoryboardSummary[] }) {
-  if (!list.length)
-    return (
-      <p className="m-0 text-muted">
-        No storyboards yet. Press Make a storyboard first in a shot’s chat on Direct.
-      </p>
-    );
+/** A storyboard that isn't merged yet; its page is where that happens. */
+function OpenBoard({ s }: { s: StoryboardSummary }) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
-      {list.map((s) => (
-        <Link
-          key={s.shot_id}
-          to="/library/storyboards/$shotId"
-          params={{ shotId: s.shot_id }}
-          search={{ version: s.storyboard.number }}
-          className="flex flex-col gap-3 rounded-xl border border-transparent p-3 text-left no-underline hover:border-line"
-        >
-          <span className="block aspect-video w-full overflow-hidden rounded-lg bg-surface">
-            <BoardCover b={s.storyboard} alt="" />
-          </span>
-          <span className="text-[15px] text-ink">
-            {s.shot_code}, {s.shot_title}
-            <br />
-            <span className="text-[13px] text-muted">
-              {boardState(s.storyboard, s.in_use)}
-              {s.versions > 1 && `, ${s.versions} versions`}
-              <br />
-              {s.project_name}
-            </span>
-          </span>
-        </Link>
-      ))}
-    </div>
+    <Link
+      to="/library/storyboards/$shotId"
+      params={{ shotId: s.shot_id }}
+      search={{ version: s.storyboard.number }}
+      className="flex flex-col gap-3 rounded-xl border border-transparent p-3 text-left no-underline hover:border-line"
+    >
+      <span className="block aspect-[4/3] w-full overflow-hidden rounded-lg bg-surface">
+        <BoardCover b={s.storyboard} alt="" />
+      </span>
+      <span className="text-[15px] text-ink">
+        {s.shot_title}, storyboard {s.storyboard.number}
+        <br />
+        <span className="text-[13px] text-muted">
+          {s.shot_code}, {boardState(s.storyboard, s.in_use).toLowerCase()}
+        </span>
+      </span>
+    </Link>
   );
 }
 
@@ -404,10 +387,12 @@ function AssetPanel(props: {
   projectId?: string;
   projectName?: string;
   pinned?: number;
+  /** The storyboard it was merged from. */
+  board?: StoryboardSummary;
   onChanged: () => void;
   onRemoved: () => void;
 }) {
-  const { kind, id, projectId, projectName, pinned, onChanged } = props;
+  const { kind, id, projectId, projectName, pinned, board, onChanged } = props;
   const asset = useQuery({ queryKey: ['asset', id], queryFn: () => api.asset(kind, id) });
   // The build chats that made it, newest first.
   const made = useQuery({
@@ -418,6 +403,7 @@ function AssetPanel(props: {
   const [words, setWords] = useState<string>();
   const [name, setName] = useState<string>();
   const a = asset.data;
+  const isBoard = kind === 'storyboard';
 
   const save = useMutation({
     mutationFn: (body: { name?: string; exact_words?: string; tags?: string[] }) =>
@@ -493,7 +479,24 @@ function AssetPanel(props: {
         </p>
       )}
 
-      {projectId && (
+      {board && (
+        <div className="flex flex-col items-start gap-3">
+          <p className="m-0 text-sm text-muted">
+            {board.shot_code}, {board.shot_title}, in {board.project_name}.{' '}
+            {boardState(board.storyboard, board.in_use)}.
+          </p>
+          <Link
+            to="/library/storyboards/$shotId"
+            params={{ shotId: board.shot_id }}
+            search={{ version: board.storyboard.number }}
+            className={btnPrimary}
+          >
+            Open its panels
+          </Link>
+        </div>
+      )}
+
+      {projectId && !isBoard && (
         <div className="flex flex-col gap-2">
           <label className="flex items-center gap-3 text-[15px]">
             <input
@@ -522,24 +525,26 @@ function AssetPanel(props: {
 
       <TagEditor tags={a.tags} busy={save.isPending} onChange={(tags) => save.mutate({ tags })} />
 
-      <label className={label}>
-        Exact words used in every prompt
-        <textarea
-          className={`${field} min-h-24`}
-          value={words ?? a.exact_words}
-          placeholder={
-            a.kind === 'voice'
-              ? 'For example: a calm, low voice that counts slowly'
-              : a.kind === 'music'
-                ? 'For example: the hopeful main theme'
-                : 'For example: a heavy steel trunk with dented corners'
-          }
-          onChange={(e) => setWords(e.target.value)}
-          onBlur={() =>
-            words !== undefined && words !== a.exact_words && save.mutate({ exact_words: words })
-          }
-        />
-      </label>
+      {!isBoard && (
+        <label className={label}>
+          Exact words used in every prompt
+          <textarea
+            className={`${field} min-h-24`}
+            value={words ?? a.exact_words}
+            placeholder={
+              a.kind === 'voice'
+                ? 'For example: a calm, low voice that counts slowly'
+                : a.kind === 'music'
+                  ? 'For example: the hopeful main theme'
+                  : 'For example: a heavy steel trunk with dented corners'
+            }
+            onChange={(e) => setWords(e.target.value)}
+            onBlur={() =>
+              words !== undefined && words !== a.exact_words && save.mutate({ exact_words: words })
+            }
+          />
+        </label>
+      )}
 
       <div className="flex flex-col gap-3">
         <h3 className="m-0 text-[15px] font-semibold">
@@ -563,19 +568,21 @@ function AssetPanel(props: {
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <label className={`${btnQuiet} cursor-pointer`}>
-          Replace file
-          <input
-            type="file"
-            className="sr-only"
-            accept={isAudio(a.kind) ? 'audio/*' : 'image/png,image/jpeg,image/webp,image/gif'}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) replace.mutate(f);
-            }}
-          />
-        </label>
+        {!isBoard && (
+          <label className={`${btnQuiet} cursor-pointer`}>
+            Replace file
+            <input
+              type="file"
+              className="sr-only"
+              accept={isAudio(a.kind) ? 'audio/*' : 'image/png,image/jpeg,image/webp,image/gif'}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) replace.mutate(f);
+              }}
+            />
+          </label>
+        )}
         <button
           type="button"
           className={btnQuiet}
@@ -623,7 +630,7 @@ function AssetPanel(props: {
           {made.data!.length > 1 && <span>({made.data!.length} builds, newest first)</span>}
         </p>
       )}
-      {a.versions.length > 1 && (
+      {a.versions.length > 1 && !isBoard && (
         <p className="m-0 text-[13px] text-muted">
           {a.versions.length} versions kept. Projects keep the version they started with until you
           switch.

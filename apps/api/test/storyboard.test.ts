@@ -3,9 +3,11 @@ import { copyFile, mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
+  type Asset,
   ChatHistory,
   Job,
   Preflight,
@@ -15,11 +17,12 @@ import {
   type Shot,
 } from '@studio/shared';
 import { openDb } from '../src/db/index.js';
-import { jobs, storyboards } from '../src/db/schema.js';
+import { assets, jobs, storyboards } from '../src/db/schema.js';
 import { BlobStore } from '../src/lib/blobs.js';
 import { sheetLayout } from '../src/llm/storyboard.js';
 import { ffmpegPath } from '../src/render/clipcheck.js';
 import { ensureBlob, importAsset } from '../src/store/library.js';
+import { shelveMerged } from '../src/store/storyboards.js';
 import { H3_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { fakeLlm, sse } from './fake-llm.js';
 import { run } from './film-helpers.js';
@@ -262,12 +265,30 @@ describe('storyboards of a shot', () => {
     const again = s.db.select().from(storyboards).get()!.sheet!.sha256;
     expect(await places(s.blobs.pathOf(again), 2, 2)).toEqual(['100', '010', '001', '110']);
 
-    // The Library lists it once, under its shot and project.
+    // It is one library item, with a version per merge and the panels as views.
+    const items = async () =>
+      (await inject('GET', '/library')).json().filter((a: Asset) => a.kind === 'storyboard');
+    const [item] = (await items()) as Asset[];
+    expect(await items()).toHaveLength(1);
+    expect(item).toMatchObject({ name: 'Drain, storyboard 1', current_version: 2 });
+    expect(item!.latest.views.map((v) => v.name)).toEqual([1, 2, 3, 4].map((n) => `Panel ${n}`));
+    expect(item!.used_by.map((u) => u.shot_code)).toEqual(['S1-C1']);
+    expect(item!.projects.map((p) => p.project_id)).toEqual([s.project.id]);
+    const own = `/library/storyboard/${item!.id}`;
+    expect((await inject('DELETE', own)).statusCode).toBe(409);
+    // It isn't something the Director or a shot can pick as a ref.
+    const film = ProjectDetail.parse((await inject('GET', `/projects/${s.project.id}`)).json());
+    expect(film.assets.map((a) => a.name)).toEqual(['Kai']);
+    const asRef = await inject('PUT', `/shots/${s.shot.id}/materials`, {
+      expected_revision: film.shots[0]!.revision,
+      refs: [{ asset_id: item!.id, role: 'picture' }],
+    });
+    expect(asRef.json().detail.code).toBe('NOT_A_SHOT_REF');
     const shelf = (await inject('GET', '/storyboards')).json();
     expect(shelf).toHaveLength(1);
     expect(shelf[0]).toMatchObject({
-      ...{ shot_code: 'S1-C1', shot_title: 'Drain', project_name: 'Film', versions: 1 },
-      ...{ in_use: true, storyboard: { id: b!.id } },
+      ...{ shot_code: 'S1-C1', shot_title: 'Drain', project_name: 'Film' },
+      ...{ in_use: true, asset_id: item!.id, storyboard: { id: b!.id } },
     });
 
     // The prompt writer reads every panel and sees the merged picture.
@@ -305,7 +326,7 @@ describe('storyboards of a shot', () => {
     expect(gone.statusCode, gone.body).toBe(204);
     expect(s.db.select().from(storyboards).all()).toEqual([]);
     expect(inputs().filter((j) => j.kind === 'storyboard')).toEqual([]);
-  });
+  }, 30_000);
 
   it('keeps the last frame when five panels come back', async () => {
     const s = await studio(5);
@@ -323,6 +344,30 @@ describe('storyboards of a shot', () => {
     const sheet = s.db.select().from(storyboards).get()!.sheet!.sha256;
     const at = await places(s.blobs.pathOf(sheet), 2, 3);
     expect(at).toEqual(['100', '010', '001', '110', '111', '101']);
+  });
+
+  it('saves one merged before the library kept them, and removes it with its panels', async () => {
+    const s = await studio();
+    await s.make();
+    await settle();
+    const [b] = (await s.boards()).versions;
+    expect((await inject('GET', '/storyboards')).json()[0].asset_id).toBeNull();
+    ok(await inject('POST', `/storyboards/${b!.id}/merge`, {}));
+    const kept = async () =>
+      (await inject('GET', '/library')).json().filter((a: Asset) => a.kind === 'storyboard');
+    // As the first release left it.
+    s.db.update(storyboards).set({ assetId: null }).run();
+    s.db.delete(assets).where(eq(assets.kind, 'storyboard')).run();
+    shelveMerged(s.db);
+    shelveMerged(s.db);
+    const [item] = await kept();
+    expect(await kept()).toHaveLength(1);
+    expect((await inject('GET', '/storyboards')).json()[0].asset_id).toBe(item.id);
+
+    await inject('PUT', `/shots/${s.shot.id}/storyboard`, { storyboard_id: null });
+    expect((await inject('DELETE', `/library/storyboard/${item.id}`)).statusCode).toBe(204);
+    expect(await kept()).toEqual([]);
+    expect((await inject('GET', '/storyboards')).json()).toEqual([]);
   });
 
   it('says so when the workflow has no free place for it', async () => {

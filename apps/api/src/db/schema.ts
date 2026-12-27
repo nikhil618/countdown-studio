@@ -104,6 +104,8 @@ export const storyboards = sqliteTable('storyboards', {
   } | null>(),
   /** Marks the shot as it was when this was drawn. */
   drawnFor: text('drawn_for').notNull(),
+  /** The library asset its merged picture is saved as; each new merge is a version of it. */
+  assetId: text('asset_id'),
   createdAt: text('created_at').notNull(),
 });
 

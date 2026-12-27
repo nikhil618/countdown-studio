@@ -45,7 +45,10 @@ export function NewProjectScreen() {
     },
   });
 
-  const assets = (library.data ?? []).filter((a) => !kind || a.kind === kind);
+  const assets = (library.data ?? []).filter(
+    // A storyboard belongs to one shot, so a new project has no use for it.
+    (a) => a.kind !== 'storyboard' && (!kind || a.kind === kind),
+  );
   const toggle = (id: string) =>
     setPicked((s) => {
       const n = new Set(s);
@@ -123,11 +126,13 @@ export function NewProjectScreen() {
               <Chip on={!kind} onClick={() => setKind(undefined)}>
                 All
               </Chip>
-              {AssetKind.options.map((k) => (
-                <Chip key={k} on={kind === k} onClick={() => setKind(k)}>
-                  {KIND_LABEL[k]}
-                </Chip>
-              ))}
+              {AssetKind.options
+                .filter((k) => k !== 'storyboard')
+                .map((k) => (
+                  <Chip key={k} on={kind === k} onClick={() => setKind(k)}>
+                    {KIND_LABEL[k]}
+                  </Chip>
+                ))}
             </div>
           </div>
           {library.isPending ? (

@@ -461,4 +461,8 @@ export const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX storyboards_shot ON storyboards(shot_id, number);
   ALTER TABLE shots ADD COLUMN storyboard TEXT;
   `,
+  // The library asset a merged storyboard is saved as.
+  `
+  ALTER TABLE storyboards ADD COLUMN asset_id TEXT;
+  `,
 ];

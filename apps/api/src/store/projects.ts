@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
   ON_POD_STATUSES,
   assetNamed,
@@ -75,6 +75,7 @@ export function listProjects(db: Db): Project[] {
   );
 }
 
+/** What a project's shots can use as refs. A storyboard goes with its own shot only. */
 export function projectAssetList(db: Db, projectId: string): ProjectAsset[] {
   return db
     .select({ pin: projectAssets, asset: assets, version: assetVersions })
@@ -87,7 +88,7 @@ export function projectAssetList(db: Db, projectId: string): ProjectAsset[] {
         eq(assetVersions.version, projectAssets.version),
       ),
     )
-    .where(eq(projectAssets.projectId, projectId))
+    .where(and(eq(projectAssets.projectId, projectId), ne(assets.kind, 'storyboard')))
     .orderBy(asc(assets.name))
     .all()
     .map((r) => ({
