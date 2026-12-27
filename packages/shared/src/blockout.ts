@@ -145,6 +145,8 @@ export const Blockout = z.object({
   cast: z.array(z.object({ name: z.string(), color: z.string(), hex: z.string() })),
   /** What the studio's checks found and the model didn't fix. */
   notes: z.array(z.string()),
+  /** Worth knowing before a render, but not a mistake: faces that will come out small. */
+  tips: z.array(z.string()),
   duration_s: z.number(),
   frames: z.number().int().nullable(),
   video_url: z.string().nullable(),

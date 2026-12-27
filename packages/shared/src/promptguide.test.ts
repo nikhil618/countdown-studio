@@ -320,6 +320,23 @@ const r2v = (over: Record<string, string> = {}) => ({
   ...over,
 });
 
+it('asks which side of the frame each of two people is on', () => {
+  const two: GuideShot = {
+    ...shot,
+    pictures: [{ name: 'Rival', kind: 'character', exact_words: 'a rival' }, ...shot.pictures],
+  };
+  const sides = (words: string, s = two) =>
+    checkPrompt(r2v({ description: `[Shot 1] ${words}` }), s).warnings.some(
+      (w) => w.code === 'SIDES_MISSING',
+    );
+  expect(sides('<Subject 1> faces <Subject 2>. The camera pans left at slow speed.')).toBe(true);
+  expect(sides('<Subject 1> lifts the bag in the right hand of <Subject 2>.')).toBe(true);
+  expect(sides('<Subject 1> looks to the left hand of <Subject 2>.')).toBe(true);
+  expect(sides('<Subject 1> stands on the left half of the frame facing right.')).toBe(false);
+  expect(sides('<Subject 1> waits at frame left.')).toBe(false);
+  expect(sides('<Subject 1> stands still.', shot)).toBe(false);
+});
+
 describe('a shot joined to another', () => {
   const held = (action: string, over = {}) =>
     checkPrompt({ ...good(), action }, { ...shot, held: { start_s: 22 / 24, end_s: 0 }, ...over })

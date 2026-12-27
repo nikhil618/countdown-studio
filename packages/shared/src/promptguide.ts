@@ -434,6 +434,7 @@ export const REWRITE_CODES = new Set([
   'DESCRIPTION_LENGTH',
   'HELD_TIME',
   'LONG_LINES',
+  'SIDES_MISSING',
 ]);
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -464,6 +465,10 @@ const CAMERA_MOVES =
   /\b(zoom(?:s|ing)? (?:in|out)|push(?:es|ing)? in|pull(?:s|ing)? out|pan(?:s|ning)? (?:left|right)|truck(?:s|ing)? (?:left|right)|tilt(?:s|ing)? (?:up|down)|pedestal(?:s|ing)? (?:up|down)|arc shot|tracking shot|static shot|shak(?:e|es|ing) (?:slightly|strongly)|pov|roll(?:s|ing)? (?:clockwise|counterclockwise))\b/i;
 const PICTURE_MARKERS = /^(fully_preserved|partially_preserved|attribute_transfer|weak_reference)$/;
 const AUDIO_MARKERS = /^(fully_copy|partially_copy|reference|weak_reference)$/;
+/** Says where in the frame someone is or which way they face: "on the left half", "facing right". */
+const FRAME_SIDE =
+  /\b(?:(?:left|right)(?:[- ]hand)? (?:half|side|edge|third|part|corner|of (?:the )?frame)|(?:frame|screen)[- ](?:left|right)|(?:on|to|at|from|toward|towards|facing|faces|looks|looking) (?:the )?(?:far |lower |upper )?(?:left|right)(?! (?:hand|arm|foot|leg|knee|shoulder|elbow|eye|ear|now|away|behind|after|before)\b))\b/i;
+
 /** Dialogue, language tags and cut times, which may use colons and dashes by design. */
 const plainText = (s: string) =>
   s
@@ -826,6 +831,15 @@ function r2vChecks(sections: Record<string, string>, shot: GuideShot, warnings: 
         section: 'description',
         message:
           'No camera move in H3\'s words. Write one as an action, like "the camera pushes in with small amplitude at slow speed" or "the camera holds a static shot".',
+      });
+    // Without sides H3 lets people trade places as the camera moves.
+    const people = shot.pictures.filter((p) => p.kind === 'character').length;
+    if (people >= 2 && !FRAME_SIDE.test(description))
+      warnings.push({
+        code: 'SIDES_MISSING',
+        section: 'description',
+        message:
+          'Two or more people, and nothing says who is on which side, so H3 can swap them. Say who is on the left half of the frame, who is on the right half and which way each one faces, and that the camera stays on the same side of them.',
       });
     const words = description.split(/\s+/).filter(Boolean).length;
     if (words < 200 || words > 650)

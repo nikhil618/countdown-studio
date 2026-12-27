@@ -43,6 +43,7 @@ const toDto = (r: BlockoutRow): Blockout => ({
   camera: r.info?.camera ?? [],
   cast: r.info?.cast ?? [],
   notes: r.info?.notes ?? [],
+  tips: r.info?.tips ?? [],
   duration_s: r.durationS,
   frames: r.frames,
   video_url: r.colorSha && fileUrl(r.colorSha),

@@ -44,6 +44,80 @@ function inside(s: Piece, p: V, deep = 0): boolean {
   }
 }
 
+/** Arcs shorter than this don't come round far enough to be mistaken. */
+const ARC = 60;
+
+/**
+ * Whether a set looks the same from both ends of an arc around `mid`. Then nothing shows H3 that
+ * the camera went round, and it can turn the people instead.
+ */
+function looksAlike(set: Piece[], mid: V, around: number): boolean {
+  // Floors and roads look the same from anywhere.
+  const marks = set.filter((s) => !(s.h <= 0.3 && Math.min(s.w, s.d) > 4));
+  const angle = Math.min(180, Math.abs(around));
+  /** Degrees between the long sides of two pieces; 0 when neither has one. */
+  const skew = (a: Piece, b: Piece) => {
+    if (Math.abs(a.w - a.d) < 0.2) return 0;
+    const long = (s: Piece) => s.turn + (s.d > s.w ? 90 : 0);
+    const off = (((long(a) + angle - long(b)) % 180) + 180) % 180;
+    return Math.min(off, 180 - off);
+  };
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
+  return marks.every((s) => {
+    const p = turned(sub([s.x, s.y, s.z], mid), angle);
+    return marks.some((o) => {
+      const q = sub([o.x, o.y, o.z], mid);
+      return (
+        len(sub(p, q)) < 0.5 &&
+        near(s.h, o.h) &&
+        near(Math.max(s.w, s.d), Math.max(o.w, o.d)) &&
+        near(Math.min(s.w, s.d), Math.min(o.w, o.d)) &&
+        skew(s, o) < 20
+      );
+    });
+  });
+}
+
+/** Head width across the ears and hair, for someone 1.75 m tall. */
+const HEAD_M = 0.19;
+/**
+ * Faces narrower than this come out soft. In published H3 renders, heads 48 to 69 pixels wide
+ * were blurred and heads 135 to 156 wide were clear; this sits between them.
+ */
+const FACE_PX = 90;
+
+/**
+ * Whose face never gets big enough in a render of this size for H3 to draw it well. A wide shot
+ * may want that, so it is told to the user and never sent back to the model as a mistake.
+ */
+export function smallFaces(st: Stage, size: { width: number; height: number }): string[] {
+  const widest = new Map<string, number>();
+  const HZ = 4;
+  const n = Math.max(1, Math.round(st.duration * HZ));
+  for (let i = 0; i <= n; i++) {
+    const { view, bodies } = st.moment((i / n) * st.duration);
+    const focal = (view.lens / 36) * Math.max(size.width, size.height);
+    for (const { name, body } of bodies) {
+      const way = sub(body.head, view.eye);
+      const deep = dot(way, view.fwd);
+      if (deep < 0.1) continue;
+      const x = (dot(way, view.right) / deep) * focal;
+      const y = (dot(way, view.up) / deep) * focal;
+      if (Math.abs(x) > size.width / 2 || Math.abs(y) > size.height / 2) continue;
+      // The back of a head has no face to blur.
+      if (dot(body.forward, way) / len(way) > -0.2) continue;
+      const wide = (HEAD_M * body.scale * focal) / deep;
+      widest.set(name, Math.max(widest.get(name) ?? 0, wide));
+    }
+  }
+  return [...widest]
+    .filter(([, px]) => px < FACE_PX)
+    .map(
+      ([name, px]) =>
+        `The face of ${name} is at most about ${Math.round(px)} pixels wide in a ${size.width} by ${size.height} render, and H3 tends to blur faces under ${FACE_PX}. That is fine for a wide shot. If the face matters, bring the camera closer or use a longer lens.`,
+    );
+}
+
 const sec = (t: number) => `${t.toFixed(1)} s`;
 
 /**
@@ -146,6 +220,19 @@ export function checkStage(st: Stage, shape: { w: number; h: number }): string[]
       'turn',
       `At ${sec(topTurn.t)} the camera turns ${topTurn.v.toFixed(0)} degrees a second; ${limit.turn} is the most for a ${scene.camera.style} camera. Turn it over a longer time.`,
     );
+
+  // Something parked in the scene shows the arc as well as the set does.
+  const parked = scene.things.some((th) => th.marks.length === 1 && !th.marks[0]!.held_by);
+  scene.camera.moves.forEach((m, i) => {
+    if (m.move !== 'orbit' || Math.abs(m.around) < ARC || parked) return;
+    const base = m.aim.at === 'point' ? undefined : st.base(m.aim.at, m.from);
+    const mid = add(base ?? [0, 0, 0], [m.aim.x, 0, m.aim.z]);
+    if (looksAlike(scene.set, [mid[0], 0, mid[2]], m.around))
+      say(
+        `alike:${i}`,
+        `The set looks the same from both ends of the orbit at ${sec(m.from)}, so the render can't tell that the camera goes round. Put something tall on one side only.`,
+      );
+  });
 
   // Who is seen, and how much of the frame they take up.
   const set = new Set3D(st, shape);
