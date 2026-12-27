@@ -15,6 +15,7 @@ const PURPOSE_LABEL: Partial<Record<PromptPurpose, string>> = {
   asset_character: 'Character builder',
   asset_scene: 'Scene builder',
   asset_prop: 'Prop builder',
+  storyboard: 'Storyboard builder',
   story_analysis: 'Story analysis',
   shot_assist: 'Shot assist',
   blockout: 'Blockout writer',

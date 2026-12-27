@@ -24,12 +24,14 @@ const KINDS: [ChatsKind | undefined, string][] = [
   ['character', 'Characters'],
   ['prop', 'Props'],
   ['scene', 'Places'],
+  ['storyboard', 'Storyboards'],
 ];
 const KIND_WORD: Record<Conversation['kind'], string> = {
   director: 'Director',
   character: 'Character',
   prop: 'Prop',
   scene: 'Place',
+  storyboard: 'Storyboard',
 };
 const STATUS: Record<Conversation['status'], { word: string; dot: string; tone: string }> = {
   needs_you: { word: 'Needs you', dot: '#b5abfc', tone: 'text-accent' },
@@ -116,8 +118,8 @@ export function ChatsScreen() {
           <h1 className="m-0 text-2xl font-medium tracking-tight">Chats</h1>
           <p className="m-0 text-[15px] text-muted">
             Every conversation in {project.data?.project.name ?? 'this project'}: the Director, with
-            a chat for the whole film and one for each shot, and the Library with each asset build.
-            Pick up any of them where you left off.
+            a chat for the whole film and one for each shot, and the Library with each asset build
+            and storyboard. Pick up any of them where you left off.
           </p>
         </div>
         {!groups.some((g) => g.type === 'library') && (
@@ -199,7 +201,7 @@ export function ChatsScreen() {
             <GroupCard
               key="library"
               title="Library"
-              kind="Asset builds"
+              kind="Asset builds and storyboards"
               unit="build"
               label="Builds"
               items={g.items}
@@ -224,10 +226,10 @@ export function ChatsScreen() {
 
 type Group = { type: 'director' | 'library'; items: Conversation[]; last: string };
 
-/** Every Director chat together, and every build together as the Library, newest first. */
+/** Every Director chat together, and every build and storyboard as the Library, newest first. */
 export function groupsOf(list: Conversation[]): Group[] {
   const director = list.filter((c) => c.type === 'director');
-  const builds = list.filter((c) => c.type === 'build');
+  const builds = list.filter((c) => c.type !== 'director');
   const out: Group[] = [];
   if (director.length) out.push({ type: 'director', items: director, last: director[0]!.last_at });
   if (builds.length)
@@ -363,7 +365,9 @@ function Row({
   const deleteNote =
     c.type === 'build'
       ? `Its chat and ${pictures ? `${pictures} ${pictures === 1 ? 'picture' : 'pictures'}` : 'pictures'} go for good.${c.saved_asset_id ? ' The asset it saved stays in the library.' : ''}`
-      : 'Every message and suggested change goes for good. Your shots and their renders stay.';
+      : c.type === 'storyboard'
+        ? 'Its messages go for good. The storyboard and its pictures stay with the shot.'
+        : 'Every message and suggested change goes for good. Your shots and their renders stay.';
   const st = STATUS[c.status];
   const addTag = () => {
     const t = tag.trim().toLowerCase();
@@ -374,6 +378,14 @@ function Row({
   const chatLink =
     c.type === 'build' ? (
       <Link to="/library/build" search={{ build: c.build_id! }} className={btnPrimary}>
+        Open chat
+      </Link>
+    ) : c.type === 'storyboard' ? (
+      <Link
+        to="/library/storyboards/$shotId"
+        params={{ shotId: c.shot_id! }}
+        className={btnPrimary}
+      >
         Open chat
       </Link>
     ) : (
@@ -577,8 +589,8 @@ function Row({
           className="flex flex-wrap items-center gap-3 rounded-lg border border-[rgba(235,87,87,0.4)] bg-[rgba(235,87,87,0.08)] p-3"
         >
           <p className="m-0 min-w-[220px] flex-1 text-[15px]">
-            Delete {c.type === 'director' ? `the ${c.title} chat` : c.title}? {deleteNote} This
-            can’t be undone.
+            Delete {c.type === 'build' ? c.title : `the ${c.title} chat`}? {deleteNote} This can’t
+            be undone.
           </p>
           <button
             type="button"

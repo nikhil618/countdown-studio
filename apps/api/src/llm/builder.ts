@@ -1,4 +1,3 @@
-import type Anthropic from '@anthropic-ai/sdk';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -19,7 +18,7 @@ import {
   workflows,
 } from '../db/schema.js';
 import { modelFiles, type ComfyGraph } from '../comfy/graph.js';
-import { HttpError, badRequest, conflict, notFound, now } from '../lib/http.js';
+import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { finishJob, queueImageJob } from '../store/jobs.js';
 import { waitingReasons } from '../store/jobmeta.js';
@@ -27,13 +26,16 @@ import { jobPicture, pickOutput } from '../store/pictures.js';
 import { addVersion, getAsset, importAsset, patchAsset } from '../store/library.js';
 import { systemPrompt } from '../store/prompts.js';
 import { globalDefaults, loadWorkflow, projectDefaults } from '../store/workflows.js';
-import { callModel, describeLlmError, textOf } from './call.js';
-import { attachmentBlock } from '../lib/attachments.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
+import {
+  toolChat,
+  toolSchema,
+  withUserMessage,
+  type MessageParam,
+  type ToolParam,
+} from './toolchat.js';
 
 type Row = typeof assetBuilds.$inferSelect;
-type Block = Anthropic.Beta.Messages.BetaContentBlockParam;
-type MessageParam = Anthropic.Beta.Messages.BetaMessageParam;
 export type BuilderDeps = { db: Db; llm: ClientFactory; kick: () => void };
 
 const OPTIONS = 4;
@@ -855,37 +857,64 @@ const AddView = z.object({
   note: z.string().max(1000).default(''),
 });
 
-const jsonSchema = (s: z.ZodType) => {
-  const j = z.toJSONSchema(s) as Record<string, unknown>;
-  delete j.$schema;
-  return j as Anthropic.Beta.Messages.BetaTool['input_schema'];
-};
-
-const TOOLS: Anthropic.Beta.Messages.BetaTool[] = [
+const TOOLS: ToolParam[] = [
   {
     name: 'make_looks',
     description: `Makes ${OPTIONS} picture options on the pods from one prompt. They show to the filmmaker together; they pick one or ask for changes.`,
-    input_schema: jsonSchema(MakeLooks),
+    input_schema: toolSchema(MakeLooks),
   },
   {
     name: 'set_words',
     description:
       'Sets the exact words every shot prompt will repeat for this asset. Short, visual, specific. The filmmaker can edit them.',
-    input_schema: jsonSchema(SetWords),
+    input_schema: toolSchema(SetWords),
   },
   {
     name: 'remake_view',
     description:
       'Makes one view of the accepted look again, with a change. Before a look is accepted, the change is kept and used when the view is made.',
-    input_schema: jsonSchema(RemakeView),
+    input_schema: toolSchema(RemakeView),
   },
   {
     name: 'add_view',
     description:
       'Adds an extra reference view beyond the standard ones. Before a look is accepted it waits on hold and is made with the others once the filmmaker accepts one.',
-    input_schema: jsonSchema(AddView),
+    input_schema: toolSchema(AddView),
   },
 ];
+
+/** Runs one tool call and says what came of it, for the model. */
+function runTool(deps: BuilderDeps, id: string, tool: string, input: unknown): string {
+  const { db } = deps;
+  if (tool === 'make_looks') {
+    const i = MakeLooks.parse(input);
+    const desc = i.description ? describeCharacter(i.description) : '';
+    const n = makeLooks(deps, id, i.prompt, i.note, desc || undefined);
+    const cur = row(db, id);
+    update(db, id, { log: [...cur.log, { you: false, text: '', round: n - 1 }] });
+    return `Round ${n}: ${OPTIONS} options are being made. The filmmaker sees them when they're done.`;
+  }
+  if (tool === 'set_words') {
+    update(db, id, { exactWords: SetWords.parse(input).words });
+    return 'Set. The filmmaker can edit them.';
+  }
+  const lookNow = !!row(db, id).look;
+  if (tool === 'remake_view') {
+    const i = RemakeView.parse(input);
+    remakeView(deps, id, i.view, i.note);
+    return lookNow
+      ? `Making the ${i.view} view again.`
+      : `Noted for the ${i.view} view; it is made once a look is accepted.`;
+  }
+  if (tool === 'add_view') {
+    const i = AddView.parse(input);
+    addView(deps, id, i);
+    return lookNow
+      ? `Making the ${i.name} view.`
+      : `Added ${i.name}; it waits on hold and is made once a look is accepted.`;
+  }
+  throw new Error(`There is no tool ${tool}.`);
+}
 
 /** One message from the filmmaker; the builder may make pictures or set the words. */
 export async function builderMessage(
@@ -909,15 +938,7 @@ export async function builderMessage(
       : r0.rounds.length
         ? `\n[${r0.rounds.length} rounds of options made so far${views.length ? `. Views on hold until a look is accepted: ${views.map((v) => v.replace(/ on hold$/, '')).join(', ')}` : ''}]`
         : '';
-    const messages = [...(r0.messages as MessageParam[])];
-    const last = messages.at(-1);
-    // Attachment blocks become real pictures, PDFs or text right before the call.
-    const add = [
-      { type: 'text', text: text + state },
-      ...attachments.map(attachmentBlock),
-    ] as unknown as Block[];
-    if (last?.role === 'user') (last.content as Block[]).push(...add);
-    else messages.push({ role: 'user', content: add });
+    const messages = withUserMessage(r0.messages as MessageParam[], text + state, attachments);
     const shown = attachments.map((a) => ({ ...a, url: `/api/files/${a.sha256}` }));
     update(db, id, {
       messages,
@@ -928,94 +949,29 @@ export async function builderMessage(
       projectId: r0.projectId ?? undefined,
       extra: { 'asset.name': r0.name || '(not named yet)', 'asset.description': text },
     });
-    const settings = getLlmSettings(db);
-    for (let step = 0; step < MAX_STEPS; step++) {
-      let msg;
-      try {
-        msg = await callModel(
-          {
-            db,
-            llm: deps.llm,
-            settings,
-            purpose: PURPOSE[kind],
-            promptVersion: sys.version,
-            projectId: r0.projectId,
-            buildId: id,
-          },
-          { max_tokens: 16000, system: sys.text, tools: TOOLS, messages },
-        );
-      } catch (e) {
-        throw new HttpError(502, { code: 'LLM_FAILED', message: describeLlmError(e) });
-      }
-      if (msg.stop_reason === 'refusal') {
-        const r = row(db, id);
-        update(db, id, {
-          log: [...r.log, { you: false, text: 'The model declined this request.' }],
-        });
-        break;
-      }
-      const content = (msg.content as unknown as Block[]).filter(
-        (b) => msg.stop_reason !== 'max_tokens' || b.type !== 'tool_use',
-      );
-      if (content.length) messages.push({ role: 'assistant', content });
-      const reply = textOf(msg).trim();
-      const r = row(db, id);
-      const log = [...r.log];
-      if (reply) log.push({ you: false, text: reply });
-      update(db, id, { messages, log });
-      if (msg.stop_reason !== 'tool_use') break;
-
-      const results: Block[] = [];
-      for (const b of content) {
-        if (b.type !== 'tool_use') continue;
-        let out = '';
-        let isError = false;
-        try {
-          if (b.name === 'make_looks') {
-            const i = MakeLooks.parse(b.input);
-            const desc = i.description ? describeCharacter(i.description) : '';
-            const n = makeLooks(deps, id, i.prompt, i.note, desc || undefined);
-            const cur = row(db, id);
-            update(db, id, { log: [...cur.log, { you: false, text: '', round: n - 1 }] });
-            out = `Round ${n}: ${OPTIONS} options are being made. The filmmaker sees them when they're done.`;
-          } else if (b.name === 'set_words') {
-            const i = SetWords.parse(b.input);
-            update(db, id, { exactWords: i.words });
-            out = 'Set. The filmmaker can edit them.';
-          } else if (b.name === 'remake_view') {
-            const i = RemakeView.parse(b.input);
-            const lookNow = !!row(db, id).look;
-            remakeView(deps, id, i.view, i.note);
-            out = lookNow
-              ? `Making the ${i.view} view again.`
-              : `Noted for the ${i.view} view; it is made once a look is accepted.`;
-          } else if (b.name === 'add_view') {
-            const i = AddView.parse(b.input);
-            const lookNow = !!row(db, id).look;
-            addView(deps, id, i);
-            out = lookNow
-              ? `Making the ${i.name} view.`
-              : `Added ${i.name}; it waits on hold and is made once a look is accepted.`;
-          } else throw new Error(`There is no tool ${b.name}.`);
-        } catch (e) {
-          isError = true;
-          out =
-            e instanceof z.ZodError
-              ? `Invalid input: ${e.issues.map((x) => x.message).join('; ')}`
-              : e instanceof HttpError
-                ? ((e.detail as { message?: string }).message ?? e.message)
-                : (e as Error).message;
-        }
-        results.push({
-          type: 'tool_result',
-          tool_use_id: b.id,
-          content: out,
-          ...(isError && { is_error: true }),
-        });
-      }
-      messages.push({ role: 'user', content: results });
-      update(db, id, { messages });
-    }
+    await toolChat(
+      {
+        db,
+        llm: deps.llm,
+        settings: getLlmSettings(db),
+        purpose: PURPOSE[kind],
+        promptVersion: sys.version,
+        projectId: r0.projectId,
+        buildId: id,
+      },
+      {
+        system: sys.text,
+        tools: TOOLS,
+        messages,
+        maxSteps: MAX_STEPS,
+        save: (messages, reply) =>
+          update(db, id, {
+            messages,
+            ...(reply && { log: [...row(db, id).log, { you: false, text: reply }] }),
+          }),
+        run: (tool, input) => runTool(deps, id, tool, input),
+      },
+    );
   } finally {
     busy.delete(id);
   }

@@ -26,13 +26,14 @@ import {
 } from '../components/ui';
 import { Pic } from '../components/Pic';
 import { Spinner } from '../components/Spinner';
-import { BoardCover, boardState } from '../components/Storyboard';
+import { BoardCover, boardState, inWork } from '../components/Storyboard';
 
 const isAudio = (k: AssetKind) => k === 'voice' || k === 'music';
 
 const TAG_HELP =
   'Give pictures of one character the same tag, like front, side and face shots, then combine them into one character.';
-const BOARDS_HELP = 'Each shot’s storyboard. Open one to pick or retake its panels and merge them.';
+const BOARDS_HELP =
+  'Each shot’s storyboard. Open one to carry on its chat, draw its panels and merge them.';
 
 function usedLine(a: Asset) {
   const n = a.used_by.length;
@@ -62,9 +63,7 @@ export function LibraryScreen() {
     queryKey: ['library', 'storyboards'],
     queryFn: api.allStoryboards,
     refetchInterval: (q) =>
-      onBoards && q.state.data?.some((s) => s.storyboard.panels.some((p) => !p.picked))
-        ? 5000
-        : false,
+      onBoards && q.state.data?.some((s) => s.storyboard?.panels.some(inWork)) ? 5000 : false,
   });
   const tags = useQuery({ queryKey: ['library', 'tags'], queryFn: api.tags });
 
@@ -361,12 +360,12 @@ export function LibraryScreen() {
   );
 }
 
-/** One card per shot that has a storyboard; its page is where panels are picked and merged. */
+/** One card per shot with a storyboard; its page has its chat, its panels and the merge. */
 function Storyboards({ list }: { list: StoryboardSummary[] }) {
   if (!list.length)
     return (
       <p className="m-0 text-muted">
-        No storyboards yet. Press Make a storyboard first in a shot’s chat on Direct.
+        No storyboards yet. Open a shot on Direct and press Make a storyboard first.
       </p>
     );
   return (
@@ -376,17 +375,16 @@ function Storyboards({ list }: { list: StoryboardSummary[] }) {
           key={s.shot_id}
           to="/library/storyboards/$shotId"
           params={{ shotId: s.shot_id }}
-          search={{ version: s.storyboard.number }}
           className="flex flex-col gap-3 rounded-xl border border-transparent p-3 text-left no-underline hover:border-line"
         >
           <span className="block aspect-video w-full overflow-hidden rounded-lg bg-surface">
-            <BoardCover b={s.storyboard} alt="" />
+            {s.storyboard && <BoardCover b={s.storyboard} alt="" />}
           </span>
           <span className="text-[15px] text-ink">
             {s.shot_code}, {s.shot_title}
             <br />
             <span className="text-[13px] text-muted">
-              {boardState(s.storyboard, s.in_use)}
+              {s.storyboard ? boardState(s.storyboard, s.in_use) : 'Only talk so far'}
               {s.versions > 1 && `, ${s.versions} versions`}
               <br />
               {s.project_name}

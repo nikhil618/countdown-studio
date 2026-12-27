@@ -47,7 +47,7 @@ export const CHATS_SHOW = [
   'archived',
 ] as const;
 export type ChatsShow = (typeof CHATS_SHOW)[number];
-export const CHATS_KIND = ['director', 'character', 'prop', 'scene'] as const;
+export const CHATS_KIND = ['director', 'character', 'prop', 'scene', 'storyboard'] as const;
 export type ChatsKind = (typeof CHATS_KIND)[number];
 export type RenderSearch = { view?: 'queue'; group?: JobGroup; type?: JobType };
 

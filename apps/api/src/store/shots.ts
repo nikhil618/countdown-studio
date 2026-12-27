@@ -27,7 +27,7 @@ import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { isAnswering } from '../llm/director.js';
 import { codesFor } from './codes.js';
-import { deleteConversation, directorKey } from './conversations.js';
+import { deleteConversation, boardKey, directorKey } from './conversations.js';
 import { shotJoins } from './joins.js';
 import { fileUrl } from './library.js';
 import { touch } from './projects.js';
@@ -403,6 +403,7 @@ export function deleteShot(db: Db, id: string, expectedRevision: number) {
   db.transaction((tx) => {
     // Its chat takes its suggestions, star and debug rows along.
     deleteConversation(tx as unknown as Db, key);
+    deleteConversation(tx as unknown as Db, boardKey(id));
     tx.delete(jobs).where(mine).run();
     tx.delete(problems).where(eq(problems.shotId, id)).run();
     tx.delete(shots).where(eq(shots.id, id)).run();

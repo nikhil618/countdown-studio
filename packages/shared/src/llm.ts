@@ -229,8 +229,6 @@ export const ChatStep = z.object({
   ok: z.boolean(),
   /** Set by request_assets: what to build before the shot can go on. */
   needs: z.array(AssetNeed).optional(),
-  /** Set by make_storyboard: the storyboard to show under the reply. */
-  storyboard_id: z.string().optional(),
 });
 export type ChatStep = z.infer<typeof ChatStep>;
 
@@ -492,20 +490,20 @@ export const SaveBuildBody = z.object({ add_to_project: z.boolean().default(true
 export const ConversationStatus = z.enum(['needs_you', 'making', 'waiting', 'saved', 'paused']);
 export type ConversationStatus = z.infer<typeof ConversationStatus>;
 
-/** One conversation in a project: an asset build, or the project's Director chat. */
+/** One conversation in a project: an asset build, a shot's storyboard, or a Director chat. */
 export const Conversation = z.object({
   /**
-   * `build:<id>`, `director:<project id>` for the Whole film chat, or
+   * `build:<id>`, `storyboard:<shot id>`, `director:<project id>` for the Whole film chat, or
    * `director:<project id>:<shot id>` for one shot's chat.
    */
   key: z.string(),
-  type: z.enum(['build', 'director']),
-  /** The build's kind, or `director`. */
-  kind: z.enum(['character', 'scene', 'prop', 'director']),
+  type: z.enum(['build', 'storyboard', 'director']),
+  /** The build's kind, or the same as `type`. */
+  kind: z.enum(['character', 'scene', 'prop', 'storyboard', 'director']),
   title: z.string(),
   project_id: z.string().nullable(),
   build_id: z.string().nullable(),
-  /** Set on a shot's own Director chat. */
+  /** Set on a shot's own Director chat, and on its storyboard's chat. */
   shot_id: z.string().nullable(),
   /** The newest turn in it, for Direct to scroll to. */
   turn_id: z.string().nullable(),

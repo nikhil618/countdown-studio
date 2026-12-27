@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { Shot, ShotStoryboards, Storyboard, StoryboardPanel } from '@studio/shared';
@@ -6,17 +6,18 @@ import { api } from '../api';
 import { Pic } from './Pic';
 import { ErrorText, Working, btnLink, btnPrimary, btnQuiet, field } from './ui';
 
-const inWork = (p: StoryboardPanel) =>
+export const inWork = (p: StoryboardPanel) =>
   p.takes.some((t) => t.status === 'waiting' || t.status === 'making');
 
 /** A shot's storyboards, looked at again while panels are being drawn. */
-export function useStoryboards(shot: Shot) {
+export function useStoryboards(shot: Shot | undefined) {
   const qc = useQueryClient();
-  const key = ['storyboards', shot.id];
+  const key = ['storyboards', shot?.id];
   const query = useQuery({
     // The shot's own changes can put a storyboard out of date.
-    queryKey: [...key, shot.revision],
-    queryFn: () => api.storyboards(shot.id),
+    queryKey: [...key, shot?.revision],
+    queryFn: () => api.storyboards(shot!.id),
+    enabled: !!shot,
     refetchInterval: (q) =>
       q.state.data?.versions.some((v) => v.panels.some(inWork)) ? 2000 : false,
   });
@@ -24,7 +25,7 @@ export function useStoryboards(shot: Shot) {
     mutationFn: (work: () => Promise<ShotStoryboards>) => work(),
     onSuccess: (data) => {
       qc.setQueriesData({ queryKey: key }, data);
-      void qc.invalidateQueries({ queryKey: ['preflight', shot.id] });
+      void qc.invalidateQueries({ queryKey: ['preflight', shot?.id] });
       void qc.invalidateQueries({ queryKey: ['library', 'storyboards'] });
     },
   });
@@ -45,7 +46,7 @@ export function BoardCover({ b, alt }: { b: Storyboard; alt: string }) {
   if (b.sheet_url && b.sheet_current)
     return <Pic src={b.sheet_url} alt={alt} className="h-full w-full object-contain" />;
   return (
-    <span className="grid h-full w-full grid-cols-2 gap-0.5">
+    <span className="grid h-full w-full auto-rows-fr grid-cols-2 gap-0.5">
       {b.panels.map((p, i) => {
         const url = p.takes.find((t) => t.job_id === p.picked)?.url;
         return url ? (
@@ -68,22 +69,42 @@ export function BoardCover({ b, alt }: { b: Storyboard; alt: string }) {
   );
 }
 
-/** A storyboard in its shot's chat: how far it is, and the way to its page in the Library. */
+/** The newest storyboard is merged as it is now, and the shot follows it. */
+export const boardDone = (all?: ShotStoryboards) => {
+  const b = all?.versions[0];
+  return !!b?.sheet_url && b.sheet_current && all?.in_use === b.id;
+};
+
+/** Opens a shot's storyboard: its chat and panels, in the Library. */
+export function BoardLink({
+  shotId,
+  className,
+  children,
+}: {
+  shotId: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <Link to="/library/storyboards/$shotId" params={{ shotId }} className={className}>
+      {children}
+    </Link>
+  );
+}
+
+/** A shot's newest storyboard in the shot's own chat: how far it is, and the way to it. */
 export function StoryboardCard({
   shot,
-  id,
+  all,
   onSend,
 }: {
   shot: Shot;
-  id: string;
+  all: ShotStoryboards;
   onSend?: (text: string) => void;
 }) {
-  const { query } = useStoryboards(shot);
-  const all = query.data;
-  const b = all?.versions.find((v) => v.id === id);
-  if (!b) return query.error ? <ErrorText error={query.error} /> : <Working />;
-  const using = all?.in_use === b.id;
-  const write = using && b.sheet_current;
+  const b = all.versions[0];
+  if (!b) return null;
+  const write = boardDone(all);
   return (
     <section
       aria-label={`Storyboard ${b.number}`}
@@ -93,55 +114,46 @@ export function StoryboardCard({
         <h3 className="m-0 text-sm font-medium">
           {shot.code}, storyboard {b.number}
         </h3>
-        <span className="text-[13px] text-muted">{boardState(b, using)}</span>
+        <span className="text-[13px] text-muted">{boardState(b, all.in_use === b.id)}</span>
       </div>
       <span className="block aspect-video w-full overflow-hidden rounded">
         <BoardCover b={b} alt={`Storyboard ${b.number}, merged`} />
       </span>
-      {b.panels.some(inWork) && <Working />}
-      {!write && (
-        <p className="m-0 text-[13px] text-muted">
-          Pick or retake the panels and merge them in the Library.
-        </p>
-      )}
       <div className="flex flex-wrap gap-2">
         {write && (
           <button
             type="button"
             className={btnPrimary}
             disabled={!onSend}
-            onClick={() =>
-              onSend?.(`Write the prompt for ${shot.code} from storyboard ${b.number}.`)
-            }
+            onClick={() => onSend?.(promptFrom(shot, b))}
           >
             Write the prompt from it
           </button>
         )}
-        <Link
-          to="/library/storyboards/$shotId"
-          params={{ shotId: shot.id }}
-          search={{ version: b.number }}
-          className={write ? btnQuiet : btnPrimary}
-        >
-          Open in the Library
-        </Link>
+        <BoardLink shotId={shot.id} className={write ? btnQuiet : btnPrimary}>
+          {write ? 'Open the storyboard' : 'Carry on with it'}
+        </BoardLink>
       </div>
     </section>
   );
 }
+
+/** What the Director is asked once a storyboard is merged. */
+export const promptFrom = (shot: Shot, b: Storyboard) =>
+  `Write the prompt for ${shot.code} from storyboard ${b.number}.`;
 
 export function Panel({
   p,
   n,
   busy,
   onPick,
-  onRetake,
+  onDraw,
 }: {
   p: StoryboardPanel;
   n: number;
   busy: boolean;
   onPick: (jobId: string) => void;
-  onRetake: (view?: string) => void;
+  onDraw: (view?: string) => void;
 }) {
   /** The panel's words, while they are being changed. */
   const [edit, setEdit] = useState<string | null>(null);
@@ -149,6 +161,7 @@ export function Panel({
   const last = p.takes.at(-1);
   const ready = p.takes.filter((t) => t.status === 'ready');
   const working = inWork(p);
+  const draw = p.takes.length ? 'Retake' : 'Draw';
   return (
     <li aria-label={`Panel ${n}`} className="flex min-w-0 flex-col gap-1.5">
       {pick?.url ? (
@@ -164,7 +177,7 @@ export function Panel({
             ? 'Being drawn'
             : last?.status === 'waiting'
               ? last.waiting_for
-              : (last?.error ?? 'No picture')}
+              : (last?.error ?? 'Not drawn yet')}
         </div>
       )}
       {working && <Working />}
@@ -209,15 +222,15 @@ export function Panel({
       <div className="flex flex-wrap gap-x-1">
         <button
           type="button"
-          aria-label={edit === null ? `Retake panel ${n}` : `Retake panel ${n} with my words`}
-          className={btnLink}
+          aria-label={edit === null ? `${draw} panel ${n}` : `${draw} panel ${n} with my words`}
+          className={p.takes.length ? btnLink : btnQuiet}
           disabled={busy || working || edit?.trim() === ''}
           onClick={() => {
-            onRetake(edit?.trim());
+            onDraw(edit?.trim());
             setEdit(null);
           }}
         >
-          {edit === null ? 'Retake' : 'Retake with my words'}
+          {edit === null ? draw : `${draw} with my words`}
         </button>
         <button
           type="button"

@@ -160,7 +160,7 @@ export async function buildApp(
       const stills = new Stills(path.join(config.dataDir, 'cache'));
       await api.register(shotRenderRoutes, { db, blobs, stills });
       await api.register(blockoutRoutes, { db, blockouts });
-      await api.register(storyboardRoutes, { db, blobs, kick: () => void dispatcher.tick() });
+      await api.register(storyboardRoutes, { db, blobs, llm, kick: () => void dispatcher.tick() });
       await api.register(filmRoutes, { db, blobs, exporter });
       await api.register(systemRoutes, { db, blobs, backups, config, version: VERSION });
       await api.register(llmRoutes, { db, llm, kick: () => void dispatcher.tick() });

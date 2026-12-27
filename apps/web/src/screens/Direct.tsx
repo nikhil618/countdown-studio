@@ -23,7 +23,14 @@ import {
 import { api, streamChat } from '../api';
 import { useCurrent } from '../state';
 import { BlockoutPanel } from '../components/BlockoutPanel';
-import { StoryboardCard, StoryboardInUse } from '../components/Storyboard';
+import {
+  BoardLink,
+  StoryboardCard,
+  StoryboardInUse,
+  boardDone,
+  promptFrom,
+  useStoryboards,
+} from '../components/Storyboard';
 import { ChatResizer } from '../components/ChatResizer';
 import { Markdown } from '../components/Markdown';
 import { AddShotDialog } from '../components/AddShotDialog';
@@ -134,8 +141,9 @@ const runtime = (s: number) =>
 
 const BOARD_FIRST = 'Make a storyboard first';
 const NEW_BOARD = 'Make a storyboard';
+const OPEN_BOARD = 'Open the storyboard';
 const PROMPT_DIRECTLY = 'Write the prompt directly';
-const askBoard = (code: string) => `Make a storyboard for ${code} before writing its prompt.`;
+const PROMPT_FROM_BOARD = 'Write the prompt from the storyboard';
 
 /** Messages typed but not sent, by chat, so looking at another shot doesn't lose them. */
 const drafts = new Map<string, string>();
@@ -260,17 +268,6 @@ function Chat({
       .filter((p) => p.kind === 'set_prompt' && p.status === 'pending')
       .map((p) => p.shot_id),
   );
-  /** Where each storyboard shows: under the last turn that made it or changed a panel. */
-  const boardTurn = new Map(
-    [
-      ...(history.data?.turns ?? []),
-      ...(live ? [{ turn_id: 'live', steps: live.steps }] : []),
-    ].flatMap((t) =>
-      t.steps.flatMap((s) => (s.storyboard_id ? [[s.storyboard_id, t.turn_id] as const] : [])),
-    ),
-  );
-  const boardsOf = (turnId: string) =>
-    [...boardTurn].filter(([, t]) => t === turnId).map(([id]) => id);
   const setShot = useCurrent((s) => s.setShot);
   const openShot = (id: string) => {
     // Asked for by name, so it shows even if that chat started fresh.
@@ -324,6 +321,12 @@ function Chat({
   );
   const noRefs = !!shot && (unbuilt || !shot.refs.some((r) => r.role === 'picture'));
   const written = !!shot && !!joinPromptSections(shot.prompt_sections);
+  const boards = useStoryboards(film ? undefined : shot).query.data;
+  const board = boards?.versions[0];
+  /** Until the prompt is written from it, the storyboard shows at the end of the chat. */
+  const boardCard = !!board && !(written && boardDone(boards));
+  /** Storyboards are made in their own chat, for a shot that has its pictures. */
+  const canBoard = !film && !!shot && !noRefs && shot.join?.kind !== 'continues';
   const chips = !shot
     ? ['Break the story into shots']
     : film
@@ -333,13 +336,16 @@ function Chat({
         : shot.join?.kind === 'continues'
           ? [`Write the prompt for ${shot.code}`, `Check ${shot.code} for continuity`]
           : [
-              written ? NEW_BOARD : BOARD_FIRST,
-              PROMPT_DIRECTLY,
+              ...(!board || !boardDone(boards)
+                ? [PROMPT_DIRECTLY]
+                : boardCard
+                  ? []
+                  : [PROMPT_FROM_BOARD]),
               `Check ${shot.code} for continuity`,
             ];
   const chipText = (c: string) =>
-    shot && (c === BOARD_FIRST || c === NEW_BOARD)
-      ? askBoard(shot.code)
+    shot && board && c === PROMPT_FROM_BOARD
+      ? promptFrom(shot, board)
       : shot && c === PROMPT_DIRECTLY
         ? `Write the prompt for ${shot.code}`
         : shot && c === `Find what ${shot.code} needs`
@@ -470,7 +476,6 @@ function Chat({
               pid={pid}
               shots={detail.shots}
               awaiting={awaiting}
-              boards={boardsOf(t.turn_id)}
               have={have}
               debug={!!llm.data?.debug}
               onOpen={film ? openShot : undefined}
@@ -491,7 +496,6 @@ function Chat({
             pid={pid}
             shots={detail.shots}
             awaiting={awaiting}
-            boards={boardsOf('live')}
             have={have}
             live
             turn={{
@@ -507,6 +511,9 @@ function Chat({
               compacted: false,
             }}
           />
+        )}
+        {!film && shot && boards && !live && boardCard && (
+          <StoryboardCard shot={shot} all={boards} onSend={busyIn ? undefined : send} />
         )}
         {!film && shot && !history.isPending && joinPromptSections(shot.prompt_sections) && (
           // Out of the way of an answer, but still holding any words being edited.
@@ -529,6 +536,14 @@ function Chat({
           </p>
         )}
         <div className="flex flex-wrap gap-2">
+          {!live && canBoard && !boardCard && (
+            <BoardLink
+              shotId={shot.id}
+              className="inline-flex min-h-9 items-center rounded-lg border border-line px-3 text-[13px] text-[#cfd3e5] no-underline"
+            >
+              {board ? OPEN_BOARD : written ? NEW_BOARD : BOARD_FIRST}
+            </BoardLink>
+          )}
           {!live &&
             !busyIn &&
             chips.map((c) => (
@@ -606,7 +621,6 @@ function Turn({
   pid,
   shots,
   awaiting,
-  boards,
   live,
   have,
   debug,
@@ -617,8 +631,6 @@ function Turn({
   pid: string;
   shots: Shot[];
   awaiting: Set<string>;
-  /** Storyboards to show under this turn. */
-  boards: string[];
   live?: boolean;
   have: ProjectAsset[];
   debug?: boolean;
@@ -654,10 +666,6 @@ function Turn({
       )}
       {debug && !live && <DebugPrompts turnId={turn.turn_id} />}
       {needs.length > 0 && <NeedsCard pid={pid} needs={needs} have={have} onSend={onSend} />}
-      {boards.map((id) => {
-        const shot = shots.find((s) => s.id === turn.shot_id);
-        return shot && <StoryboardCard key={id} shot={shot} id={id} onSend={onSend} />;
-      })}
       {turn.proposals.map((p) => (
         <ProposalCard
           key={p.id}
@@ -957,14 +965,9 @@ function ProposalCard({
           {!awaiting && (
             <div className="flex flex-wrap gap-2">
               {!onOpen && shot.join?.kind !== 'continues' && (
-                <button
-                  type="button"
-                  className={btnQuiet}
-                  disabled={!onSend}
-                  onClick={() => onSend?.(askBoard(shot.code))}
-                >
+                <BoardLink shotId={shot.id} className={btnQuiet}>
                   {BOARD_FIRST}
-                </button>
+                </BoardLink>
               )}
               <button
                 type="button"

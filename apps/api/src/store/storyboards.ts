@@ -6,11 +6,19 @@ import {
   type Shot,
   type ShotStoryboards,
   type Storyboard,
+  type StoryboardPanel,
   type StoryboardSummary,
   type UseStoryboardBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { jobs, projects, shots, storyboards, type TakeFile } from '../db/schema.js';
+import {
+  jobs,
+  projects,
+  shots,
+  storyboardChats,
+  storyboards,
+  type TakeFile,
+} from '../db/schema.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { waitingReasons } from './jobmeta.js';
 import { joinedSides } from './joins.js';
@@ -54,7 +62,8 @@ export const drawnFor = (s: Shot) =>
   `${refsMark(s)}:${mark([s.description, s.staging && [s.staging.action_in, s.staging.camera_in]])}`;
 
 /** Are the shot's pictures still the ones a storyboard's <Subject N> tags count? */
-export const sameRefs = (r: StoryboardRow, s: Shot) => r.drawnFor.split(':')[0] === refsMark(s);
+export const sameRefs = (r: Pick<StoryboardRow, 'drawnFor'>, s: Shot) =>
+  r.drawnFor.split(':')[0] === refsMark(s);
 
 function rowsById(db: Db, ids: string[]): Map<string, JobRow> {
   const found = ids.length ? db.select().from(jobs).where(inArray(jobs.id, ids)).all() : [];
@@ -195,9 +204,14 @@ export function shotStoryboards(db: Db, shotId: string): ShotStoryboards {
   };
 }
 
-/** Every shot that has a storyboard, the one drawn last first, for the Library. */
+/** Every shot with a storyboard, or a chat about one, the last worked on first, for the Library. */
 export function allStoryboards(db: Db): StoryboardSummary[] {
-  const rows = db.select().from(storyboards).orderBy(desc(storyboards.createdAt)).all();
+  const last = new Map<string, string>();
+  const seen = (shotId: string, at: string) => {
+    if (at > (last.get(shotId) ?? '')) last.set(shotId, at);
+  };
+  for (const r of db.select().from(storyboards).all()) seen(r.shotId, r.createdAt);
+  for (const c of db.select().from(storyboardChats).all()) seen(c.shotId, c.updatedAt);
   const names = new Map(
     db
       .select({ id: projects.id, name: projects.name })
@@ -205,16 +219,19 @@ export function allStoryboards(db: Db): StoryboardSummary[] {
       .all()
       .map((p) => [p.id, p.name]),
   );
-  return [...new Set(rows.map((r) => r.shotId))].map((shotId) => {
+  const newest = [...last].sort(([, a], [, b]) => b.localeCompare(a));
+  return newest.map(([shotId]) => {
     const shot = getShot(db, shotId);
     const mine = storyboardRows(db, shotId);
     const used = inUse(db, shotId)?.row;
+    // A newer one being worked on is what the filmmaker is looking for.
+    const show = mine[0];
     return {
       ...{ shot_id: shotId, shot_code: shot.code, shot_title: shot.title },
       ...{ project_id: shot.project_id, project_name: names.get(shot.project_id) ?? '' },
       versions: mine.length,
-      storyboard: toDto(db, used ?? mine[0]!, shot),
-      in_use: !!used,
+      storyboard: show ? toDto(db, show, shot) : null,
+      in_use: !!show && show.id === used?.id,
     };
   });
 }
@@ -251,7 +268,14 @@ export function pickPanel(db: Db, id: string, number: number, jobId: string): Sh
 export const savePanels = (db: Db, id: string, panels: StoryboardRow['panels']) =>
   db.update(storyboards).set({ panels }).where(eq(storyboards.id, id)).run();
 
-/** A shot's storyboard in words, for the Director. */
+function panelState({ takes, picked }: StoryboardPanel): string {
+  if (takes.some((t) => t.status === 'waiting' || t.status === 'making')) return 'being drawn';
+  if (!takes.length) return 'not drawn yet';
+  if (!picked) return 'drawing it failed';
+  return takes.length === 1 ? 'drawn' : `drawn, ${takes.length} takes`;
+}
+
+/** A shot's storyboard in words, for the Director and the storyboard's own chat. */
 export function describeStoryboard(db: Db, shotId: string): string {
   const all = shotStoryboards(db, shotId);
   const b = all.versions[0];
@@ -265,6 +289,8 @@ export function describeStoryboard(db: Db, shotId: string): string {
       : `not merged yet${merged ? `; the prompt still follows storyboard ${merged.number}` : ''}`;
   return [
     `Storyboard ${b.number}, ${state}.`,
-    ...b.panels.map((p, i) => `Panel ${i + 1} (${p.moment}), ${p.caption}: ${p.view}`),
+    ...b.panels.map(
+      (p, i) => `Panel ${i + 1} (${p.moment}), ${panelState(p)}. ${p.caption}: ${p.view}`,
+    ),
   ].join('\n');
 }

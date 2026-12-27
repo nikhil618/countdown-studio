@@ -1,11 +1,25 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { PanelNumber, PickPanelBody, RetakePanelBody, UseStoryboardBody } from '@studio/shared';
+import {
+  BuildMessageBody,
+  PanelNumber,
+  PickPanelBody,
+  RetakePanelBody,
+  UseStoryboardBody,
+} from '@studio/shared';
 import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { parse } from '../lib/http.js';
-import { mergeStoryboard, retakePanel } from '../llm/storyboard.js';
-import { allStoryboards, pickPanel, shotStoryboards, useStoryboard } from '../store/storyboards.js';
+import { mergeStoryboard, drawOnePanel } from '../llm/storyboard.js';
+import { boardChat, boardMessage } from '../llm/storyboardchat.js';
+import type { ClientFactory } from '../llm/settings.js';
+import {
+  allStoryboards,
+  pickPanel,
+  shotStoryboards,
+  storyboardRow,
+  useStoryboard,
+} from '../store/storyboards.js';
 
 const Id = z.object({ id: z.string() });
 const Panel = Id.extend({ n: PanelNumber });
@@ -13,8 +27,9 @@ const Panel = Id.extend({ n: PanelNumber });
 /** Storyboards of a shot. Every other answer is the shot's whole list, so the page shows one state. */
 export async function storyboardRoutes(
   app: FastifyInstance,
-  { db, blobs, kick }: { db: Db; blobs: BlobStore; kick: () => void },
+  o: { db: Db; blobs: BlobStore; llm: ClientFactory; kick: () => void },
 ) {
+  const { db, blobs, kick } = o;
   /** The Library's list, across projects. */
   app.get('/storyboards', async () => allStoryboards(db));
   app.get('/shots/:id/storyboards', async (req) => shotStoryboards(db, parse(Id, req.params).id));
@@ -22,12 +37,18 @@ export async function storyboardRoutes(
   app.put('/shots/:id/storyboard', async (req) =>
     useStoryboard(db, parse(Id, req.params).id, parse(UseStoryboardBody, req.body)),
   );
-  /** Draws one panel again. */
+  /** The chat where the storyboard is planned and drawn. */
+  app.get('/shots/:id/storyboard-chat', async (req) => boardChat(db, parse(Id, req.params).id));
+  app.post('/shots/:id/storyboard-chat', async (req) => {
+    const b = parse(BuildMessageBody, req.body);
+    return boardMessage(o, parse(Id, req.params).id, b.text, b.attachments);
+  });
+  /** Draws one panel, for the first time or again. */
   app.post('/storyboards/:id/panels/:n/retake', async (req) => {
     const { id, n } = parse(Panel, req.params);
-    const out = retakePanel(db, id, n, parse(RetakePanelBody, req.body ?? {}).view);
+    drawOnePanel(db, id, n, parse(RetakePanelBody, req.body ?? {}).view);
     kick();
-    return out;
+    return shotStoryboards(db, storyboardRow(db, id).shotId);
   });
   /** Chooses which take of a panel goes in the storyboard. */
   app.put('/storyboards/:id/panels/:n/pick', async (req) => {

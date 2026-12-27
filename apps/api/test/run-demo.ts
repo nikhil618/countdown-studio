@@ -100,8 +100,25 @@ const fake = fakeLlm(async (p) => {
     const seconds = Number(/: ([\d.]+) seconds/.exec(sys)?.[1] ?? 8);
     return { content: [{ type: 'text', text: JSON.stringify(retime(DRAIN, 8, seconds)) }] };
   }
-  if (sys.startsWith('You plan the storyboard'))
-    return { content: [{ type: 'text', text: JSON.stringify({ panels: PANELS }) }] };
+  if (sys.startsWith('You work out the storyboard')) {
+    const say = (text: string) => ({ content: [{ type: 'text', text }] });
+    const panel = Number(/Panel (\d) is being drawn/.exec(last)?.[1]);
+    if (panel)
+      return say(
+        panel < 4
+          ? `Panel ${panel} is being drawn. Tell me what to change, or say next for panel ${panel + 1}.`
+          : 'Panel 4 is being drawn. Once you like all four, press **Merge into one storyboard**.',
+      );
+    const draw = (panel: number) => tu(`t${++n}`, 'draw_panel', { panel });
+    if (last.includes('Plan the storyboard'))
+      return { content: [tu(`t${++n}`, 'plan_panels', { panels: PANELS }), draw(1)] };
+    const next = PANELS.findIndex((_, i) =>
+      new RegExp(`Panel ${i + 1} \\([^)]*\\), not drawn yet`).test(sys),
+    );
+    return next < 0
+      ? say('Every panel is drawn. You can merge them.')
+      : { content: [draw(next + 1)] };
+  }
   if (p.output_config?.format)
     return { content: [{ type: 'text', text: JSON.stringify(SECTIONS) }] };
   if (sys.startsWith('You design')) {
@@ -149,28 +166,14 @@ const fake = fakeLlm(async (p) => {
         }),
       ],
     };
-  if (last.includes('Make a storyboard'))
+  if (last.includes('from storyboard'))
     return {
       content: [
         tu(`t${++n}`, 'plan_shot', {
-          shot: 'S1-C1',
-          action_in: 'on the street',
-          camera_in: 'on the street',
-          camera_sees: 'the wet street and the grate',
-          place_name: 'Rainy Street',
+          ...{ shot: 'S1-C1', action_in: 'on the street', camera_in: 'on the street' },
+          ...{ camera_sees: 'the wet street and the grate', place_name: 'Rainy Street' },
         }),
-        tu(`t${++n}`, 'make_storyboard', { shot: 'S1-C1', keep_place: true }),
-      ],
-    };
-  if (last.includes('from storyboard'))
-    return { content: [tu(`t${++n}`, 'write_prompt', { shot: 'S1-C1', keep_place: true })] };
-  if (last.includes('is being drawn'))
-    return {
-      content: [
-        {
-          type: 'text',
-          text: 'The storyboard is being drawn, one picture per panel. Retake any you don’t like, then merge them.',
-        },
+        tu(`t${++n}`, 'write_prompt', { shot: 'S1-C1', keep_place: true }),
       ],
     };
   if (last.includes('Asked the filmmaker'))

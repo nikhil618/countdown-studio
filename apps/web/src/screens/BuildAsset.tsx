@@ -13,14 +13,8 @@ import { useCurrent } from '../state';
 import type { BuildSearch } from '../router';
 import { DebugPrompts } from '../components/DebugPrompts';
 import { Markdown } from '../components/Markdown';
-import { ChatResizer } from '../components/ChatResizer';
-import {
-  AttachButton,
-  PendingAttachments,
-  SentAttachments,
-  dropProps,
-  useAttachments,
-} from '../components/Attachments';
+import { BuildChat, type QueueRow } from '../components/BuildChat';
+import { SentAttachments } from '../components/Attachments';
 import { UseFromLibrary } from '../components/UseFromLibrary';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 import { Pic } from '../components/Pic';
@@ -218,22 +212,12 @@ const making = (b?: AssetBuild) =>
     (p) => p.status === 'making' || p.status === 'waiting',
   );
 
-type QueueRow = {
-  key: string;
-  name: string;
-  sub: string;
-  state: string;
-  dot: string;
-  tone: string;
-  pending: boolean;
-  failed: boolean;
-  /** The round whose chat message sent it; null for views. */
-  round: number | null;
-};
+/** `round` is the round whose chat message sent it; null for views. */
+type Queued = QueueRow & { round: number | null };
 
 /** Every render this build sent, newest first: each round of options, then each view. */
-export function queueOf(b: AssetBuild): QueueRow[] {
-  const row = (key: string, name: string, pics: BuildPicture[], round: number | null): QueueRow => {
+export function queueOf(b: AssetBuild): Queued[] {
+  const row = (key: string, name: string, pics: BuildPicture[], round: number | null): Queued => {
     const waiting = pics.find((p) => p.status === 'waiting');
     const making = pics.some((p) => p.status === 'making');
     const held = pics.some((p) => p.status === 'held');
@@ -546,7 +530,6 @@ function Builder({
   const qc = useQueryClient();
   const set = (x: AssetBuild) => qc.setQueryData(['build', b.id], x);
   const debug = useQuery({ queryKey: ['llm'], queryFn: api.llmSettings }).data?.debug;
-  const [draft, setDraft] = useState(initialDraft);
   const [round, setRound] = useState(Math.max(0, b.rounds.length - 1));
   const [pick, setPick] = useState<string | null>(null);
   const [name, setName] = useState(b.name);
@@ -554,25 +537,10 @@ function Builder({
   const [also, setAlso] = useState(true);
   const [picking, setPicking] = useState(false);
   const navigate = useNavigate();
-  const chat = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState<'chat' | 'queue'>('chat');
   const queue = queueOf(b);
-  const pendingCount = queue.filter((q) => q.pending).length;
-  const failedCount = queue.filter((q) => q.failed).length;
   /** The option number picked in a round, or 0. */
   const pickIn = (r: number) =>
     (b.rounds[r]?.options.findIndex((o) => o.job_id === pick) ?? -1) + 1;
-  // A queued render opens the chat message that sent it.
-  const openInChat = (r: number | null) => {
-    setTab('chat');
-    if (r !== null) setRound(r);
-    requestAnimationFrame(() => {
-      const el = chat.current;
-      if (!el) return;
-      const at = r === null ? null : el.querySelector<HTMLElement>(`[data-round="${r}"]`);
-      el.scrollTop = at ? at.offsetTop - el.offsetTop - 12 : el.scrollHeight;
-    });
-  };
   // Follow the newest round, and words the Director sets, as they arrive.
   const [seen, setSeen] = useState({ rounds: b.rounds.length, words: b.exact_words });
   if (seen.rounds !== b.rounds.length || seen.words !== b.exact_words) {
@@ -580,10 +548,6 @@ function Builder({
     if (seen.rounds !== b.rounds.length) setRound(Math.max(0, b.rounds.length - 1));
     if (seen.words !== b.exact_words) setWords(b.exact_words);
   }
-  useEffect(() => {
-    if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
-  }, [b.chat.length]);
-
   const say = useMutation({
     mutationFn: (m: { text: string; attachments: Attachment[] }) =>
       api.buildMessage(b.id, m.text, m.attachments),
@@ -627,18 +591,6 @@ function Builder({
     },
   });
 
-  const files = useAttachments();
-  const canSend =
-    !say.isPending && !files.uploading && (!!draft.trim() || files.attachments.length > 0);
-  const send = (t: string) => {
-    const attachments = files.attachments;
-    const text = t.trim() || (attachments.length ? 'Here are the attached files.' : '');
-    if (!text || say.isPending || files.uploading) return;
-    setDraft('');
-    files.clear();
-    say.mutate({ text, attachments });
-  };
-  const chatWidth = useCurrent((s) => s.chatWidth);
   const what = b.kind;
   const cur = b.rounds[round];
   // Views are optional: remove any you don't want, and save with the rest (or none).
@@ -660,189 +612,81 @@ function Builder({
 
   return (
     <>
-      <section
-        aria-label="Director chat"
-        style={{ '--chat-w': `${chatWidth}px` } as React.CSSProperties}
-        className="relative flex max-w-full min-w-0 flex-[1_1_380px] flex-col border-r border-line bg-[#1b1d2c] xl:flex-[0_0_var(--chat-w)]"
+      <BuildChat
+        queue={queue}
+        queueType={b.kind}
+        emptyQueue="Nothing queued yet. Describe what you want in the chat and the Director sends it to a pod."
+        onOpen={(q) => {
+          if (q.round !== null) setRound(q.round);
+          return q.round === null ? null : `[data-round="${q.round}"]`;
+        }}
+        length={b.chat.length}
+        initialDraft={initialDraft}
+        about={
+          b.look
+            ? 'About the views'
+            : b.rounds.length
+              ? 'About these options'
+              : `About this ${what}`
+        }
+        placeholder={b.rounds.length ? 'Say what to change' : HINT[b.kind]}
+        busy={say.isPending}
+        onSend={(text, attachments) => say.mutate({ text, attachments })}
       >
-        <ChatResizer />
-        <div className="flex min-h-[68px] items-center justify-between gap-3 border-b border-line px-5 py-3">
-          <h2 className="m-0 text-[15px] font-medium">Director</h2>
-          <div
-            role="group"
-            aria-label="Director panel"
-            className="flex rounded-[10px] bg-[#232532] p-[3px]"
-          >
-            {(
-              [
-                ['chat', 'Chat'],
-                ['queue', pendingCount ? `Queue, ${pendingCount}` : 'Queue'],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={tab === k}
-                onClick={() => setTab(k)}
-                className={`inline-flex min-h-[38px] items-center gap-[7px] rounded-lg px-3.5 text-[13px] font-medium ${tab === k ? 'bg-[#423a6a] text-ink' : 'text-muted'}`}
-              >
-                {k === 'queue' && pendingCount > 0 && (
-                  <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#f2c94c]" />
-                )}
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {tab === 'queue' && (
-          <div className="flex min-h-[360px] flex-[1_1_0] flex-col gap-1 overflow-y-auto px-5 pt-4 pb-5">
-            <p aria-live="polite" className="m-0 mb-2 text-[13px] text-muted">
-              {queue.length
-                ? `${pendingCount ? `${pendingCount} rendering or waiting, ` : ''}${queue.length - pendingCount - failedCount} done${failedCount ? `, ${failedCount} failed` : ''}. Newest first.`
-                : ''}
-            </p>
-            {queue.map((q) => (
-              <button
-                key={q.key}
-                type="button"
-                onClick={() => openInChat(q.round)}
-                className="flex min-h-14 items-center gap-3 border-b border-[rgba(233,233,237,0.1)] py-1.5 text-left"
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-2.5 w-2.5 flex-none rounded-full"
-                  style={{ background: q.dot }}
-                />
-                <span className="min-w-0 flex-1 text-sm leading-snug">
-                  {q.name}
-                  <br />
-                  <span className="text-[13px] text-muted">{q.sub}</span>
-                </span>
-                <span className="flex-none text-[13px]" style={{ color: q.tone }}>
-                  {q.state}
-                </span>
-              </button>
-            ))}
-            {!queue.length && (
-              <p className="m-0 text-sm text-muted">
-                Nothing queued yet. Describe what you want in the chat and the Director sends it to
-                a pod.
+        {b.chat.map((m, i) =>
+          m.you ? (
+            <div key={i} className="flex flex-col gap-1.5">
+              <p className="m-0 max-w-[88%] self-end rounded-[14px_14px_4px_14px] bg-[#423a6a] px-3.5 py-2.5 [overflow-wrap:anywhere]">
+                {m.text}
               </p>
-            )}
-            {queue.length > 0 && (
-              <Link
-                to="/render"
-                search={{ view: 'queue', type: b.kind }}
-                className="mt-3 text-[13px]"
-              >
-                See every job in Render, Queue
-              </Link>
-            )}
-          </div>
-        )}
-        <div
-          ref={chat}
-          aria-live="polite"
-          hidden={tab !== 'chat'}
-          className="flex min-h-[360px] flex-[1_1_0] flex-col gap-5 overflow-y-auto p-5"
-        >
-          {b.chat.map((m, i) =>
-            m.you ? (
-              <div key={i} className="flex flex-col gap-1.5">
-                <p className="m-0 max-w-[88%] self-end rounded-[14px_14px_4px_14px] bg-[#423a6a] px-3.5 py-2.5 [overflow-wrap:anywhere]">
-                  {m.text}
-                </p>
-                <SentAttachments files={m.attachments ?? []} />
-              </div>
-            ) : m.round !== undefined ? (
-              <div
-                key={i}
-                data-round={m.round}
-                className={`flex flex-col gap-2.5 rounded-lg border bg-[#232532] p-3 ${round === m.round ? 'border-accent-strong' : 'border-line'}`}
-              >
-                <div className="grid grid-cols-4 gap-1.5">
-                  {b.rounds[m.round]?.options.map((o, j) => (
-                    <button
-                      key={o.job_id}
-                      type="button"
-                      aria-pressed={pick === o.job_id}
-                      aria-label={`Option ${j + 1} of round ${m.round! + 1}`}
-                      onClick={() => {
-                        setRound(m.round!);
-                        if (o.status === 'ready' && !b.look) setPick(o.job_id);
-                      }}
-                      className={`block h-12 overflow-hidden rounded bg-[#262837] ${pick === o.job_id ? RING : ''}`}
-                    >
-                      {o.url && <Pic src={o.url} alt="" className="h-full w-full object-cover" />}
-                    </button>
-                  ))}
-                </div>
-                {m.round === b.rounds.length - 1 && !b.look && (
-                  <div>
-                    <button
-                      type="button"
-                      className={btnQuiet}
-                      disabled={!pickIn(m.round) || look.isPending}
-                      onClick={() => pick && look.mutate(pick)}
-                    >
-                      {pickIn(m.round)
-                        ? `Accept option ${pickIn(m.round)}`
-                        : 'Pick an option first'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <Markdown key={i} text={m.text} />
-            ),
-          )}
-          {say.isPending && <p className="m-0 text-muted">Thinking…</p>}
-          {debug && !say.isPending && b.chat.some((m) => m.you) && (
-            <DebugPrompts key={b.chat.length} buildId={b.id} />
-          )}
-          <ErrorText error={say.error} />
-        </div>
-        <div className="flex flex-col gap-2.5 border-t border-line px-5 pt-3.5 pb-5">
-          <div
-            {...dropProps(files)}
-            className="flex flex-col gap-1 rounded-[14px] border border-[#75798c] bg-ground px-3.5 pt-3 pb-2"
-          >
-            <label htmlFor="say" className="text-[13px] text-muted">
-              {b.look
-                ? 'About the views'
-                : b.rounds.length
-                  ? 'About these options'
-                  : `About this ${what}`}
-            </label>
-            <textarea
-              id="say"
-              rows={2}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  send(draft);
-                }
-              }}
-              placeholder={b.rounds.length ? 'Say what to change' : HINT[b.kind]}
-              className="w-full resize-none border-0 bg-transparent p-0 text-[15px] leading-normal text-ink"
-            />
-            <PendingAttachments state={files} />
-            <div className="flex items-center justify-between gap-2">
-              <AttachButton state={files} disabled={say.isPending} />
-              <button
-                type="button"
-                className={btnPrimary}
-                disabled={!canSend}
-                onClick={() => send(draft)}
-              >
-                Send
-              </button>
+              <SentAttachments files={m.attachments ?? []} />
             </div>
-          </div>
-        </div>
-      </section>
+          ) : m.round !== undefined ? (
+            <div
+              key={i}
+              data-round={m.round}
+              className={`flex flex-col gap-2.5 rounded-lg border bg-[#232532] p-3 ${round === m.round ? 'border-accent-strong' : 'border-line'}`}
+            >
+              <div className="grid grid-cols-4 gap-1.5">
+                {b.rounds[m.round]?.options.map((o, j) => (
+                  <button
+                    key={o.job_id}
+                    type="button"
+                    aria-pressed={pick === o.job_id}
+                    aria-label={`Option ${j + 1} of round ${m.round! + 1}`}
+                    onClick={() => {
+                      setRound(m.round!);
+                      if (o.status === 'ready' && !b.look) setPick(o.job_id);
+                    }}
+                    className={`block h-12 overflow-hidden rounded bg-[#262837] ${pick === o.job_id ? RING : ''}`}
+                  >
+                    {o.url && <Pic src={o.url} alt="" className="h-full w-full object-cover" />}
+                  </button>
+                ))}
+              </div>
+              {m.round === b.rounds.length - 1 && !b.look && (
+                <div>
+                  <button
+                    type="button"
+                    className={btnQuiet}
+                    disabled={!pickIn(m.round) || look.isPending}
+                    onClick={() => pick && look.mutate(pick)}
+                  >
+                    {pickIn(m.round) ? `Accept option ${pickIn(m.round)}` : 'Pick an option first'}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <Markdown key={i} text={m.text} />
+          ),
+        )}
+        {say.isPending && <p className="m-0 text-muted">Thinking…</p>}
+        {debug && !say.isPending && b.chat.some((m) => m.you) && (
+          <DebugPrompts key={b.chat.length} buildId={b.id} />
+        )}
+        <ErrorText error={say.error} />
+      </BuildChat>
 
       <section
         aria-label="Pictures"

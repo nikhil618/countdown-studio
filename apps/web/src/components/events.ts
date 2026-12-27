@@ -34,7 +34,7 @@ export function useLiveEvents() {
         if (e.project_id)
           touch(['batch', e.project_id], ['project', e.project_id], ['film', e.project_id]);
         if (e.shot_id) touch(['takes', e.shot_id], ['shot', e.shot_id]);
-        if (e.status === 'succeeded') touch(['builds'], ['build'], ['library']);
+        if (e.status === 'succeeded') touch(['builds'], ['build'], ['library'], ['storyboards']);
       } else if (e.type === 'pod') {
         touch(['pods'], ['health']);
       } else if (e.type === 'batch') {

@@ -1,5 +1,6 @@
 import type {
   Attachment,
+  StoryboardChat,
   Blockout,
   BlockoutScene,
   BlockoutStatus,
@@ -105,6 +106,21 @@ export const storyboards = sqliteTable('storyboards', {
   /** Marks the shot as it was when this was drawn. */
   drawnFor: text('drawn_for').notNull(),
   createdAt: text('created_at').notNull(),
+});
+
+/** The chat where a shot's storyboard is planned and drawn. It outlasts each storyboard. */
+export const storyboardChats = sqliteTable('storyboard_chats', {
+  id: text('id').primaryKey(),
+  shotId: text('shot_id')
+    .notNull()
+    .unique()
+    .references(() => shots.id, { onDelete: 'cascade' }),
+  /** Anthropic messages, exactly as sent and received. */
+  messages: text('messages', { mode: 'json' }).notNull().$type<unknown[]>(),
+  /** The chat as shown. */
+  log: text('log', { mode: 'json' }).notNull().$type<StoryboardChat['log']>(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
 });
 
 export const blockouts = sqliteTable('blockouts', {
