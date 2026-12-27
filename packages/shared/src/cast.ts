@@ -17,16 +17,17 @@ export function missingCast(
 ): { asset_id: string; name: string }[] {
   if (!shot.card) return [];
   const here = new Set([shot, ...beside].flatMap((s) => s.refs.map((r) => r.asset_id)));
+  // A voice is often named after its speaker, so its name says nothing about who is seen.
+  const seen = assets.filter((a) => a.kind !== 'voice' && a.kind !== 'music');
   const cast = assets.filter((a) => a.kind === 'character');
   // "June's Workshop" is the place, not June.
   let text = `${shot.card.framing}\n${shot.card.action}`;
-  for (const a of assets)
-    if (a.kind !== 'character') text = text.replace(whole(a.name, 'giu'), ' ');
+  for (const a of seen) if (a.kind !== 'character') text = text.replace(whole(a.name, 'giu'), ' ');
   return cast
     .filter((a) => !here.has(a.asset_id))
     .filter((a) => {
       if (whole(a.name, 'iu').test(text)) return true;
-      const others = assets
+      const others = seen
         .filter((o) => o.asset_id !== a.asset_id)
         .flatMap((o) => words(o.name).map((w) => w.toLowerCase()));
       return words(a.name).some((w) => {

@@ -10,6 +10,8 @@ const assets = [
   asset('scene', "June's Workshop"),
   asset('scene', 'Sewer Tunnel'),
   asset('prop', 'Rusted Pipe'),
+  asset('voice', 'VOICE_kai'),
+  asset('voice', 'VOICE_june'),
 ];
 const shot = (framing: string, refs: string[] = [], rest = {}) => ({
   card: ShotCard.parse({ framing, ...rest }),
