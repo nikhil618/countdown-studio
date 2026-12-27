@@ -629,6 +629,53 @@ describe('Shot chats', () => {
     expect(screen.queryByRole('button', { name: 'Start fresh' })).toBeNull();
   });
 
+  const withPrompt = {
+    ...detail,
+    shots: [{ ...shot, prompt_sections: { action: 'Kai runs.' } }],
+  } as unknown as typeof detail;
+
+  it('folds away the old messages and the old prompt after starting fresh', async () => {
+    mount({ ...talk('Old talk'), fresh_after: 'turn_1' }, undefined, withPrompt);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show earlier messages' }));
+    expect(screen.getByText('Old talk')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide earlier messages' }));
+    expect(screen.queryByText('Old talk')).toBeNull();
+
+    // The prompt is still saved, so it opens from here, and Render never shows without it.
+    expect(screen.queryByText('Kai runs.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Render S1-C1' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show saved prompt' }));
+    expect(screen.getByText('Kai runs.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Render S1-C1' })).toBeInTheDocument();
+
+    // Asking to start fresh again, after more talk, folds it again.
+    cleanup();
+    const more = { ...turn, turn_id: 'turn_2', user: 'More', proposals: [] };
+    const old = talk('Old talk');
+    mount({ ...old, turns: [...old.turns, more], fresh_after: 'turn_1' }, undefined, withPrompt);
+    expect(await screen.findByText('Kai runs.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start fresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start fresh now' }));
+    expect(await screen.findByRole('button', { name: 'Show saved prompt' })).toBeInTheDocument();
+    expect(screen.queryByText('Kai runs.')).toBeNull();
+  });
+
+  it('shows the prompt again once the Director writes one after starting fresh', async () => {
+    const wrote = {
+      ...proposal,
+      kind: 'set_prompt',
+      status: 'accepted',
+      before: { prompt_sections: { action: 'Kai jogs.' } },
+      after: { prompt_sections: { action: 'Kai runs.' }, auto: true },
+    };
+    const old = talk('Old talk');
+    const next = { ...turn, turn_id: 'turn_2', user: 'New talk', proposals: [wrote] };
+    mount({ ...old, turns: [...old.turns, next], fresh_after: 'turn_1' }, undefined, withPrompt);
+    expect(await screen.findByText('New talk')).toBeInTheDocument();
+    expect(screen.queryByText('Old talk')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Prompt for S1-C1' })).toHaveTextContent('Kai runs.');
+  });
+
   it('waits while the Director answers in another chat', async () => {
     mount({ ...talk('Hi'), busy_in: 'Whole film' });
     expect(await screen.findByText(/answering in Whole film/)).toBeInTheDocument();

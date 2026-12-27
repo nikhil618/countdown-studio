@@ -209,7 +209,8 @@ the automatic retry on a declined request.
    writes is saved and renders next; **Go back to the old prompt** undoes it.
    Each shot has its own chat, which knows only that shot, its references and the shots on
    either side. **Whole film** knows the story and every shot, and is where shots get added.
-   **Start fresh** makes the Director forget the open chat; what is saved on the shots stays.
+   **Start fresh** makes the Director forget the open chat and folds its messages and the shot's
+   saved prompt away, a click from reading again; what is saved on the shots stays.
    A rule for every shot belongs in the project's look and tone, which every chat reads.
 3. Edit what happens and the references in the shot pane, then **Render this shot**.
    **Takes and prompt** compares takes, edits the six-part H3 prompt, and renders another
