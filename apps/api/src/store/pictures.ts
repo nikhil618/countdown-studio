@@ -10,6 +10,13 @@ export function pickOutput(j: JobRow, output?: string) {
   return j.outputs.find((o) => o.mime.startsWith('image/')) ?? j.outputs[0];
 }
 
+/** A drawn panel, as the picture a later panel is drawn from. */
+export const panelFile = (out: { sha256: string; mime: string }, number: number) => ({
+  sha256: out.sha256,
+  filename: `Panel ${number}`,
+  mime: out.mime,
+});
+
 /** A picture job as shown while it waits, is made, or is done. */
 export function jobPicture(
   rows: Map<string, JobRow>,

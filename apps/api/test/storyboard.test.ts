@@ -72,6 +72,13 @@ describe('what a panel sends', () => {
     expect(prompt).not.toContain('<Subject 3>');
   });
 
+  it('is also an earlier panel, as the last picture', () => {
+    const { prompt, refs } = panelRequest(shot, 'The bag <Subject 3> hangs.', true);
+    expect(refs.map((r) => r.name)).toEqual(['Bag']);
+    expect(prompt).toContain('<Picture 2> is an earlier frame of the same continuous take.');
+    expect(prompt).toContain('<Picture 2> is partially preserved');
+  });
+
   it('is every picture when the words name none', () => {
     expect(names('Closer on the bag.')).toEqual(['Grate', 'Kai', 'Bag']);
   });
@@ -397,6 +404,53 @@ describe('storyboards of a shot', () => {
     expect(s.db.select().from(storyboards).all()).toEqual([]);
     expect(inputs().filter((j) => j.kind === 'storyboard')).toEqual([]);
     expect(s.db.select().from(storyboardChats).all()).toEqual([]);
+  });
+
+  it('draws each panel from the one before it, waiting for it when it has to', async () => {
+    const s = await studio();
+    await s.make();
+    const sent = () =>
+      s.db
+        .select()
+        .from(jobs)
+        .all()
+        .map((j) => j.inputs.pictures.map((p) => p.filename));
+    expect(sent()).toEqual([['Kai'], ['Kai'], ['Kai'], ['Kai']]);
+    expect((await s.boards()).versions[0]!.panels[1]!.takes[0]!.waiting_for).toBe(
+      'Waiting for panel 1, which it is drawn from.',
+    );
+    await settle();
+    expect(sent()).toEqual([['Kai'], ['Kai', 'Panel 1'], ['Kai', 'Panel 2'], ['Kai', 'Panel 3']]);
+    const [b] = (await s.boards()).versions;
+    const made = b!.panels.map((p) => p.takes[0]!.url!.split('/').pop());
+    expect(s.db.select().from(jobs).all()[2]!.inputs.pictures[1]!.sha256).toBe(made[1]);
+    const words = pod!.prompts.map((p) => JSON.stringify(p.graph));
+    expect(words[0]).not.toContain('an earlier frame');
+    expect(words[1]).toContain('<Picture 2> is an earlier frame of the same continuous take.');
+    expect(pod!.prompts[1]!.graph['22']).toBeDefined();
+
+    // A chosen take is the one the next panel is drawn from.
+    const retake = `/storyboards/${b!.id}/panels`;
+    ok(await inject('POST', `${retake}/2/retake`, { view: 'VIEW-6 of <Subject 1>.' }));
+    await settle();
+    const first = b!.panels[1]!.takes[0]!.job_id;
+    ok(await inject('PUT', `${retake}/2/pick`, { job_id: first }));
+    ok(await inject('POST', `${retake}/3/retake`, {}));
+    expect(s.db.select().from(jobs).all().at(-1)!.inputs.pictures[1]!.sha256).toBe(made[1]);
+    await settle();
+
+    // Canceled, the ones waiting for it end too, with the reason.
+    ok(await inject('POST', `${retake}/1/retake`, {}));
+    ok(await inject('POST', `${retake}/2/retake`, {}));
+    const [one, two] = s.db.select().from(jobs).all().slice(-2);
+    await inject('POST', `/jobs/${one!.id}/cancel`, {});
+    const left = s.db
+      .select()
+      .from(jobs)
+      .all()
+      .find((j) => j.id === two!.id)!;
+    expect(left.status).toBe('canceled');
+    expect(left.error).toContain('Draw panel 1 first');
   });
 
   it('takes 4 or 6 panels, and starts over without losing the storyboard before', async () => {

@@ -76,6 +76,7 @@ import {
 import { fileUrl, importAsset } from './library.js';
 import { getShot, promptRepairs } from './shots.js';
 import { checkShotPrompt } from './promptguide.js';
+import { panelFile, pickOutput } from './pictures.js';
 import { globalDefaults, loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
 
 export type JobRow = typeof jobs.$inferSelect;
@@ -834,6 +835,7 @@ export function finishJob(
     .run();
   if (r.shotId) refreshShotStatus(db, r.shotId);
   if (r.kind === 'shot_video') tellWaiting(db, id);
+  if (r.kind === 'storyboard') tellPanels(db, id);
   if (status === 'succeeded' && r.kind === 'music' && patch.outputs) {
     try {
       saveMusic(db, r, patch.outputs);
@@ -897,6 +899,32 @@ function tellWaiting(db: Db, id: string) {
   }
 }
 
+/** Gives a finished panel to the ones that wait to be drawn from it. They end too when it has none. */
+function tellPanels(db: Db, id: string) {
+  const r = jobRow(db, id);
+  const waiting = db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.kind, 'storyboard'), eq(jobs.status, 'queued')))
+    .all()
+    .filter((j) => j.inputs.panel?.after?.job_id === id);
+  const out = r.status === 'succeeded' && pickOutput(r);
+  for (const j of waiting) {
+    const { after, ...panel } = j.inputs.panel!;
+    if (!out) {
+      const status = r.status === 'canceled' ? 'canceled' : 'failed';
+      const error = `It is drawn from panel ${after!.number}, and that one ${status === 'failed' ? 'failed' : 'was canceled'}. Draw panel ${after!.number} first, then this one.`;
+      finishJob(db, j.id, status, { error }, null);
+      continue;
+    }
+    const pictures = [...j.inputs.pictures, panelFile(out, after!.number)];
+    db.update(jobs)
+      .set({ inputs: { ...j.inputs, pictures, panel } })
+      .where(eq(jobs.id, j.id))
+      .run();
+  }
+}
+
 /** A shot shows the state of its newest job: queued or running while any is, else its latest result. */
 export function refreshShotStatus(db: Db, shotId: string) {
   const list = db
@@ -944,7 +972,7 @@ export function queueImageJob(
     /** Make only these named outputs (one view of a character sheet). */
     only?: string[];
     /** The storyboard panel it draws. */
-    panel?: { shot_id: string; number: number };
+    panel?: JobRow['inputs']['panel'];
   },
 ): string {
   const w = loadWorkflow(db, o.workflowId);
