@@ -102,7 +102,13 @@ const llm = {
   key_set: true,
 };
 
-function mount(hist: unknown = history, film?: unknown, project = detail, view?: unknown) {
+function mount(
+  hist: unknown = history,
+  film?: unknown,
+  project = detail,
+  view?: unknown,
+  boards?: unknown,
+) {
   const calls: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -137,6 +143,7 @@ function mount(hist: unknown = history, film?: unknown, project = detail, view?:
         '/api/director/model': llm,
         '/api/shots/shot_1/takes': [],
         ...(view ? { '/api/shots/shot_1/render': view } : {}),
+        ...(boards ? { '/api/shots/shot_1/storyboards': boards } : {}),
         '/api/shots/shot_1/cut': shot,
         '/api/projects/prj_1/shots': { shots: [{ ...shot, id: 'shot_9', title: 'Then' }] },
         '/api/shots/shot_1/join': shot,
@@ -412,6 +419,33 @@ describe('Direct screen', () => {
     mount(history, undefined, ready({ join: { ...(two.shots[1]!.join! as object) } }));
     expect(await screen.findByRole('button', { name: 'Write the prompt for S1-C1' })).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Make a storyboard first' })).toBeNull();
+  });
+
+  it('leaves a storyboard from before a fresh start behind its button', async () => {
+    const kai = { asset_id: 'ast_k', kind: 'character', name: 'Kai', role: 'picture', url: '/x' };
+    const ready = {
+      ...detail,
+      shots: [{ ...shot, refs: [{ ...kai, version: 1 }] }],
+    } as unknown as typeof detail;
+    const at = '2026-12-27T10:00:00.000Z';
+    const panels = [1, 2, 3, 4].map((n) => ({
+      ...{ moment: `${n} s`, caption: `Beat ${n}`, view: 'Rain', takes: [], picked: null },
+    }));
+    const board = { id: 'board_1', shot_id: 'shot_1', number: 1, request: '', panels };
+    const boards = {
+      versions: [
+        { ...board, sheet_url: null, sheet_current: false, shot_changed: false, created_at: at },
+      ],
+      ...{ in_use: null, send: true, send_problem: null },
+    };
+    mount(history, undefined, ready, undefined, boards);
+    expect(await screen.findByRole('link', { name: 'Carry on with it' })).toBeVisible();
+
+    cleanup();
+    const fresh = { fresh_after: 'turn_1', fresh_at: '2026-12-27T11:00:00.000Z' };
+    mount({ ...history, ...fresh }, undefined, ready, undefined, boards);
+    expect(await screen.findByRole('link', { name: 'Open the storyboard' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Carry on with it' })).toBeNull();
   });
 
   it('asks for a prompt before it offers to render', async () => {

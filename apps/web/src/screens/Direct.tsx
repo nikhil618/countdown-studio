@@ -324,7 +324,11 @@ function Chat({
   const boards = useStoryboards(film ? undefined : shot).query.data;
   const board = boards?.versions[0];
   /** Until the prompt is written from it, the storyboard shows at the end of the chat. */
-  const boardCard = !!board && !(written && boardDone(boards));
+  const boardCard =
+    !!board &&
+    !(written && boardDone(boards)) &&
+    // Starting fresh leaves one from before it behind; its button still opens it.
+    !(history.data?.fresh_at && board.created_at < history.data.fresh_at);
   /** Storyboards are made in their own chat, for a shot that has its pictures. */
   const canBoard = !film && !!shot && !noRefs && shot.join?.kind !== 'continues';
   const chips = !shot

@@ -238,7 +238,7 @@ Once a shot has its pictures, its chat on **Direct** offers **Make a storyboard 
 
 The merged storyboard also goes to H3 as one more reference picture. On the shot's page you can switch that off, or stop using the storyboard. It needs a free picture input in your shot video workflow. A shot that carries on from the one before has no storyboard, because the take before it already sets how it opens.
 
-Every storyboard is in the **Library**, under **Storyboards**, one card per shot, and its chat is in **Chats**. Deleting the chat there keeps the storyboard.
+Every storyboard is in the **Library**, under **Storyboards**, one card per shot, and its chat is in **Chats**. Deleting the chat there deletes the shot's storyboards too. **Delete storyboard** on its page deletes one and keeps the chat.
 
 Panels use the default **Storyboard panel** workflow in **Settings**. The instructions the model gets are under **Prompts**, **Storyboard builder**.
 

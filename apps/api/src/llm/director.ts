@@ -409,9 +409,13 @@ export function chatHistory(db: Db, projectId: string, chat: ChatId): ChatHistor
   const shown = (r: Row) => !['summary', 'steps', 'fresh'].includes(r.role);
   let lastSummary = -1;
   let freshAfter: string | null = null;
+  let freshAt: string | null = null;
   all.forEach((r, i) => {
     if (r.role === 'summary' || r.role === 'fresh') lastSummary = i;
-    if (r.role === 'fresh') freshAfter = all.slice(0, i).findLast(shown)?.turnId ?? null;
+    if (r.role === 'fresh') {
+      freshAfter = all.slice(0, i).findLast(shown)?.turnId ?? null;
+      freshAt = r.createdAt;
+    }
     if (r.role === 'steps')
       for (const st of r.content as (ChatStep & { id: string })[]) labels.set(st.id, st);
   });
@@ -480,6 +484,7 @@ export function chatHistory(db: Db, projectId: string, chat: ChatId): ChatHistor
     running: run?.chat === chat,
     busy_in: run && run.chat !== chat ? chatName(db, run.chat) : null,
     fresh_after: freshAfter,
+    fresh_at: freshAt,
     tokens,
   };
 }

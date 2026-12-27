@@ -268,6 +268,8 @@ export const ChatHistory = z.object({
   busy_in: z.string().nullable().default(null),
   /** The last turn before "Start fresh": the Director no longer sees it or anything older. */
   fresh_after: z.string().nullable().default(null),
+  /** When it was last started fresh. */
+  fresh_at: z.string().nullable().default(null),
   tokens: z.object({ input: z.number(), output: z.number() }),
 });
 export type ChatHistory = z.infer<typeof ChatHistory>;

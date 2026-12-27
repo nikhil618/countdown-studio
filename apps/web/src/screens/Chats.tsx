@@ -357,6 +357,9 @@ function Row({
         old ? { ...old, conversations: old.conversations.filter((x) => x.key !== c.key) } : old,
       );
       if (c.build_id) qc.removeQueries({ queryKey: ['build', c.build_id] });
+      if (c.type === 'storyboard')
+        for (const k of ['storyboards', 'storyboard-chat', 'library', 'preflight'])
+          void qc.invalidateQueries({ queryKey: [k] });
       if (c.type === 'director') void qc.invalidateQueries({ queryKey: ['chat', projectId] });
       void qc.invalidateQueries({ queryKey: key });
     },
@@ -366,7 +369,7 @@ function Row({
     c.type === 'build'
       ? `Its chat and ${pictures ? `${pictures} ${pictures === 1 ? 'picture' : 'pictures'}` : 'pictures'} go for good.${c.saved_asset_id ? ' The asset it saved stays in the library.' : ''}`
       : c.type === 'storyboard'
-        ? 'Its messages go for good. The storyboard and its pictures stay with the shot.'
+        ? 'Its messages, every storyboard made in it and their pictures go for good. The shot stays.'
         : 'Every message and suggested change goes for good. Your shots and their renders stay.';
   const st = STATUS[c.status];
   const addTag = () => {

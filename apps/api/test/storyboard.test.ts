@@ -418,7 +418,7 @@ describe('storyboards of a shot', () => {
     expect(s.db.select().from(jobs).get()!.status).toBe('canceled');
   });
 
-  it('is a chat in Chats, and deleting it keeps the storyboard', async () => {
+  it('is a chat in Chats, and deleting it takes the storyboards with it', async () => {
     const s = await studio();
     await s.make();
     const key = `storyboard:${s.shot.id}`;
@@ -431,7 +431,28 @@ describe('storyboards of a shot', () => {
     expect(await row()).toMatchObject({ status: 'needs_you', done: 4 });
     expect((await inject('DELETE', `/conversations/${key}`)).statusCode).toBe(200);
     expect(await row()).toBeUndefined();
+    expect((await s.boards()).versions).toEqual([]);
+    expect((await inject('GET', '/storyboards')).json()).toEqual([]);
+    expect(s.db.select().from(jobs).all()).toEqual([]);
+  });
+
+  it('deletes one storyboard, which the shot then stops following', async () => {
+    const s = await studio();
+    await s.make();
+    await settle();
+    const first = (await s.boards()).versions[0]!;
+    ok(await inject('POST', `/storyboards/${first.id}/merge`, {}));
+    await s.say([['plan_panels', { panels: panels(4) }], draw(1)]);
+    const left = ok(await inject('DELETE', `/storyboards/${first.id}`));
+    expect(left.versions.map((v) => v.number)).toEqual([2]);
+    expect(left.in_use).toBeNull();
+    expect(s.db.select().from(jobs).all()).toHaveLength(1);
+    // One with a panel on a pod waits for it.
+    s.db.update(jobs).set({ status: 'running' }).run();
+    const busy = await inject('DELETE', `/storyboards/${left.versions[0]!.id}`);
+    expect(busy.statusCode).toBe(409);
     expect((await s.boards()).versions).toHaveLength(1);
+    s.db.update(jobs).set({ status: 'failed' }).run();
   });
 
   it('keeps the message when the model fails, and answers it with the next one', async () => {

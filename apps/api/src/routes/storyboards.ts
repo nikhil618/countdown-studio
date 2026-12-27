@@ -9,12 +9,13 @@ import {
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
-import { parse } from '../lib/http.js';
+import { conflict, parse } from '../lib/http.js';
 import { mergeStoryboard, drawOnePanel } from '../llm/storyboard.js';
-import { boardChat, boardMessage } from '../llm/storyboardchat.js';
+import { boardChat, boardChatBusy, boardMessage } from '../llm/storyboardchat.js';
 import type { ClientFactory } from '../llm/settings.js';
 import {
   allStoryboards,
+  deleteStoryboards,
   pickPanel,
   shotStoryboards,
   storyboardRow,
@@ -54,6 +55,14 @@ export async function storyboardRoutes(
   app.put('/storyboards/:id/panels/:n/pick', async (req) => {
     const { id, n } = parse(Panel, req.params);
     return pickPanel(db, id, n, parse(PickPanelBody, req.body).job_id);
+  });
+  /** Deletes one storyboard for good; the chat and the shot's other ones stay. */
+  app.delete('/storyboards/:id', async (req) => {
+    const r = storyboardRow(db, parse(Id, req.params).id);
+    if (boardChatBusy(r.shotId))
+      throw conflict({ code: 'CHAT_BUSY', message: 'Still answering. Try again in a moment.' });
+    deleteStoryboards(db, r.shotId, [r]);
+    return shotStoryboards(db, r.shotId);
   });
   /** Merges the picked panels into one picture. */
   app.post('/storyboards/:id/merge', async (req) =>

@@ -69,7 +69,7 @@ function serve(state: ShotStoryboards, talk = chat) {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method && init.method !== 'GET') {
-        sent.push({ call: `${init.method} ${url}`, body: JSON.parse(String(init.body)) });
+        sent.push({ call: `${init.method} ${url}`, body: JSON.parse(String(init.body ?? 'null')) });
         if (url.endsWith('/storyboard-chat')) return Response.json(talk);
         return Response.json(state);
       }
@@ -208,7 +208,7 @@ it('opens on a chat with the first message ready, and sends nothing by itself', 
   const { sent } = open({ ...list(board()), versions: [] });
   const say = await screen.findByLabelText('About S1-C1, The stalk');
   expect(say).toHaveValue('Plan the storyboard for S1-C1 and draw the first panel.');
-  expect(screen.getByText(/Press Send in the chat to plan the panels/)).toBeVisible();
+  expect(screen.getByText(/Plan the panels in the chat/)).toBeVisible();
   expect(sent).toEqual([]);
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() =>
@@ -258,4 +258,14 @@ it('says why a shot can’t have one, and sends nothing', async () => {
   expect(await screen.findByText(blocked)).toBeVisible();
   fireEvent.change(screen.getByLabelText('About S1-C1, The stalk'), { target: { value: 'Go' } });
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+});
+
+it('deletes a storyboard, after asking', async () => {
+  const { sent } = open(list(board()));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete storyboard' }));
+  const ask = screen.getByRole('dialog');
+  expect(within(ask).getByText(/go for good/)).toBeVisible();
+  expect(sent).toEqual([]);
+  fireEvent.click(within(ask).getByRole('button', { name: 'Delete for good' }));
+  await waitFor(() => expect(sent.at(-1)!.call).toBe('DELETE /api/storyboards/board_1'));
 });
