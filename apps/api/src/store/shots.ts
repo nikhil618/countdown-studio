@@ -10,7 +10,7 @@ import type {
   ShotStaging,
   ShotStatus,
 } from '@studio/shared';
-import { ON_POD_STATUSES, repairPrompt, type PromptRepair } from '@studio/shared';
+import { FULL_SHEET, ON_POD_STATUSES, repairPrompt, type PromptRepair } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import {
   assets,
@@ -82,10 +82,23 @@ export function shotDtos(db: Db, projectId: string): Shot[] {
   );
 }
 
+type Version = typeof assetVersions.$inferSelect;
+
+/** A character's sheet with every side and the face, when that view was made. */
+const fullSheet = (asset: { kind: string }, version: Pick<Version, 'views'>) =>
+  asset.kind === 'character' ? version.views.find((v) => v.name === FULL_SHEET) : undefined;
+
+/** The one picture a shot sends for an asset: a character's full sheet, or else its look. */
+function shotPicture(asset: { kind: string }, version: Version) {
+  const sheet = fullSheet(asset, version);
+  return { url: fileUrl((sheet ?? version).sha256), ...(sheet && { sheet: true }) };
+}
+
 type RefRow = {
   ref: typeof shotRefs.$inferSelect;
   asset: typeof assets.$inferSelect;
   pin: typeof projectAssets.$inferSelect | null;
+  version: Version;
 };
 
 /** What a project calls an asset: its own name for it, or the library's. */
@@ -102,6 +115,7 @@ const fitPrompt = (r: ShotRow, frameShape: string, refs: RefRow[]) =>
         name: nameIn(x.pin, x.asset),
         kind: x.asset.kind,
         exact_words: x.asset.exactWords,
+        ...(fullSheet(x.asset, x.version) && { sheet: true }),
       })),
     voices: refs
       .filter((x) => x.ref.role === 'voice')
@@ -112,12 +126,19 @@ const fitPrompt = (r: ShotRow, frameShape: string, refs: RefRow[]) =>
 export function promptRepairs(db: Db, id: string): PromptRepair[] {
   const r = shotRow(db, id);
   const refs = db
-    .select({ ref: shotRefs, asset: assets, pin: projectAssets })
+    .select({ ref: shotRefs, asset: assets, pin: projectAssets, version: assetVersions })
     .from(shotRefs)
     .innerJoin(assets, eq(assets.id, shotRefs.assetId))
     .leftJoin(
       projectAssets,
       and(eq(projectAssets.assetId, shotRefs.assetId), eq(projectAssets.projectId, r.projectId)),
+    )
+    .innerJoin(
+      assetVersions,
+      and(
+        eq(assetVersions.assetId, shotRefs.assetId),
+        eq(assetVersions.version, projectAssets.version),
+      ),
     )
     .where(eq(shotRefs.shotId, id))
     .orderBy(asc(shotRefs.position))
@@ -133,7 +154,7 @@ function toDto(
   r: ShotRow,
   code: string,
   frameShape: string,
-  refs: (RefRow & { version: typeof assetVersions.$inferSelect })[],
+  refs: RefRow[],
   join: ShotJoin | null,
 ): Shot {
   return {
@@ -155,7 +176,7 @@ function toDto(
       name: nameIn(x.pin, x.asset),
       kind: x.asset.kind as AssetKind,
       version: x.version.version,
-      url: fileUrl(x.version.sha256),
+      ...shotPicture(x.asset, x.version),
     })),
     cut_job_id: r.cutJobId ?? null,
     join,

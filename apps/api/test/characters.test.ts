@@ -241,6 +241,26 @@ describe('built-in picture workflows', () => {
       'Full sheet',
     ]);
     expect(asset.notes).toContain('Footwear: Red rubber boots');
+
+    // A shot sends the full sheet as the character's one picture.
+    const { shots } = (
+      await inject('POST', `/api/projects/${pid}/shots`, {
+        request_id: 'rain',
+        shots: [{ title: 'Rain', description: 'He looks up.', duration_s: 5 }],
+      })
+    ).json() as { shots: { id: string; revision: number }[] };
+    const shot = shots.at(-1);
+    const put = await inject('PUT', `/api/shots/${shot!.id}/materials`, {
+      expected_revision: shot!.revision,
+      refs: [{ asset_id: asset.id, role: 'picture' }],
+    });
+    expect(put.json().refs).toEqual([
+      expect.objectContaining({
+        name: asset.name,
+        sheet: true,
+        url: asset.latest.views.find((v) => v.name === 'Full sheet')!.url,
+      }),
+    ]);
   });
 
   it.each([

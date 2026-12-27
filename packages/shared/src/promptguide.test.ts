@@ -7,6 +7,7 @@ import {
   paragraphSections,
   promptLayout,
   retentionFor,
+  SHEET_NOTE,
   studioSections,
   repairPrompt,
   voiceWarning,
@@ -364,6 +365,28 @@ describe("H3's official reference layout", () => {
         '<Audio 1> is the voice Hero voice, a voice-timbre reference.',
       ].join('\n'),
     );
+  });
+
+  it('says a full sheet shows one character, in new and saved prompts', () => {
+    const [hero, sword] = shot.pictures;
+    const sheet: GuideShot = { ...shot, pictures: [{ ...hero!, sheet: true }, sword!] };
+    const s = studioSections(sheet).subjects;
+    expect(s).toContain(`<Subject 1> is the character Hero: ${HERO}. ${SHEET_NOTE}`);
+    expect(s.split('\n')[1]).toBe(`<Subject 2> is the prop Sword: ${SWORD}.`);
+    expect(retentionFor(sheet)).toContain('one Hero is in the shot');
+    // A prompt saved before the sheet gets the new line, and keeps its own words.
+    const r = repairPrompt(r2v(), sheet);
+    expect(r.repairs).toEqual(['EXACT_WORDS']);
+    expect(r.sections).toEqual({ ...r2v(), subjects: s });
+    expect(codes(checkPrompt(r.sections, sheet))).toEqual({ problems: [], warnings: [] });
+    expect(repairPrompt(r.sections, sheet).repairs).toEqual([]);
+    // Without exact words the name still reads back.
+    const bare: GuideShot = { ...shot, pictures: [{ ...hero!, exact_words: '', sheet: true }] };
+    const back = repairPrompt(r2v({ subjects: studioSections(bare).subjects }), {
+      ...bare,
+      pictures: [sword!, ...bare.pictures],
+    });
+    expect(back.repairs).toContain('TAGS_RENUMBERED');
   });
 
   it('passes a prompt written to the guide', () => {

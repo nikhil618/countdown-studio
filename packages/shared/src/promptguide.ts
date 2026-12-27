@@ -130,6 +130,8 @@ export type GuideRef = {
   kind: string;
   /** The asset's exact words; empty when it has none yet. */
   exact_words: string;
+  /** Its picture is a full sheet: the same character from every side, and the face. */
+  sheet?: boolean;
 };
 
 export type GuideShot = {
@@ -159,6 +161,13 @@ const sentence = (s: string) => {
   return /[.!?]$/.test(t) ? t : `${t}.`;
 };
 
+/** The character view with every side and the face in one picture. */
+export const FULL_SHEET = 'Full sheet';
+
+/** Said of a full sheet, so H3 doesn't read its panels as several people. */
+export const SHEET_NOTE =
+  'The reference picture is a sheet of this one character seen from the front, the back and both sides, with a close-up of the face.';
+
 const VOICE_ROLE = ', a voice-timbre reference.';
 
 /**
@@ -168,7 +177,9 @@ const VOICE_ROLE = ', a voice-timbre reference.';
 export function studioSections(shot: GuideShot): { subjects: string } {
   const lines = shot.pictures.map((p, i) => {
     const head = `<Subject ${i + 1}> is ${KIND_WORD[p.kind] ?? 'the reference'} ${p.name}`;
-    return p.exact_words.trim() ? `${head}: ${sentence(p.exact_words)}` : `${head}.`;
+    const says = [p.exact_words.trim() && sentence(p.exact_words), p.sheet && SHEET_NOTE];
+    const words = says.filter(Boolean).join(' ');
+    return words ? `${head}: ${words}` : `${head}.`;
   });
   shot.voices.forEach((v, i) => lines.push(`<Audio ${i + 1}> is the voice ${v.name}${VOICE_ROLE}`));
   return { subjects: lines.join('\n') };
@@ -186,6 +197,8 @@ export function retentionFor(shot: GuideShot): string {
       return `${tag}the materials, colors and light of ${p.name} are kept; the camera position and framing come from this shot.`;
     if (p.kind === 'prop')
       return `${tag}the shape, colors and markings of ${p.name} are kept; how it is held and framed comes from this shot.`;
+    if (p.sheet)
+      return `${tag}the face, hair, build and clothes of ${p.name} are kept from the sheet, and one ${p.name} is in the shot; the pose, framing and background come from this shot, not the sheet.`;
     return `${tag}the face, hair, build and clothes of ${p.name} are kept; the pose, framing and background come from this shot, not the reference picture.`;
   });
   shot.voices.forEach((v, i) =>

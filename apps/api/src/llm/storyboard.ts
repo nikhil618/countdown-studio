@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { eq, inArray } from 'drizzle-orm';
 import {
   assetKindWords,
+  SHEET_NOTE,
   type FrameShape,
   type PanelCount,
   type Shot,
@@ -94,7 +95,7 @@ export function panelRequest(
   });
   const is = refs.map(
     (r, i) =>
-      `${sentenceStart(assetKindWords(r.kind))} ${r.name} in <Picture ${i + 1}> is <Subject ${i + 1}>.`,
+      `${sentenceStart(assetKindWords(r.kind))} ${r.name} in <Picture ${i + 1}> is <Subject ${i + 1}>.${r.sheet ? ` ${SHEET_NOTE}` : ''}`,
   );
   const keeps = refs.map(
     (r, i) => `<Subject ${i + 1}> is partially preserved: ${KEEPS[r.kind] ?? KEEPS_OTHER}.`,

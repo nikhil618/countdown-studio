@@ -33,7 +33,12 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
     frame_shape: project?.frameShape ?? '16:9',
     pictures: shot.refs
       .filter((r) => r.role === 'picture')
-      .map((r) => ({ name: r.name, kind: r.kind, exact_words: words.get(r.asset_id) ?? '' })),
+      .map((r) => ({
+        name: r.name,
+        kind: r.kind,
+        exact_words: words.get(r.asset_id) ?? '',
+        ...(r.sheet && { sheet: true }),
+      })),
     voices: shot.refs.filter((r) => r.role === 'voice').map((r) => ({ name: r.name })),
     held: heldSeconds(db, shot),
   };
