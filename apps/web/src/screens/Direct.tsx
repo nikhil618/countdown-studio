@@ -107,7 +107,8 @@ export function DirectScreen() {
         onChat={(c) => setChat(projectId, c)}
       />
       <section aria-label="Shot" className="flex min-h-0 min-w-0 flex-[999_1_620px] flex-col">
-        <div className="flex min-h-0 flex-1 flex-col xl:overflow-y-auto">
+        {/* relative keeps the visually hidden labels inside it, or they stretch the whole page. */}
+        <div className="relative flex min-h-0 flex-1 flex-col xl:overflow-y-auto">
           {shot ? (
             <ShotPane
               key={shot.id}
