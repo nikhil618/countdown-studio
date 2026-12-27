@@ -285,6 +285,9 @@ the shots that share a part.
    first, then the action in order, in about 120 to 220 words. Without a shot card it writes as
    before.
 
+If a shot card puts a character in the frame whose picture isn't on the shot, the panel says so and
+**Add ... to the pictures** adds it. Without the picture H3 makes up a stranger.
+
 The checks before a render say when a card changed after the prompt was saved. The card writer's
 own prompt is on **Prompts**, as **Card writer**.
 

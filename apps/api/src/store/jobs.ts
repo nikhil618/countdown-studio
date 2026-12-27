@@ -32,6 +32,7 @@ import {
   JOIN_FRAMES,
   MAX_FRAMES,
   voiceWarning,
+  nameList,
 } from '@studio/shared';
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
@@ -74,6 +75,7 @@ import {
   unpromptedJoins,
 } from './joins.js';
 import { fileUrl, importAsset } from './library.js';
+import { castWithoutPicture } from './cast.js';
 import { cardsChanged, getShot, promptRepairs } from './shots.js';
 import { checkShotPrompt } from './promptguide.js';
 import { panelFile, pickOutput } from './pictures.js';
@@ -613,6 +615,12 @@ export function preflight(
   );
   problems.push(...guide.problems);
   warnings.push(...guide.warnings);
+  const unseen = castWithoutPicture(db, shot);
+  if (unseen.length)
+    warnings.push({
+      code: 'CAST_MISSING',
+      message: `The shot card has ${nameList(unseen)} in the frame, but no picture of ${nameList(unseen)} is on the shot, so H3 would make up a stranger. Add ${nameList(unseen)} to the pictures and write the prompt again, or change the card.`,
+    });
   if (text && cardsChanged(db, shotId))
     warnings.push({
       code: 'CARD_PROMPT',

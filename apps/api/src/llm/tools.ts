@@ -9,6 +9,7 @@ import {
   describeIssues,
   isOldLayout,
   joinPromptSections,
+  nameList,
   studioSections,
   wrongPlaces,
   type AssetNeed,
@@ -23,6 +24,7 @@ import { stageShots } from '../store/batches.js';
 import { systemPrompt } from '../store/prompts.js';
 import { projectPlaces } from '../store/places.js';
 import { joinedSides, setJoin, unpromptedJoins } from '../store/joins.js';
+import { castWithoutPicture } from '../store/cast.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
 import { cardBrief } from './cards.js';
@@ -106,6 +108,18 @@ const refNames = (s: Shot) => ({
   pictures: s.refs.filter((r) => r.role === 'picture').map((r) => r.name),
   voices: s.refs.filter((r) => r.role === 'voice').map((r) => r.name),
 });
+
+/** The shot as it would be with these refs. */
+const withRefs = (env: ToolEnv, s: Shot, refs: ReturnType<typeof resolveRefs>): Shot => {
+  const all = projectAssetList(env.db, env.projectId);
+  return {
+    ...s,
+    refs: refs.map((r) => {
+      const a = all.find((x) => x.asset_id === r.asset_id)!;
+      return { ...r, name: a.name, kind: a.kind, version: a.version, url: a.url };
+    }),
+  };
+};
 
 function describeShot(s: Shot) {
   const r = refNames(s);
@@ -217,7 +231,11 @@ export async function writePromptSections(
   const voiceless =
     !shot.refs.some((r) => r.role === 'voice') &&
     `${shot.code} has no voice file. Never write <Audio 1> or "audio reference" anywhere; describe how a line sounds in words.`;
-  const ask = [task, voiceless, cards, cuts && `${cuts}${only}`, blockout]
+  const unseen = nameList(castWithoutPicture(env.db, shot));
+  const strangers =
+    unseen &&
+    `There is no reference picture of ${unseen} here, so H3 would make up a stranger. Whatever the cards say, keep ${unseen} out of the frame in every field, and never write "a woman", "a man" or "a figure" instead. Someone in the frame may look toward a place outside it.`;
+  const ask = [task, voiceless, cards, strangers, cuts && `${cuts}${only}`, blockout]
     .filter(Boolean)
     .join('\n\n');
   type Content = Anthropic.Beta.Messages.BetaUserMessageParam['content'];
@@ -592,8 +610,9 @@ export const TOOLS = [
         after: { pictures: i.pictures, voices: i.voices, refs },
         baseRevision: s.revision,
       });
+      const unseen = nameList(castWithoutPicture(env.db, withRefs(env, s, refs)));
       return {
-        result: `Proposed ${p.id} for ${s.code}.${places.length ? '' : ` It has no place picture. ${placeAdvice(s)}`}`,
+        result: `Proposed ${p.id} for ${s.code}.${places.length ? '' : ` It has no place picture. ${placeAdvice(s)}`}${unseen ? ` The shot card has ${unseen} in the frame, but these refs leave ${unseen} out. Suggest them again with ${unseen}, or tell the filmmaker that the card and the refs disagree.` : ''}`,
         label: `Suggested refs for ${s.code}`,
       };
     },
@@ -615,11 +634,22 @@ export const TOOLS = [
         .boolean()
         .default(false)
         .describe('Only when the filmmaker asked to keep a place picture that does not fit'),
+      leave_out: z
+        .boolean()
+        .default(false)
+        .describe(
+          'Only when the filmmaker wants someone on the shot card kept out of the frame instead of adding their picture',
+        ),
     }),
     run: async (env, i) => {
       const s = changeable(env, i.shot);
       if (!s.staging) throw needsPlan(s);
       if (!i.keep_place) refuseWrongPlace(s, 'write the prompt');
+      const unseen = nameList(castWithoutPicture(env.db, s));
+      if (unseen && !i.leave_out)
+        throw new ToolError(
+          `The shot card of ${s.code} has ${unseen} in the frame, but no picture of ${unseen} is on the shot, so H3 would make up a stranger. Suggest refs that include ${unseen} with set_refs, and write the prompt after the filmmaker accepts.`,
+        );
       const written = await writePromptSections(env, s, i.notes);
       const sections = written.sections;
       const chars = joinPromptSections(sections).length;

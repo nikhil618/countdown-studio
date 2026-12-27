@@ -5,6 +5,8 @@ import {
   SHOT_CARD_FIELDS,
   SceneCard,
   ShotCard,
+  missingCast,
+  nameList,
   type ProjectDetail,
   type Shot,
 } from '@studio/shared';
@@ -31,6 +33,22 @@ export function CardsPanel({ detail, shot }: { detail: ProjectDetail; shot: Shot
   const draft = useMutation({
     mutationFn: (replace: boolean) => api.draftCards(pid, { part: shot.part, replace }),
     onSuccess: () => setAgain(false),
+    onSettled: refresh,
+  });
+  const beside = detail.shots.filter(
+    (s) => s.id === shot.join?.prev_shot_id || s.join?.prev_shot_id === shot.id,
+  );
+  const unseen = missingCast(shot, detail.assets, beside);
+  const names = nameList(unseen.map((a) => a.name));
+  const add = useMutation({
+    mutationFn: () =>
+      api.setMaterials(shot.id, {
+        expected_revision: shot.revision,
+        refs: [
+          ...shot.refs.map((r) => ({ asset_id: r.asset_id, role: r.role })),
+          ...unseen.map((a) => ({ asset_id: a.asset_id, role: 'picture' as const })),
+        ],
+      }),
     onSettled: refresh,
   });
   const none = missing === mine.length && !scene?.card;
@@ -94,6 +112,23 @@ export function CardsPanel({ detail, shot }: { detail: ProjectDetail; shot: Shot
         save={(card) => api.patchShot(shot.id, { expected_revision: shot.revision, card })}
         onSaved={refresh}
       />
+      {names && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span role="status" className="min-w-0 flex-[1_1_300px] text-warn">
+            This card has {names} in the frame, but the shot has no picture of {names}. H3 would
+            make up a stranger.
+          </span>
+          <button
+            type="button"
+            className={btnQuiet}
+            disabled={add.isPending}
+            onClick={() => add.mutate()}
+          >
+            Add {names} to the pictures
+          </button>
+        </div>
+      )}
+      <ErrorText error={add.error} />
       <details className="rounded-lg border border-line px-3.5" open={!!scene?.card}>
         <summary className="flex min-h-11 cursor-pointer items-center text-sm">
           Scene card, {name}. Shared by {mine.length} shot{mine.length === 1 ? '' : 's'}
