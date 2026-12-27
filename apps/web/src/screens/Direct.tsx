@@ -22,6 +22,7 @@ import {
 } from '@studio/shared';
 import { api, streamChat } from '../api';
 import { useCurrent } from '../state';
+import { ShotFixes } from '../components/ShotFixes';
 import { CardsPanel } from '../components/CardsPanel';
 import { BlockoutPanel } from '../components/BlockoutPanel';
 import {
@@ -548,6 +549,18 @@ function Chat({
               onOpen={openPrompt}
             />
           </div>
+        )}
+        {!film && shot && !history.isPending && !thinking && !busyIn && (
+          <ShotFixes
+            detail={detail}
+            shot={shot}
+            onSend={send}
+            onShown={() => {
+              const el = scroller.current;
+              // A link to one message stays on that message.
+              if (el && !turnAsked) el.scrollTop = el.scrollHeight;
+            }}
+          />
         )}
         <ErrorText error={error ?? history.error} />
       </div>
