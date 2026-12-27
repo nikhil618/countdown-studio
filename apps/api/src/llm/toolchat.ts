@@ -39,7 +39,7 @@ export async function toolChat(
     maxSteps: number;
     /** After each answer and each round of tools; `reply` is what to show, if anything. */
     save: (messages: MessageParam[], reply?: string) => void;
-    run: (tool: string, input: unknown) => string;
+    run: (tool: string, input: unknown) => string | Promise<string>;
   },
 ): Promise<void> {
   const messages = [...o.messages];
@@ -72,7 +72,7 @@ export async function toolChat(
       let out: string;
       let isError = false;
       try {
-        out = o.run(b.name, b.input);
+        out = await o.run(b.name, b.input);
       } catch (e) {
         isError = true;
         out =

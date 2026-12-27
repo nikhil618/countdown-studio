@@ -274,6 +274,8 @@ The merged storyboard also goes to H3 as one more reference picture. On the shot
 
 Every storyboard is in the **Library**, under **Storyboards**, one card per shot, and its chat is in **Chats**. Deleting the chat there deletes the shot's storyboards too. **Delete storyboard** on its page deletes one and keeps the chat.
 
+If the shot has a blockout with **Guide this shot’s renders** ticked, each panel also gets the blockout’s frame at its moment, and follows its camera, positions and poses. Use it when words alone don’t get an unusual angle right.
+
 Panels use the default **Storyboard panel** workflow in **Settings**. The instructions the model gets are under **Prompts**, **Storyboard builder**.
 
 ### Scene cards and shot cards
