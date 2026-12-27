@@ -37,6 +37,11 @@ import {
   type SetJoinBody,
   HealthResponse,
   ImportResult,
+  ImportDraft,
+  ImportSummary,
+  ImportUploaded,
+  type ImportContent,
+  type StartImportBody,
   CombineTagResult,
   type CombineTagBody,
   type PatchAssetBody,
@@ -494,6 +499,18 @@ export const api = {
     call('POST', `/api/asset-builds/${id}/views`, AssetBuild, body),
   buildMessage: (id: string, text: string, attachments: Attachment[] = []) =>
     call('POST', `/api/asset-builds/${id}/messages`, AssetBuild, { text, attachments }),
+  imports: () => call('GET', '/api/imports', z.array(ImportSummary)),
+  importDraft: (id: string) => call('GET', `/api/imports/${id}`, ImportDraft),
+  uploadImportFile: (file: File) =>
+    call('POST', '/api/imports/files', ImportUploaded, upload({}, file)),
+  startImport: (body: StartImportBody) => call('POST', '/api/imports', ImportDraft, body),
+  saveImport: (id: string, body: ImportContent) =>
+    call('PUT', `/api/imports/${id}`, ImportDraft, body),
+  setImportStory: (id: string, path: string) =>
+    call('PUT', `/api/imports/${id}/story`, ImportDraft, { path }),
+  sortImport: (id: string) => call('POST', `/api/imports/${id}/sort`, ImportDraft),
+  createFromImport: (id: string) => call('POST', `/api/imports/${id}/create`, ProjectDetail),
+  deleteImport: (id: string) => call('DELETE', `/api/imports/${id}`, null),
   uploadAttachment: (file: File) =>
     call('POST', '/api/attachments', AttachmentView, upload({}, file)),
   acceptLook: (id: string, job_id: string) =>

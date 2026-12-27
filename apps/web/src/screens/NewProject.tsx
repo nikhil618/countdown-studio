@@ -58,7 +58,12 @@ export function NewProjectScreen() {
   return (
     <main className="mx-auto flex w-full max-w-[1560px] flex-wrap gap-10 px-6 py-10">
       <div className="flex min-w-0 flex-[999_1_600px] flex-col gap-8">
-        <h1 className="m-0 text-2xl font-semibold">New project</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="m-0 text-2xl font-semibold">New project</h1>
+          <Link to="/projects/import" className={btnQuiet}>
+            Import a project
+          </Link>
+        </div>
 
         <section aria-label="Story" className="flex flex-col gap-5">
           <label className={label}>

@@ -18,6 +18,7 @@ import { setAttachmentStore } from './lib/attachments.js';
 import { HttpError } from './lib/http.js';
 import { fileRoutes } from './routes/files.js';
 import { libraryRoutes } from './routes/library.js';
+import { importRoutes } from './routes/imports.js';
 import { projectRoutes } from './routes/projects.js';
 import { renderRoutes } from './routes/render.js';
 import { BlockoutMaker } from './blockout/maker.js';
@@ -155,6 +156,7 @@ export async function buildApp(
       }));
       await api.register(projectRoutes, { db });
       await api.register(libraryRoutes, { db, blobs });
+      await api.register(importRoutes, { db, blobs, previews, llm });
       await api.register(fileRoutes, { db, blobs, previews });
       await api.register(renderRoutes, { db, dispatcher, events });
       const stills = new Stills(path.join(config.dataDir, 'cache'));

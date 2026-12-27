@@ -487,4 +487,12 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE shots ADD COLUMN card TEXT;
   ALTER TABLE shots ADD COLUMN prompt_cards TEXT;
   `,
+  // Imports being reviewed. Disk clean up reads this table, so their files stay.
+  `
+  CREATE TABLE imports (
+    id TEXT PRIMARY KEY,
+    draft TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];

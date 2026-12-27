@@ -5,6 +5,7 @@ import { Placeholder } from './components/Placeholder';
 import { ImageZoom } from './components/ImageZoom';
 import { ProjectsScreen } from './screens/Projects';
 import { NewProjectScreen } from './screens/NewProject';
+import { ImportProjectScreen } from './screens/ImportProject';
 import { LibraryScreen } from './screens/Library';
 import { StoryboardScreen } from './screens/StoryboardPage';
 import { WorkflowsScreen } from './screens/Workflows';
@@ -83,6 +84,14 @@ const route = <P extends string>(path: P, component: () => React.ReactNode) =>
 const routeTree = rootRoute.addChildren([
   route('/', ProjectsScreen),
   route('/projects/new', NewProjectScreen),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/projects/import',
+    component: ImportProjectScreen,
+    // ?draft= opens an import that is being reviewed.
+    validateSearch: (s: Record<string, unknown>): { draft?: string } =>
+      typeof s.draft === 'string' && s.draft ? { draft: s.draft } : {},
+  }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: '/library',

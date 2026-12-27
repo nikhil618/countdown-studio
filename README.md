@@ -227,6 +227,35 @@ the automatic retry on a declined request.
 Clips are saved under `DATA_DIR` as soon as the pod finishes. Its `cache` folder holds small
 pictures and clips made from them. You can delete it; the studio makes them again.
 
+### Import a project made elsewhere
+
+**Import a project**, on **Projects** and **New project**, turns a folder of your own work into a
+project. You check everything first; nothing is created until you press **Create project**, and
+nothing renders.
+
+| In the folder                                                      | Becomes                                  |
+| ------------------------------------------------------------------ | ---------------------------------------- |
+| `.txt`, `.md` or `.fountain` script                                | The story, word for word                 |
+| `look.txt` or `look.md`                                            | How every shot should look and feel      |
+| `.csv` or `.json` shot list                                        | The shots                                |
+| Pictures in `characters`, `costumes`, `places` and `props` folders | Library assets, brought into the project |
+| Sounds in `voices` and `music` folders                             | Voices and music in the library          |
+
+- **Shot lists** need a heading over each column, with one called Title or Description. Scene,
+  Duration, Characters, Costumes, Location, Props and Voices are read too, with `;` or `,` between
+  names. Any other column is added to the shot's description. The import page has a template.
+- **More pictures of one thing** become its views: `Kai - side.png` beside `Kai.png`, or everything
+  in `characters/Kai/`.
+- **Files that names and folders don't explain** wait for you to choose a kind. **Sort with the
+  cloud model** sends the model small copies of those pictures, up to 24 at a time, and marks its
+  answers as guesses. Its instructions are under **Prompts**, **Import sorter**.
+- **The library only gains assets.** The very same file is reused. A different file with a name you
+  already have is added separately, unless you choose the library's.
+- New assets get the tag `import:` and the project's name. Deleting the project keeps them.
+- PDF, Word and Final Draft scripts and video clips aren't read. Save scripts as `.txt`.
+
+An import you leave is under **Imports you started** until you create or discard it.
+
 ### Make a storyboard before the prompt
 
 Once a shot has its pictures, its chat on **Direct** offers **Make a storyboard first** and **Write the prompt directly**.

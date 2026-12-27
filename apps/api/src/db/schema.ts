@@ -7,6 +7,7 @@ import type {
   ClipCheck,
   ExportStatus,
   FrameShape,
+  ImportDraft,
   SceneCard,
   ShotCard,
   ShotStaging,
@@ -672,3 +673,10 @@ export const exports = sqliteTable(
   },
   (t) => [index('exports_project').on(t.projectId, t.createdAt)],
 );
+
+/** Projects being imported, as the review page shows them. Gone once the project is made. */
+export const imports = sqliteTable('imports', {
+  id: text('id').primaryKey(),
+  draft: text('draft', { mode: 'json' }).notNull().$type<Omit<ImportDraft, 'id' | 'updated_at'>>(),
+  updatedAt: text('updated_at').notNull(),
+});

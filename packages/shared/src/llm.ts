@@ -102,6 +102,7 @@ export const PromptPurpose = z.enum([
   'story_analysis',
   'shot_assist',
   'scene_cards',
+  'import_sort',
   'blockout',
   'compaction',
 ]);

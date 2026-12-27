@@ -1,3 +1,4 @@
+import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { StoryAnalysis, joinPromptSections } from '@studio/shared';
 import type { Db } from '../db/index.js';
@@ -32,11 +33,11 @@ export async function guard<T>(f: () => Promise<T>): Promise<T> {
 export async function structured<S extends z.ZodType>(
   deps: Deps,
   o: {
-    purpose: 'story_analysis' | 'shot_assist' | 'scene_cards';
-    projectId: string;
+    purpose: 'story_analysis' | 'shot_assist' | 'scene_cards' | 'import_sort';
+    projectId?: string;
     shotId?: string;
     request?: string;
-    ask: string;
+    ask: string | Anthropic.Beta.Messages.BetaContentBlockParam[];
     schema: S;
   },
 ): Promise<z.infer<S>> {
