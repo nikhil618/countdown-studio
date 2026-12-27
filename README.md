@@ -401,6 +401,8 @@ Characters come with two built-in workflows, set as defaults when the studio sta
   sheet of three head close-ups (front, three-quarter, profile), a Face extreme close-up and a
   Full sheet: front, back, left side, right side and the full face in one picture. The Qwen version
   doesn't make the Full sheet.
+  When a character has a Full sheet, its shots and storyboards send that one picture instead of
+  the look, and the prompt says it is one character. Characters without one send the look.
   Each is its own job in the Queue, so you can retake and accept them one by one. Without a Character views default, the builder makes the
   four separate views instead.
 

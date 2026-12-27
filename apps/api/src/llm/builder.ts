@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   BUILD_VIEWS,
+  FULL_SHEET,
   type AssetBuild,
   type Attachment,
   type BuildKind,
@@ -246,7 +247,7 @@ const SHEET_VIEWS = [
   { name: 'Turnaround', output: 'turnaround' },
   { name: 'Bust', output: 'bust' },
   { name: 'Face', output: 'face' },
-  { name: 'Full sheet', output: 'full_sheet' },
+  { name: FULL_SHEET, output: 'full_sheet' },
 ];
 
 /** Can this character views workflow make that output? Older and custom ones make fewer. */

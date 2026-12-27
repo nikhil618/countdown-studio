@@ -192,6 +192,8 @@ export const ShotRef = z.object({
   kind: AssetKind,
   version: z.number().int(),
   url: z.string(),
+  /** The picture is a character's full sheet: every side and the face, in one picture. */
+  sheet: z.boolean().optional(),
 });
 export type ShotRef = z.infer<typeof ShotRef>;
 
