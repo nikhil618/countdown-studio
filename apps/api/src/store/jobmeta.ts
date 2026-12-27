@@ -153,6 +153,11 @@ export function waitingReasons(
   );
   const next = new Map(onTheWay(db, queued));
   for (const r of queued) {
+    const from = r.inputs.panel?.after;
+    if (from) {
+      out.set(r.id, `Waiting for panel ${from.number}, which it is drawn from.`);
+      continue;
+    }
     const first = !(r.batchId && held.has(r.batchId)) && next.get(r.id);
     if (first) {
       out.set(r.id, first);

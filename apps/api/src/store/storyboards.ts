@@ -24,7 +24,7 @@ import { badRequest, conflict, notFound } from '../lib/http.js';
 import { waitingReasons } from './jobmeta.js';
 import { joinedSides } from './joins.js';
 import { fileUrl } from './library.js';
-import { jobPicture, pickOutput } from './pictures.js';
+import { jobPicture, panelFile, pickOutput } from './pictures.js';
 import { getShot } from './shots.js';
 import { loadWorkflow, projectDefaults } from './workflows.js';
 
@@ -100,6 +100,34 @@ function toDto(db: Db, r: StoryboardRow, shot: Shot): Storyboard {
     created_at: r.createdAt,
   };
 }
+
+/**
+ * What a panel is drawn from besides the shot's refs: the nearest panel before it that has a
+ * picture, as a file, or as the job to wait for while that one is being drawn.
+ */
+export function panelBefore(
+  db: Db,
+  r: StoryboardRow,
+  number: number,
+): { file: TakeFile } | { after: { job_id: string; number: number } } | undefined {
+  const rows = rowsById(db, jobIds(r));
+  for (let n = number - 1; n > 0; n--) {
+    const p = r.panels[n - 1]!;
+    const ids = p.job_ids.filter((id) => rows.has(id));
+    const newest = ids.at(-1);
+    // A retake on its way is the one that will be used, unless another was chosen since.
+    if (newest && !p.picked && !DONE.includes(rows.get(newest)!.status))
+      return { after: { job_id: newest, number: n } };
+    const id = pickOf(
+      p,
+      ids.map((x) => jobPicture(rows, x)),
+    );
+    const out = id && pickOutput(rows.get(id)!);
+    if (out) return { file: panelFile(out, n) };
+  }
+  return undefined;
+}
+const DONE: string[] = ['succeeded', 'failed', 'canceled'];
 
 /** The picture picked for each panel, or a refusal that names the panels without one. */
 export function pickedFiles(db: Db, r: StoryboardRow): (TakeFile & { job_id: string })[] {

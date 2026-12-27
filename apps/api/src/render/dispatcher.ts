@@ -304,8 +304,10 @@ export class Dispatcher {
     // Jobs that need the same models go together, so a pod works through one set at a time.
     const { jobs: queued, key } = inGroups(
       this.db,
-      // One made from a take that is still coming goes out once it is here.
-      waiting.filter((j) => (!j.batchId || !held.has(j.batchId)) && !j.inputs.wait),
+      // One made from a take or a panel that is still coming goes out once it is here.
+      waiting.filter(
+        (j) => (!j.batchId || !held.has(j.batchId)) && !j.inputs.wait && !j.inputs.panel?.after,
+      ),
       this.lastGroup,
     );
     if (queued.length === 0) return;

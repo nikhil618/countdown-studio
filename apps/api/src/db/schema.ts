@@ -336,7 +336,12 @@ export const jobs = sqliteTable('jobs', {
     /** The blockout video it follows. */
     guide?: TakeFile;
     /** Storyboard jobs: the panel it draws. */
-    panel?: { shot_id: string; number: number };
+    panel?: {
+      shot_id: string;
+      number: number;
+      /** The panel it is drawn from, still being drawn. The job doesn't go to a pod before. */
+      after?: { job_id: string; number: number };
+    };
   }>(),
   comfyPromptId: text('comfy_prompt_id'),
   error: text('error'),

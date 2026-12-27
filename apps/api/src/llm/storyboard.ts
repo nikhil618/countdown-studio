@@ -27,6 +27,7 @@ import {
   drawnFor,
   inUse,
   opensOnTake,
+  panelBefore,
   pickedFiles,
   sameRefs,
   savePanels,
@@ -35,7 +36,7 @@ import {
   useStoryboard,
   type StoryboardRow,
 } from '../store/storyboards.js';
-import { projectDefaults } from '../store/workflows.js';
+import { loadWorkflow, projectDefaults } from '../store/workflows.js';
 
 /** About 4 megapixels, which H3 Image is tuned for. The sides are multiples of 32. */
 const PANEL_SIZE: Record<FrameShape, { width: number; height: number }> = {
@@ -76,7 +77,12 @@ const KEEPS_OTHER =
  * is, the target image, then what is kept of each. The look isn't repeated in words. The exact
  * words of a place can also name passing things, which would then be drawn in every panel.
  */
-export function panelRequest(shot: Shot, view: string): { prompt: string; refs: Shot['refs'] } {
+export function panelRequest(
+  shot: Shot,
+  view: string,
+  /** An earlier panel goes with it, as the last picture. */
+  before = false,
+): { prompt: string; refs: Shot['refs'] } {
   const all = shot.refs.filter((r) => r.role === 'picture');
   const named = all.filter((_, i) => view.includes(`<Subject ${i + 1}>`));
   // Words with no tags at all, written by hand: any of them could be meant.
@@ -93,6 +99,13 @@ export function panelRequest(shot: Shot, view: string): { prompt: string; refs: 
   const keeps = refs.map(
     (r, i) => `<Subject ${i + 1}> is partially preserved: ${KEEPS[r.kind] ?? KEEPS_OTHER}.`,
   );
+  if (before) {
+    const n = refs.length + 1;
+    is.push(`<Picture ${n}> is an earlier frame of the same continuous take.`);
+    keeps.push(
+      `<Picture ${n}> is partially preserved: the place, the sky, the time of day, the weather, the colour and direction of the light, the clothes and the objects remain exactly as they are in it, and so does the camera's view unless the target image is described from somewhere else. Who is in the frame, their poses and what happens are only those described here.`,
+    );
+  }
   return {
     prompt: `${is.join(' ')}\n\nThe target image is one frame of a film. ${target}\n\n${keeps.join(' ')}`,
     refs,
@@ -101,23 +114,28 @@ export function panelRequest(shot: Shot, view: string): { prompt: string; refs: 
 
 const sentenceStart = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
-/** Sends one picture of a panel to the pods. */
-function drawPanel(db: Db, shot: Shot, number: number, view: string): string {
+/** Sends one picture of a panel to the pods, drawn from the panel before it as well. */
+function drawPanel(db: Db, shot: Shot, r: StoryboardRow, number: number, view: string): string {
   const workflowId = projectDefaults(db, shot.project_id).effective.storyboard;
   if (!workflowId)
     throw badRequest({
       code: 'NO_WORKFLOW',
       message: 'Choose a default storyboard workflow in Settings first.',
     });
-  const { prompt, refs } = panelRequest(shot, view);
+  const alone = panelRequest(shot, view);
+  const slots = loadWorkflow(db, workflowId).mapping.pictures.length;
+  const before = alone.refs.length < slots ? panelBefore(db, r, number) : undefined;
+  const { prompt, refs } = before ? panelRequest(shot, view, true) : alone;
+  const file = before && 'file' in before ? [before.file] : [];
+  const after = before && 'after' in before ? { after: before.after } : {};
   return queueImageJob(db, {
     workflowId,
     kind: 'storyboard',
     projectId: shot.project_id,
     prompt,
-    pictures: filesFor(db, refs),
+    pictures: [...filesFor(db, refs), ...file],
     size: PANEL_SIZE[frameShape(db, shot.project_id)],
-    panel: { shot_id: shot.id, number },
+    panel: { shot_id: shot.id, number, ...after },
   });
 }
 
@@ -203,7 +221,7 @@ export function drawOnePanel(db: Db, id: string, number: number, view?: string):
   if (block) throw badRequest({ code: 'NO_STORYBOARD', message: block });
   if (!sameRefs(r, shot)) throw shotChanged(shot.code);
   const words = view?.trim() || p.view;
-  const job = drawPanel(db, shot, number, words);
+  const job = drawPanel(db, shot, r, number, words);
   const next = { ...p, view: words, job_ids: [...p.job_ids, job], picked: null };
   savePanels(db, id, r.panels.with(number - 1, next));
   return job;
