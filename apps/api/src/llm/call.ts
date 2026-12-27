@@ -19,6 +19,7 @@ const PURPOSE_LABEL: Partial<Record<PromptPurpose, string>> = {
   story_analysis: 'Story analysis',
   shot_assist: 'Shot assist',
   scene_cards: 'Card writer',
+  import_sort: 'Import sorter',
   blockout: 'Blockout writer',
   compaction: 'Chat summary',
 };

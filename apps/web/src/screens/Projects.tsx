@@ -78,9 +78,14 @@ export function ProjectsScreen() {
           <h2 className="m-0 text-xl font-semibold">
             {projects.length ? 'All projects' : 'Start your first project'}
           </h2>
-          <Link to="/projects/new" className={btnQuiet}>
-            New project
-          </Link>
+          <div className="flex flex-wrap gap-3">
+            <Link to="/projects/import" className={btnQuiet}>
+              Import a project
+            </Link>
+            <Link to="/projects/new" className={btnQuiet}>
+              New project
+            </Link>
+          </div>
         </div>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))] gap-4">
           {projects.map((p) => {

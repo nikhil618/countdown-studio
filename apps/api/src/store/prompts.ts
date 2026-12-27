@@ -178,6 +178,11 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'shots.list',
     ],
   },
+  import_sort: {
+    name: 'Import sorter',
+    when: 'Import a project. Says what the pictures and sounds are that names and folders don’t.',
+    vars: [],
+  },
   blockout: {
     name: 'Blockout writer',
     when: 'Blockout on Direct. Turns what you describe into a 3D scene with camera moves.',
