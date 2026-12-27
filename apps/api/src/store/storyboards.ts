@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { desc, eq, inArray } from 'drizzle-orm';
 import {
+  ON_POD_STATUSES,
   isOldLayout,
   type BuildPicture,
   type Shot,
@@ -19,7 +20,7 @@ import {
   storyboards,
   type TakeFile,
 } from '../db/schema.js';
-import { badRequest, notFound } from '../lib/http.js';
+import { badRequest, conflict, notFound } from '../lib/http.js';
 import { waitingReasons } from './jobmeta.js';
 import { joinedSides } from './joins.js';
 import { fileUrl } from './library.js';
@@ -251,6 +252,40 @@ export function useStoryboard(db: Db, shotId: string, b: UseStoryboardBody): Sho
   const storyboard = b.storyboard_id ? { id: b.storyboard_id, send } : null;
   db.update(shots).set({ storyboard }).where(eq(shots.id, shotId)).run();
   return shotStoryboards(db, shotId);
+}
+
+/**
+ * Deletes storyboards of a shot with their pictures. The shot stops following one that goes.
+ * Refused while a panel is on a pod. Returns how many pictures went.
+ */
+export function deleteStoryboards(db: Db, shotId: string, rows: StoryboardRow[]): number {
+  if (!rows.length) return 0;
+  const drawn = [...rowsById(db, rows.flatMap(jobIds)).values()];
+  const onPod = drawn.filter((j) => (ON_POD_STATUSES as string[]).includes(j.status));
+  if (onPod.length)
+    throw conflict({
+      code: 'STORYBOARD_RENDERING',
+      message:
+        'A panel is still being drawn on a pod. Wait for it to finish, or stop it in the Queue, then delete.',
+      job_ids: onPod.map((j) => j.id),
+    });
+  const ids = rows.map((r) => r.id);
+  const used = db.select({ b: shots.storyboard }).from(shots).where(eq(shots.id, shotId)).get()?.b;
+  db.transaction((tx) => {
+    if (used && ids.includes(used.id))
+      tx.update(shots).set({ storyboard: null }).where(eq(shots.id, shotId)).run();
+    if (drawn.length)
+      tx.delete(jobs)
+        .where(
+          inArray(
+            jobs.id,
+            drawn.map((j) => j.id),
+          ),
+        )
+        .run();
+    tx.delete(storyboards).where(inArray(storyboards.id, ids)).run();
+  });
+  return drawn.length;
 }
 
 /** Chooses which take of a panel goes in the storyboard. */

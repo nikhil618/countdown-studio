@@ -368,6 +368,7 @@ export const api = {
   /** Which take of a panel goes in the storyboard. */
   pickPanel: (id: string, n: number, job_id: string) =>
     call('PUT', `/api/storyboards/${id}/panels/${n}/pick`, ShotStoryboards, { job_id }),
+  deleteStoryboard: (id: string) => call('DELETE', `/api/storyboards/${id}`, ShotStoryboards),
   mergeStoryboard: (id: string) =>
     call('POST', `/api/storyboards/${id}/merge`, ShotStoryboards, {}),
   /** The merged storyboard a shot follows, or none. */

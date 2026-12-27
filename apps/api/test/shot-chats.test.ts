@@ -177,6 +177,7 @@ describe('shot chats', () => {
       ['NEW-RAIN', false],
     ]);
     expect(h.fresh_after).toBe(h.turns[0]!.turn_id);
+    expect(h.fresh_at! >= h.turns[0]!.created_at).toBe(true);
     // The other chat still remembers.
     await s.tell('more');
     expect(s.sent()).toContain('OLD-FILM');

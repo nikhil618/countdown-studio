@@ -27,7 +27,7 @@ import { chatHistory, isRunning } from '../llm/director.js';
 import { boardChatBusy } from '../llm/storyboardchat.js';
 import { shotCodes } from './codes.js';
 import { projectAssetList } from './projects.js';
-import { shotStoryboards } from './storyboards.js';
+import { deleteStoryboards, shotStoryboards, storyboardRows } from './storyboards.js';
 
 type Mark = typeof conversationMarks.$inferSelect;
 
@@ -375,8 +375,9 @@ export function patchConversation(db: Db, key: string, body: PatchConversationBo
 /**
  * Deletes a conversation for good, not just archived.
  * A build goes with its pictures (the jobs that made them leave the queue and Takes); an asset
- * it already saved stays in the library. A storyboard's panels stay when its chat goes, as the shot
- * may follow them. A Director chat goes with its suggested changes; shots and their renders stay. Refused while it is answering or a picture is on a pod.
+ * it already saved stays in the library. A storyboard chat goes with the shot's storyboards. A
+ * Director chat goes with its suggested changes; shots and their renders stay. Refused while it is
+ * answering or a picture is on a pod.
  */
 export function deleteConversation(db: Db, key: string) {
   const projectId = projectOf(db, key);
@@ -419,12 +420,15 @@ export function deleteConversation(db: Db, key: string) {
     if (boardChatBusy(id))
       throw conflict({ code: 'CHAT_BUSY', message: 'Still answering. Try again in a moment.' });
     const chat = db.select().from(storyboardChats).where(eq(storyboardChats.shotId, id)).get();
+    let pictures = 0;
     db.transaction((tx) => {
+      const t = tx as unknown as Db;
+      pictures = deleteStoryboards(t, id, storyboardRows(t, id));
       if (chat) tx.delete(llmDebug).where(eq(llmDebug.buildId, chat.id)).run();
       tx.delete(conversationMarks).where(eq(conversationMarks.key, key)).run();
       tx.delete(storyboardChats).where(eq(storyboardChats.shotId, id)).run();
     });
-    return { key, deleted: true, pictures: 0 };
+    return { key, deleted: true, pictures };
   }
   const chat = shotId ?? null;
   if (isRunning(projectId!, chat))

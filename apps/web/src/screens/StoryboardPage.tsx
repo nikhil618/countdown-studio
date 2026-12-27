@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import type { Attachment, Shot, ShotStoryboards, StoryboardChat } from '@studio/shared';
@@ -10,6 +10,7 @@ import { DebugPrompts } from '../components/DebugPrompts';
 import { Markdown } from '../components/Markdown';
 import { Pic } from '../components/Pic';
 import { PageSpinner } from '../components/Spinner';
+import { Modal } from '../components/ProjectDialogs';
 import { Panel, boardState, useStoryboards } from '../components/Storyboard';
 import { Chip, ErrorText, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 
@@ -152,9 +153,10 @@ function Chat({ shot, chat, all }: { shot: Shot; chat: StoryboardChat; all: Shot
         }
         if (m.panel) {
           const { board: id, n, job_id } = m.panel;
-          const take = all.versions
-            .find((v) => v.id === id)
-            ?.panels[n - 1]?.takes.find((t) => t.job_id === job_id);
+          const from = all.versions.find((v) => v.id === id);
+          // Deleted with its storyboard.
+          if (!from) return null;
+          const take = from.panels[n - 1]?.takes.find((t) => t.job_id === job_id);
           return <Drawn key={i} n={n} jobId={job_id} take={take} />;
         }
         return <Markdown key={i} text={m.text} />;
@@ -224,6 +226,8 @@ function Boards({
   const { version } = useSearch({ strict: false }) as { version?: number };
   const navigate = useNavigate();
   const setProject = useCurrent((s) => s.setProject);
+  /** The storyboard they are asked about before it is deleted. */
+  const [deleting, setDeleting] = useState<string | null>(null);
   const b = all.versions.find((v) => v.number === version) ?? all.versions[0];
   const toShot = (words: string, className: string) => (
     <Link
@@ -251,7 +255,14 @@ function Boards({
           </span>
         )}
       </div>
-      {toShot(`Back to ${shot.code}`, btnQuiet)}
+      <div className="flex flex-wrap items-center gap-2">
+        {b && (
+          <button type="button" className={btnLink} onClick={() => setDeleting(b.id)}>
+            Delete storyboard
+          </button>
+        )}
+        {toShot(`Back to ${shot.code}`, btnQuiet)}
+      </div>
     </div>
   );
   if (!b)
@@ -263,7 +274,7 @@ function Boards({
         {header}
         <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center rounded-lg bg-[#1b1d2c] p-8">
           <p className="m-0 max-w-[420px] text-center text-[17px] text-[#cfd3e5]">
-            {blocked ?? 'Press Send in the chat to plan the panels. They show up here.'}
+            {blocked ?? 'Plan the panels in the chat. They show up here.'}
           </p>
         </div>
       </section>
@@ -277,6 +288,44 @@ function Boards({
       className="flex min-w-0 flex-[999_1_560px] flex-col gap-6 px-6 pt-5 pb-6 xl:overflow-y-auto"
     >
       {header}
+      {deleting === b.id && (
+        <Modal
+          title={`Delete storyboard ${b.number} of ${shot.code}?`}
+          onClose={() => setDeleting(null)}
+        >
+          <p className="m-0 text-[15px] text-ink">
+            Its panels and every picture drawn for them go for good. The chat, the shot and its
+            prompt stay.
+            {using && ` ${shot.code} follows this storyboard now, and will stop.`}
+          </p>
+          <ErrorText error={act.error} />
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className={btnQuiet} onClick={() => setDeleting(null)}>
+              Keep it
+            </button>
+            <button
+              type="button"
+              className={btnPrimary}
+              disabled={act.isPending}
+              onClick={() =>
+                act.mutate(() => api.deleteStoryboard(b.id), {
+                  onSuccess: () => {
+                    setDeleting(null);
+                    void navigate({
+                      to: '/library/storyboards/$shotId',
+                      params: { shotId: shot.id },
+                      search: {},
+                      replace: true,
+                    });
+                  },
+                })
+              }
+            >
+              Delete for good
+            </button>
+          </div>
+        </Modal>
+      )}
       {blocked && <p className="m-0 text-sm text-warn">{blocked}</p>}
       {all.versions.length > 1 && (
         <div role="group" aria-label="Storyboards of this shot" className="flex flex-wrap gap-2">
