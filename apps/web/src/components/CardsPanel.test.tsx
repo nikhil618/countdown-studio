@@ -11,16 +11,16 @@ const shot = {
   ...{ prompt_sections: null, refs: [], staging: null, card: null, cut_job_id: null, join: null },
   ...{ hold_look: false, created_at: t, updated_at: t },
 } as Shot;
-const detail = (s: Shot) =>
+const detail = (s: Shot, assets: unknown[]) =>
   ({
     project: { id: 'prj_1' },
     parts: [{ number: 1, title: 'Gran', card: null }],
     shots: [s],
-    assets: [],
+    assets,
   }) as unknown as ProjectDetail;
 
 const sent: [string, unknown][] = [];
-function show(s = shot, reply: unknown = s) {
+function show(s = shot, reply: unknown = s, assets: unknown[] = []) {
   sent.length = 0;
   vi.stubGlobal(
     'fetch',
@@ -31,7 +31,7 @@ function show(s = shot, reply: unknown = s) {
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <CardsPanel detail={detail(s)} shot={s} />
+      <CardsPanel detail={detail(s, assets)} shot={s} />
       <button type="button">Elsewhere</button>
     </QueryClientProvider>,
   );
@@ -66,6 +66,31 @@ it('saves words typed while a save was running', async () => {
   fireEvent.blur(job);
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1]![1]).toMatchObject({ card: { job: 'Two' } });
+});
+
+it('adds the picture of someone on the card who has none', async () => {
+  const kai = { asset_id: 'ast_k', role: 'picture', name: 'Kai', kind: 'character' };
+  show(
+    {
+      ...shot,
+      refs: [kai] as Shot['refs'],
+      card: ShotCard.parse({ framing: 'Kai by the door, June at the bench' }),
+    },
+    shot,
+    [kai, { asset_id: 'ast_j', kind: 'character', name: 'June Mercer' }],
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Add June Mercer to the pictures' }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual([
+    'PUT /api/shots/shot_1/materials',
+    {
+      expected_revision: 3,
+      refs: [
+        { asset_id: 'ast_k', role: 'picture' },
+        { asset_id: 'ast_j', role: 'picture' },
+      ],
+    },
+  ]);
 });
 
 it('drafts the cards and lists what the shots leave out', async () => {

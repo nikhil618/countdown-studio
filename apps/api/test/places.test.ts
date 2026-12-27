@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { ChatHistory, ProjectDetail, wrongPlaces } from '@studio/shared';
+import { ChatHistory, ProjectDetail, ShotCard, wrongPlaces } from '@studio/shared';
 import { openDb } from '../src/db/index.js';
 import { BlobStore } from '../src/lib/blobs.js';
 import { ensureBlob, importAsset } from '../src/store/library.js';
@@ -222,5 +222,36 @@ describe('places', () => {
     expect(s.steps.map((x) => x.ok)).toEqual([true, false, false]);
     expect(s.shot().staging).toBeNull();
     expect(s.shot().prompt_sections).toBeNull();
+  });
+
+  it('asks for the picture of someone the shot card puts in the frame', async () => {
+    const s = await studio(
+      [
+        ['plan_shot', PLAN],
+        ['set_refs', refs],
+        ['write_prompt', { shot: 'S1-C1' }],
+        ['write_prompt', { shot: 'S1-C1', leave_out: true }],
+      ],
+      verdict(true),
+    );
+    const { id, revision, project_id: projectId } = s.shot();
+    const file = { ...{ mime: 'image/png', filename: 'j.png' }, sha256: 'a'.repeat(64), bytes: 1 };
+    ensureBlob(s.db, file);
+    const june = { kind: 'character' as const, name: 'June Mercer', notes: '', projectId, file };
+    importAsset(s.db, june);
+    const card = ShotCard.parse({ framing: 'June at the bench on the right.' });
+    patchShot(s.db, id, { expected_revision: revision, card });
+    const codes = async () => {
+      const r = await app!.inject({ method: 'GET', url: `/api/shots/${id}/preflight` });
+      return (r.json() as { warnings: { code: string }[] }).warnings.map((w) => w.code);
+    };
+    expect(await codes()).toContain('CAST_MISSING');
+
+    const { all } = await s.chat();
+    expect(all.some((m) => m.includes('these refs leave June Mercer out'))).toBe(true);
+    expect(all.some((m) => m.includes('Suggest refs that include June Mercer'))).toBe(true);
+    // Kept out on purpose: the writer is told not to swap in a stranger.
+    const writer = all.filter((m) => m.includes('keep June Mercer out of the frame'));
+    expect(writer.length).toBeGreaterThan(0);
   });
 });
