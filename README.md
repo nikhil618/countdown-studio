@@ -216,6 +216,9 @@ the automatic retry on a declined request.
    **Takes and prompt** compares takes, edits the six-part H3 prompt, and renders another
    take with a new or kept seed.
    **Delete** under a take, or **Delete all takes**, removes rendered videos and keeps the shot.
+   When the checks find something a press can fix, like a prompt from before the shot joined
+   another or a picture that pulls the camera away, the shot's chat ends with it and a button.
+   The button changes the pictures first, then has the Director write the prompt again.
 4. **Delete shot**, next to a shot's title, removes the shot for good with its takes, its own chat
    and any render still waiting. Shots after it are renumbered. Stop a render that is already on
    a pod first. The clip files stay on disk under `DATA_DIR` until you clean up.
