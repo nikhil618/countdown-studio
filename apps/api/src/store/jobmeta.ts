@@ -17,7 +17,7 @@ export type BuildRef = {
   view?: string;
 };
 
-const ASSET_JOB_KINDS = ['asset_look', 'asset_view'];
+const PICTURE_JOB_KINDS = ['asset_look', 'asset_view', 'storyboard'];
 
 /** Every asset picture job, by id, with the build that asked for it. */
 export function buildRefs(db: Db): Map<string, BuildRef> {
@@ -66,6 +66,8 @@ export function jobLabel(
   if (r.kind === 'test') return `Test of ${o.workflow || 'a workflow'}`;
   if (r.kind === 'music') return `Music: ${r.inputs.music?.name || 'a track'}`;
   if (r.kind === 'shot_video') return [o.code ?? 'A shot', o.title].filter(Boolean).join(', ');
+  if (r.kind === 'storyboard')
+    return `Storyboard: ${o.code ?? 'a deleted shot'}, panel ${r.inputs.panel?.number ?? ''}`.trim();
   const ref = o.ref;
   if (!ref) return 'A picture for Build an asset';
   const who = ref.name.trim() || `a new ${ref.kind}`;
@@ -244,7 +246,7 @@ export function typeCondition(db: Db, type: JobType | undefined): SQL | undefine
   const refs = buildRefs(db);
   if (type === 'picture') {
     const known = [...refs.keys()];
-    const asset = inArray(jobs.kind, ASSET_JOB_KINDS);
+    const asset = inArray(jobs.kind, PICTURE_JOB_KINDS);
     return known.length ? and(asset, notInArray(jobs.id, known)) : asset;
   }
   const ids = [...refs].filter(([, r]) => r.kind === type).map(([id]) => id);

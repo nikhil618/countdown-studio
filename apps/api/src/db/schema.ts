@@ -63,6 +63,11 @@ export const shots = sqliteTable(
     holdLook: integer('hold_look', { mode: 'boolean' }).notNull().default(false),
     /** The blockout its renders follow, and the prompt it had when that was chosen. */
     guide: text('guide', { mode: 'json' }).$type<{ blockout_id: string; prompt: string } | null>(),
+    /** The merged storyboard its prompt and renders follow, and whether it is sent to H3. */
+    storyboard: text('storyboard', { mode: 'json' }).$type<{
+      id: string;
+      send: boolean;
+    } | null>(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -73,6 +78,34 @@ export type BlockoutInfo = Pick<Blockout, 'summary' | 'camera' | 'cast' | 'notes
   /** What the prompt writer is told about it. */
   brief: string;
 };
+
+export type SavedPanel = {
+  moment: string;
+  caption: string;
+  view: string;
+  /** Its picture jobs, oldest first. */
+  job_ids: string[];
+  /** The one the filmmaker chose; null for the newest finished one. */
+  picked: string | null;
+};
+
+export const storyboards = sqliteTable('storyboards', {
+  id: text('id').primaryKey(),
+  shotId: text('shot_id')
+    .notNull()
+    .references(() => shots.id, { onDelete: 'cascade' }),
+  number: integer('number').notNull(),
+  request: text('request').notNull(),
+  panels: text('panels', { mode: 'json' }).notNull().$type<SavedPanel[]>(),
+  /** The merged picture, and the panel pictures in it, in order. */
+  sheet: text('sheet', { mode: 'json' }).$type<{
+    sha256: string;
+    panels: (TakeFile & { job_id: string })[];
+  } | null>(),
+  /** Marks the shot as it was when this was drawn. */
+  drawnFor: text('drawn_for').notNull(),
+  createdAt: text('created_at').notNull(),
+});
 
 export const blockouts = sqliteTable('blockouts', {
   id: text('id').primaryKey(),
@@ -284,6 +317,8 @@ export const jobs = sqliteTable('jobs', {
     fast?: boolean;
     /** The blockout video it follows. */
     guide?: TakeFile;
+    /** Storyboard jobs: the panel it draws. */
+    panel?: { shot_id: string; number: number };
   }>(),
   comfyPromptId: text('comfy_prompt_id'),
   error: text('error'),

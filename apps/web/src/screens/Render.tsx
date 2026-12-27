@@ -18,7 +18,7 @@ function jobName(j: Job, shots: Names) {
   const s = j.shot_id ? shots.get(j.shot_id) : undefined;
   if (j.kind === 'test') return `Test of ${j.workflow_name}`;
   // The same words the Queue and the build chat use: "Character view: Kai, Bust".
-  if (j.kind === 'asset_look' || j.kind === 'asset_view') return j.label;
+  if (j.kind === 'asset_look' || j.kind === 'asset_view' || j.kind === 'storyboard') return j.label;
   return [j.shot_code ?? 'A shot', s?.title].filter(Boolean).join(', ');
 }
 

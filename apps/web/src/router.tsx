@@ -6,6 +6,7 @@ import { ImageZoom } from './components/ImageZoom';
 import { ProjectsScreen } from './screens/Projects';
 import { NewProjectScreen } from './screens/NewProject';
 import { LibraryScreen } from './screens/Library';
+import { StoryboardScreen } from './screens/StoryboardPage';
 import { WorkflowsScreen } from './screens/Workflows';
 import { SettingsScreen } from './screens/Settings';
 import { PromptsScreen } from './screens/Prompts';
@@ -82,7 +83,20 @@ const route = <P extends string>(path: P, component: () => React.ReactNode) =>
 const routeTree = rootRoute.addChildren([
   route('/', ProjectsScreen),
   route('/projects/new', NewProjectScreen),
-  route('/library', LibraryScreen),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/library',
+    component: LibraryScreen,
+    validateSearch: (s: Record<string, unknown>): { show?: 'storyboards' } =>
+      s.show === 'storyboards' ? { show: s.show } : {},
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/library/storyboards/$shotId',
+    component: StoryboardScreen,
+    validateSearch: (s: Record<string, unknown>): { version?: number } =>
+      Number(s.version) > 0 ? { version: Number(s.version) } : {},
+  }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: '/direct',

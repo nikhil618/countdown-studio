@@ -22,6 +22,7 @@ import { projectRoutes } from './routes/projects.js';
 import { renderRoutes } from './routes/render.js';
 import { BlockoutMaker } from './blockout/maker.js';
 import { blockoutRoutes } from './routes/blockouts.js';
+import { storyboardRoutes } from './routes/storyboards.js';
 import { filmRoutes } from './routes/film.js';
 import { shotRenderRoutes } from './routes/shotrender.js';
 import { Stills } from './render/stills.js';
@@ -159,6 +160,7 @@ export async function buildApp(
       const stills = new Stills(path.join(config.dataDir, 'cache'));
       await api.register(shotRenderRoutes, { db, blobs, stills });
       await api.register(blockoutRoutes, { db, blockouts });
+      await api.register(storyboardRoutes, { db, blobs, kick: () => void dispatcher.tick() });
       await api.register(filmRoutes, { db, blobs, exporter });
       await api.register(systemRoutes, { db, blobs, backups, config, version: VERSION });
       await api.register(llmRoutes, { db, llm, kick: () => void dispatcher.tick() });

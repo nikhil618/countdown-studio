@@ -4,6 +4,9 @@ import {
   JobDetails,
   BlockoutPlay,
   ShotBlockouts,
+  ShotStoryboards,
+  StoryboardSummary,
+  type UseStoryboardBody,
   type MakeBlockoutBody,
   Backup,
   Cleanup,
@@ -350,6 +353,20 @@ export const api = {
   /** The version the shot's renders follow, or none. */
   setGuide: (shotId: string, blockout_id: string | null) =>
     call('PUT', `/api/shots/${shotId}/guide`, ShotBlockouts, { blockout_id }),
+  /** Every shot's storyboard, for the Library. */
+  allStoryboards: () => call('GET', '/api/storyboards', z.array(StoryboardSummary)),
+  storyboards: (shotId: string) => call('GET', `/api/shots/${shotId}/storyboards`, ShotStoryboards),
+  /** Draws one panel again, with new words when given. */
+  retakePanel: (id: string, n: number, view?: string) =>
+    call('POST', `/api/storyboards/${id}/panels/${n}/retake`, ShotStoryboards, { view }),
+  /** Which take of a panel goes in the storyboard. */
+  pickPanel: (id: string, n: number, job_id: string) =>
+    call('PUT', `/api/storyboards/${id}/panels/${n}/pick`, ShotStoryboards, { job_id }),
+  mergeStoryboard: (id: string) =>
+    call('POST', `/api/storyboards/${id}/merge`, ShotStoryboards, {}),
+  /** The merged storyboard a shot follows, or none. */
+  useStoryboard: (shotId: string, body: UseStoryboardBody) =>
+    call('PUT', `/api/shots/${shotId}/storyboard`, ShotStoryboards, body),
   takes: (shotId: string) => call('GET', `/api/shots/${shotId}/takes`, z.array(Job)),
   /** Deletes finished takes for good; the shot stays. */
   deleteTakes: (shotId: string, job_ids: string[], reason?: TakeReason) =>

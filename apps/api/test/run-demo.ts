@@ -1,6 +1,8 @@
 // Dev helper: the whole studio with a scripted model and a fake pod, for checking screens.
 // Run: pnpm --filter @studio/api exec tsx test/run-demo.ts  (API on 8790)
+// DEMO_PANELS=<folder of 1.png, 2.png...> gives the storyboard panels real pictures.
 // DEMO_POOL=1 adds two more pods and a dozen shots in flight; pod 3 goes away mid-render.
+import { readFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -79,6 +81,16 @@ const SECTIONS = {
   music: 'N/A',
 };
 const tu = (id: string, name: string, input: unknown) => ({ type: 'tool_use', id, name, input });
+/** The storyboard's panels; each one's words end in its number, which picks its picture. */
+const PANELS = [
+  ['0 s', 'Kai comes down the rainy street', 'Wide shot from above the street.'],
+  ['2 to 3 s', 'The camera comes down to Kai', 'Medium wide shot at eye level.'],
+  ['4 to 6 s', 'Kai slows at the grate', 'Medium shot from the side.'],
+  ['8 s', 'Kai looks down between the bars', 'Medium close shot, the grate in front.'],
+].map(([moment, caption, view], i) => ({
+  ...{ moment, caption },
+  view: `${view} <Subject 1> stands on the wet asphalt in cold blue rain light. Frame ${i + 1}.`,
+}));
 let n = 0;
 const fake = fakeLlm(async (p) => {
   await new Promise((r) => setTimeout(r, 600));
@@ -88,6 +100,8 @@ const fake = fakeLlm(async (p) => {
     const seconds = Number(/: ([\d.]+) seconds/.exec(sys)?.[1] ?? 8);
     return { content: [{ type: 'text', text: JSON.stringify(retime(DRAIN, 8, seconds)) }] };
   }
+  if (sys.startsWith('You plan the storyboard'))
+    return { content: [{ type: 'text', text: JSON.stringify({ panels: PANELS }) }] };
   if (p.output_config?.format)
     return { content: [{ type: 'text', text: JSON.stringify(SECTIONS) }] };
   if (sys.startsWith('You design')) {
@@ -133,6 +147,30 @@ const fake = fakeLlm(async (p) => {
             },
           ],
         }),
+      ],
+    };
+  if (last.includes('Make a storyboard'))
+    return {
+      content: [
+        tu(`t${++n}`, 'plan_shot', {
+          shot: 'S1-C1',
+          action_in: 'on the street',
+          camera_in: 'on the street',
+          camera_sees: 'the wet street and the grate',
+          place_name: 'Rainy Street',
+        }),
+        tu(`t${++n}`, 'make_storyboard', { shot: 'S1-C1', keep_place: true }),
+      ],
+    };
+  if (last.includes('from storyboard'))
+    return { content: [tu(`t${++n}`, 'write_prompt', { shot: 'S1-C1', keep_place: true })] };
+  if (last.includes('is being drawn'))
+    return {
+      content: [
+        {
+          type: 'text',
+          text: 'The storyboard is being drawn, one picture per panel. Retake any you don’t like, then merge them.',
+        },
       ],
     };
   if (last.includes('Asked the filmmaker'))
@@ -225,11 +263,17 @@ const fake = fakeLlm(async (p) => {
 const pod = await startFakeComfy({ password: 'sesame' });
 pod.pollsToFinish = 2;
 pod.extFor = (g) =>
+  /Frame \d\./.test(JSON.stringify(g)) ||
   String(g['2']?.inputs.text ?? '').includes('Show exactly') ||
   String(g['2']?.inputs.text ?? '').includes('plain background')
     ? 'png'
     : 'mp4';
-pod.pngFor = (f) => png(f);
+pod.pngFor = (f) => {
+  const graph = pod.prompts.find((p) => f.startsWith(`studio_${p.id}`))?.graph;
+  const panel = /Frame (\d)\./.exec(JSON.stringify(graph) ?? '')?.[1];
+  const dir = process.env.DEMO_PANELS;
+  return panel && dir ? readFileSync(path.join(dir, `${panel}.png`)) : png(f);
+};
 process.env.DEMO_POD_PASSWORD = 'sesame';
 
 const dataDir = await mkdtemp(path.join(os.tmpdir(), 'studio-demo-'));
@@ -259,8 +303,11 @@ await call('POST', '/pods', {
 const vid = await call('POST', '/workflows', {
   name: 'H3 reference video',
   purpose: 'shot_video',
-  graph: SAMPLE_GRAPH,
+  // A second picture, for a storyboard.
+  graph: { ...SAMPLE_GRAPH, 9: SAMPLE_GRAPH['6'] },
 });
+const pictures = ['6', '9'].map((node_id) => ({ node_id, input: 'image' }));
+await call('PUT', `/workflows/${vid.id}/mapping`, { ...vid.mapping, pictures });
 const img = await call('POST', '/workflows', {
   name: 'Flux character sheet',
   purpose: 'character',
@@ -274,6 +321,12 @@ const prop = await call('POST', '/workflows', {
 await call('PUT', '/workflow-defaults', { purpose: 'shot_video', workflow_id: vid.id });
 await call('PUT', '/workflow-defaults', { purpose: 'character', workflow_id: img.id });
 await call('PUT', '/workflow-defaults', { purpose: 'prop', workflow_id: prop.id });
+const panel = await call('POST', '/workflows', {
+  name: 'Storyboard panel',
+  purpose: 'storyboard',
+  graph: SAMPLE_GRAPH,
+});
+await call('PUT', '/workflow-defaults', { purpose: 'storyboard', workflow_id: panel.id });
 await call('PUT', '/director/model', { key_env: '' });
 const proj = await call('POST', '/projects', {
   name: 'The Countdown',

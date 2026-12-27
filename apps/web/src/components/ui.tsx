@@ -119,6 +119,7 @@ export const PURPOSE_LABEL = {
   prop_views: 'Prop views',
   scene: 'Scene',
   prop: 'Prop',
+  storyboard: 'Storyboard panel',
   music: 'Music',
 } as const;
 

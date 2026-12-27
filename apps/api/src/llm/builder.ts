@@ -6,7 +6,6 @@ import {
   type AssetBuild,
   type Attachment,
   type BuildKind,
-  type BuildPicture,
   type PromptPurpose,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
@@ -24,7 +23,8 @@ import { HttpError, badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { finishJob, queueImageJob } from '../store/jobs.js';
 import { waitingReasons } from '../store/jobmeta.js';
-import { addVersion, fileUrl, getAsset, importAsset, patchAsset } from '../store/library.js';
+import { jobPicture, pickOutput } from '../store/pictures.js';
+import { addVersion, getAsset, importAsset, patchAsset } from '../store/library.js';
 import { systemPrompt } from '../store/prompts.js';
 import { globalDefaults, loadWorkflow, projectDefaults } from '../store/workflows.js';
 import { callModel, describeLlmError, textOf } from './call.js';
@@ -68,52 +68,6 @@ function jobRows(db: Db, ids: string[]): Map<string, JobRow> {
   return new Map(rows.map((j) => [j.id, j]));
 }
 
-/** The picture a job made: its named output when asked for, else its first picture. */
-function pickOutput(j: JobRow, output?: string) {
-  if (output) return j.outputs.find((o) => o.name === output);
-  return j.outputs.find((o) => o.mime.startsWith('image/')) ?? j.outputs[0];
-}
-
-function picture(
-  rows: Map<string, JobRow>,
-  id: string,
-  output?: string,
-  reasons: Map<string, string> = new Map(),
-): BuildPicture {
-  const j = rows.get(id);
-  if (!j)
-    return {
-      job_id: id,
-      status: 'failed',
-      url: null,
-      error: 'The job is gone.',
-      waiting_for: null,
-    };
-  const out = pickOutput(j, output);
-  const status: BuildPicture['status'] =
-    j.status === 'held'
-      ? 'held'
-      : j.status === 'succeeded' && out
-        ? 'ready'
-        : j.status === 'failed' || j.status === 'canceled' || j.status === 'succeeded'
-          ? 'failed'
-          : j.status === 'staged' || j.status === 'queued'
-            ? 'waiting'
-            : 'making';
-  return {
-    job_id: j.id,
-    status,
-    url: status === 'ready' ? fileUrl(out!.sha256) : null,
-    error: status === 'failed' ? (j.error ?? 'No picture came back.') : null,
-    waiting_for:
-      status === 'held'
-        ? 'Made once you approve a look.'
-        : status === 'waiting'
-          ? (reasons.get(j.id) ?? j.error ?? 'Waiting for a pod.')
-          : null,
-  };
-}
-
 export function buildDto(db: Db, r: Row): AssetBuild {
   const ids = [
     ...r.rounds.flatMap((x) => x.job_ids),
@@ -122,7 +76,7 @@ export function buildDto(db: Db, r: Row): AssetBuild {
   ];
   const rows = jobRows(db, ids);
   const reasons = waitingReasons(db, [...rows.values()]);
-  const pic = (id: string, output?: string) => picture(rows, id, output, reasons);
+  const pic = (id: string, output?: string) => jobPicture(rows, id, output, reasons);
   return {
     id: r.id,
     project_id: r.projectId,

@@ -15,7 +15,8 @@ export function newId(
     | 'batch'
     | 'prob'
     | 'exp'
-    | 'blk',
+    | 'blk'
+    | 'board',
 ): string {
   return `${prefix}_${randomBytes(10).toString('base64url')}`;
 }

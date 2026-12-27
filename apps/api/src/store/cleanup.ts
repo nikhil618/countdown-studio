@@ -3,7 +3,7 @@ import path from 'node:path';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { Cleanup, CleanupBody, CleanupResult } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { assetBuilds, blobs as blobTable, jobs, shots } from '../db/schema.js';
+import { assetBuilds, blobs as blobTable, jobs, shots, storyboards } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { buildBusy } from '../llm/builder.js';
 import { deleteTakes } from './jobs.js';
@@ -18,7 +18,10 @@ const NOT_USES = ['blobs', 'pod_files'];
 
 type Found = { takes: Map<string, string[]>; pictures: string[]; takeIds: string[] };
 
-/** Shot takes and build pictures that were made before `before` and not chosen. */
+/** Picture jobs a clean up may delete. */
+const PICTURES = ['asset_look', 'asset_view', 'storyboard'];
+
+/** Shot takes, build pictures and storyboard panels that were made before `before` and not chosen. */
 function unchosen(db: Db, before: string): Found {
   const all = db
     .select({
@@ -71,8 +74,12 @@ function unchosen(db: Db, before: string): Found {
     if (!b.savedAssetId || buildBusy(b.id))
       for (const id of b.rounds.flatMap((r) => r.job_ids)) inBuild.add(id);
   }
+  // A storyboard keeps every take until its panels are merged, then the ones it was merged from.
+  for (const b of db.select().from(storyboards).all())
+    for (const id of b.sheet?.panels.map((p) => p.job_id) ?? b.panels.flatMap((p) => p.job_ids))
+      inBuild.add(id);
   const pictures = done
-    .filter((j) => ['asset_look', 'asset_view'].includes(j.kind) && !inBuild.has(j.id) && old(j))
+    .filter((j) => PICTURES.includes(j.kind) && !inBuild.has(j.id) && old(j))
     .map((j) => j.id);
   const takes = new Map(
     [...byShot].map(([shot, list]) => [shot, list.map((t) => t.id).filter((id) => drop.has(id))]),
@@ -173,7 +180,7 @@ export function cleanUp(
             .run();
       for (const id of gone)
         tx.delete(jobs)
-          .where(and(eq(jobs.id, id), inArray(jobs.kind, ['asset_look', 'asset_view'])))
+          .where(and(eq(jobs.id, id), inArray(jobs.kind, PICTURES)))
           .run();
       out.pictures = gone.size;
     }
