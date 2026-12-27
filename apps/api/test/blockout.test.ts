@@ -17,7 +17,7 @@ import {
   type Shot,
 } from '@studio/shared';
 import { len, Set3D, shares, stage, sub, tidy } from '@studio/blockout';
-import { checkStage } from '../src/blockout/check.js';
+import { checkStage, smallFaces } from '../src/blockout/check.js';
 import { cameraWords } from '../src/blockout/words.js';
 import { retime } from '../src/blockout/write.js';
 import { guideTag, wireGuide } from '../src/comfy/guide.js';
@@ -136,6 +136,64 @@ describe('the scene', () => {
     ],
   ])('finds trouble with %s', (_, f, said) => {
     expect(checkStage(play(change(f)), SHAPE).join('\n')).toMatch(said);
+  });
+
+  it('wants something lopsided to circle', () => {
+    const arc = (around: number, set: (s: BlockoutScene) => BlockoutScene['set']) =>
+      checkStage(
+        play(
+          change((s) => {
+            s.things = [];
+            s.set = set(s);
+            s.people = [{ ...s.people[0]!, marks: [{ ...s.people[0]!.marks[0]!, z: 0 }] }];
+            Object.assign(s.camera.moves[1]!, { around });
+          }),
+        ),
+        SHAPE,
+      ).join('\n');
+    const post = (s: BlockoutScene, x: number, z: number) => ({ ...s.set[5]!, x, z });
+    const pair = (s: BlockoutScene) => [post(s, 6, 0), post(s, -6, 0)];
+    const alike = /looks the same from both ends of the orbit at 3\.0 s/;
+    expect(arc(180, pair)).toMatch(alike);
+    expect(arc(-180, () => [])).toMatch(alike);
+    // From a quarter of the way round, two posts line up differently.
+    expect(arc(90, pair)).not.toMatch(alike);
+    expect(arc(180, (s) => [...pair(s), post(s, 3, -6)])).not.toMatch(alike);
+    // A long wall along one side is not the wall across the end.
+    const wall = (s: BlockoutScene, x: number, z: number, turn: number) => ({
+      ...{ ...s.set[0]!, x, z, turn },
+      ...{ w: 12, h: 3, d: 0.2 },
+    });
+    const room = (s: BlockoutScene) => [wall(s, 0, -8, 0), wall(s, 0, 8, 0), wall(s, 8, 0, 0)];
+    expect(arc(90, room)).not.toMatch(alike);
+    expect(
+      arc(90, (s) => [
+        ...[wall(s, 0, -8, 0), wall(s, 0, 8, 0)],
+        ...[wall(s, 8, 0, 90), wall(s, -8, 0, 90)],
+      ]),
+    ).toMatch(alike);
+    expect(arc(30, pair)).not.toMatch(alike);
+  });
+
+  it('says whose face stays too small, not whose back is turned', () => {
+    const size = { width: 1344, height: 768 };
+    const faces = (z: number, facing: number, lens = 35) =>
+      smallFaces(
+        play(
+          change((s) => {
+            s.people = [{ ...s.people[0]!, marks: [{ ...s.people[0]!.marks[0]!, z: 0, facing }] }];
+            Object.assign(s.camera, { x: 0, y: 1.5, z, lens, moves: [] });
+          }),
+        ),
+        size,
+      );
+    // 0.19 m of head at 1.6 of 1.75 m tall, 1307 pixels of focal length, 6 m away: 38 pixels.
+    expect(faces(6, 180)).toEqual([
+      expect.stringMatching(/face of Kai is at most about 38 pixels/),
+    ]);
+    expect(faces(6, 180, 100)).toEqual([]);
+    expect(faces(1.5, 180)).toEqual([]);
+    expect(faces(6, 0)).toEqual([]);
   });
 
   it('counts only what the camera can see', () => {

@@ -76,6 +76,8 @@ export const shots = sqliteTable(
 );
 
 export type BlockoutInfo = Pick<Blockout, 'summary' | 'camera' | 'cast' | 'notes'> & {
+  /** Missing on blockouts made before there were any. */
+  tips?: string[];
   /** What the prompt writer is told about it. */
   brief: string;
 };

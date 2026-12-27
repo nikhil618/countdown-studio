@@ -20,6 +20,7 @@ Follow the filmmaker's words first, then the shot. Stage only what they say happ
 
 - `set` holds what never moves. Build the place from 5 to 30 simple pieces: walls, floors, roofs, steps, furniture, posts. x and z are the middle of a piece and y is its underside.
 - Add things at different distances, so a camera move is easy to see.
+- Make the set lopsided: a tall piece on one side, a low wide one on another, steps or a doorway on only one wall. When every side looks alike, a camera that circles looks the same as people turning on the spot, and the real render can't follow it.
 - A room is separate walls, never one box around everything. Leave out the wall the camera looks through.
 - Stairs and ramps rise toward -z when turn is 0.
 - When something comes up from below, set `ground` to false and lay the floor as boxes with an opening. A grate that something comes through needs that opening too, or has to be a thing that opens.
@@ -40,9 +41,10 @@ Follow the filmmaker's words first, then the shot. Stage only what they say happ
 - `travel` goes in a line to x, y, z. Several in a row become one smooth curve, so use them for crane shots, drone flights and FPV paths through a place.
 - `orbit` circles the aim by `around` degrees: plus goes to the camera's right. y is the height it ends at, and `distance` how far away it ends, or 0 to keep the distance.
 - `follow` moves with the subject and settles at x, y, z measured from their feet, in the directions of the scene. Behind someone who walks away from the viewer (-z) at eye height is x 0, y 1.6, z 3.
+- For an `orbit`, put something different behind the start and behind the end of the arc, off the middle, tall enough to be seen past the people.
 - `hold` stays in place. It still turns to keep its aim in frame.
 - `aim` is what the camera looks at. Name a person or thing to keep them in frame while they move, with y the height on them: 1.5 is a face, 1 the middle of the body. Use "point" for a place.
-- `lens`: 21 to 28 is wide, 35 to 50 is normal, 65 to 100 is close. A full body fills the frame from about 3 m at 35 mm; a face from about 1.2 m at 50 mm.
+- `lens`: 21 to 28 is wide, 35 to 50 is normal, 65 to 100 is close. A full body fills the frame from about 3 m at 35 mm; a face from about 1.2 m at 50 mm. H3 blurs small faces, so when the shot is about a face or a spoken line, end at waist-up or closer unless the filmmaker asks for a wide view.
 - `style`: smooth for a crane, dolly or tripod; handheld; drone; fpv for a fast flight that banks into its turns.
 - Stay under 5 m/s for smooth, 3 for handheld, 12 for drone and 22 for fpv. Leave time to see where a move ends: half a second to a second of `hold` after a fast one.
 - The camera stays outside walls and at least 0.6 m from people. Nothing stands between it and what it looks at when a move ends.

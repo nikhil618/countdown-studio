@@ -33,7 +33,7 @@ const version = (n: number, more: Partial<Blockout> = {}): Blockout => ({
   ...{ status: 'ready', progress: 1, error: null, summary: 'Kai stops at the drain.' },
   camera: ['0-4 s: Pedestal Down, keeping Kai in frame'],
   cast: [{ name: 'Kai', color: 'red', hex: '#d63a34' }],
-  ...{ notes: [], duration_s: 4, frames: 107, created_at: '2026-12-24T00:00:00Z' },
+  ...{ notes: [], tips: [], duration_s: 4, frames: 107, created_at: '2026-12-24T00:00:00Z' },
   ...{ video_url: `/api/files/c${n}`, depth_url: `/api/files/d${n}` },
   ...more,
 });
@@ -102,7 +102,10 @@ it('shows how far it is, what the checks found, and how to fit it to the shot', 
   mount({
     versions: [
       version(2, { status: 'drawing', progress: 0.4 }),
-      version(1, { notes: ['At 1.0 s the camera is inside the wall.'] }),
+      version(1, {
+        notes: ['At 1.0 s the camera is inside the wall.'],
+        tips: ['The face of Kai is at most about 40 pixels wide.'],
+      }),
     ],
     guide_id: 'blk_1',
     guide_problem: 'Blockout 1 was drawn for another length.',
@@ -112,6 +115,7 @@ it('shows how far it is, what the checks found, and how to fit it to the shot', 
   expect(screen.getByRole('button', { name: 'Start a new one' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '1 (guide)' }));
   expect(screen.getByText(/camera is inside the wall/)).toBeVisible();
+  expect(screen.getByText(/at most about 40 pixels wide/)).toBeVisible();
   expect(screen.getByRole('checkbox')).toBeChecked();
 });
 

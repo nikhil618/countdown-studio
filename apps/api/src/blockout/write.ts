@@ -8,12 +8,15 @@ import { callModel, textOf } from '../llm/call.js';
 import { getLlmSettings, type ClientFactory } from '../llm/settings.js';
 import { ToolError } from '../llm/tools.js';
 import { systemPrompt } from '../store/prompts.js';
-import { checkStage } from './check.js';
+import { checkStage, smallFaces } from './check.js';
 import { blockoutBrief, cameraWords } from './words.js';
+
+/** The size shots of this shape are rendered at unless another is chosen. */
+const renderSize = (shape: string) => SIZE_PRESETS[shape as FrameShape][0]!;
 
 /** The size a blockout is drawn at: the film's shape, in H3's steps of 32. */
 export function drawSize(shape: string, long = 896) {
-  const { width, height } = SIZE_PRESETS[shape as FrameShape][0]!;
+  const { width, height } = renderSize(shape);
   const k = long / Math.max(width, height);
   const step = (n: number) => Math.round((n * k) / 32) * 32;
   return { w: step(width), h: step(height) };
@@ -29,6 +32,7 @@ export function readScene(written: BlockoutScene, seconds: number, shape: string
     camera: cameraWords(st),
     cast: cast(scene).map(({ name, color, hex }) => ({ name, color, hex })),
     notes,
+    tips: smallFaces(st, renderSize(shape)),
     brief: blockoutBrief(st, scene.summary.trim()),
   };
   return { scene, info, st };

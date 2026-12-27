@@ -284,6 +284,11 @@ function Version({
           ))}
         </ul>
       )}
+      {v.tips.map((x) => (
+        <p key={x} className="m-0 text-[13px] text-muted">
+          {x}
+        </p>
+      ))}
       {v.notes.length > 0 && (
         <div className="flex flex-col gap-1">
           <p className="m-0 text-[13px] text-warn">The studio’s checks still find:</p>
