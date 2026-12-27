@@ -262,6 +262,14 @@ describe('storyboards of a shot', () => {
     const again = s.db.select().from(storyboards).get()!.sheet!.sha256;
     expect(await places(s.blobs.pathOf(again), 2, 2)).toEqual(['100', '010', '001', '110']);
 
+    // The Library lists it once, under its shot and project.
+    const shelf = (await inject('GET', '/storyboards')).json();
+    expect(shelf).toHaveLength(1);
+    expect(shelf[0]).toMatchObject({
+      ...{ shot_code: 'S1-C1', shot_title: 'Drain', project_name: 'Film', versions: 1 },
+      ...{ in_use: true, storyboard: { id: b!.id } },
+    });
+
     // The prompt writer reads every panel and sees the merged picture.
     await s.tell([['write_prompt', { shot: 'S1-C1', keep_place: true }]]);
     const asked = s.llm.requests.find((r) => JSON.stringify(r).includes('STORYBOARD. The film'))!;

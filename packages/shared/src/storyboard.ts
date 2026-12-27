@@ -51,6 +51,20 @@ export const ShotStoryboards = z.object({
 });
 export type ShotStoryboards = z.infer<typeof ShotStoryboards>;
 
+/** A shot's storyboards as one card in the Library: the one it follows, else the newest. */
+export const StoryboardSummary = z.object({
+  shot_id: z.string(),
+  shot_code: z.string(),
+  shot_title: z.string(),
+  project_id: z.string(),
+  project_name: z.string(),
+  /** How many the shot has. */
+  versions: z.number().int(),
+  storyboard: Storyboard,
+  in_use: z.boolean(),
+});
+export type StoryboardSummary = z.infer<typeof StoryboardSummary>;
+
 export const PanelNumber = z.coerce.number().int().min(1).max(MAX_PANELS);
 export const RetakePanelBody = z.object({
   /** New words for what it shows; left out, the same ones are drawn again. */

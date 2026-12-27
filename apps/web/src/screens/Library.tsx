@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
-import { AssetKind, type Asset, type CombineTagResult } from '@studio/shared';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import {
+  AssetKind,
+  type Asset,
+  type CombineTagResult,
+  type StoryboardSummary,
+} from '@studio/shared';
 import type { z } from 'zod';
 import { api } from '../api';
 import { useCurrent } from '../state';
@@ -21,8 +26,13 @@ import {
 } from '../components/ui';
 import { Pic } from '../components/Pic';
 import { Spinner } from '../components/Spinner';
+import { BoardCover, boardState } from '../components/Storyboard';
 
 const isAudio = (k: AssetKind) => k === 'voice' || k === 'music';
+
+const TAG_HELP =
+  'Give pictures of one character the same tag, like front, side and face shots, then combine them into one character.';
+const BOARDS_HELP = 'Each shot’s storyboard. Open one to pick or retake its panels and merge them.';
 
 function usedLine(a: Asset) {
   const n = a.used_by.length;
@@ -40,6 +50,22 @@ export function LibraryScreen() {
   const [importTag, setImportTag] = useState('');
   const [tag, setTag] = useState<string | undefined>();
   const [makingMusic, setMakingMusic] = useState(false);
+  const navigate = useNavigate();
+  // In the address, so the way back from a storyboard lands on the list it came from.
+  const onBoards = useSearch({ strict: false }).show === 'storyboards';
+  const showKind = (k: AssetKind | undefined, boards = false) => {
+    setKind(k);
+    if (boards !== onBoards)
+      void navigate({ to: '/library', search: boards ? { show: 'storyboards' } : {} });
+  };
+  const boards = useQuery({
+    queryKey: ['library', 'storyboards'],
+    queryFn: api.allStoryboards,
+    refetchInterval: (q) =>
+      onBoards && q.state.data?.some((s) => s.storyboard.panels.some((p) => !p.picked))
+        ? 5000
+        : false,
+  });
   const tags = useQuery({ queryKey: ['library', 'tags'], queryFn: api.tags });
 
   const project = useQuery({
@@ -102,7 +128,7 @@ export function LibraryScreen() {
       const t = importTag.trim().toLowerCase();
       if (t) {
         setTag(t);
-        setKind(undefined);
+        showKind(undefined);
       }
       refresh();
     },
@@ -171,14 +197,17 @@ export function LibraryScreen() {
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div aria-label="Show" role="group" className="flex flex-wrap gap-2">
-            <Chip on={!kind} onClick={() => setKind(undefined)}>
+            <Chip on={!kind && !onBoards} onClick={() => showKind(undefined)}>
               All <span className="text-muted">{counts()}</span>
             </Chip>
             {AssetKind.options.map((k) => (
-              <Chip key={k} on={kind === k} onClick={() => setKind(k)}>
+              <Chip key={k} on={kind === k && !onBoards} onClick={() => showKind(k)}>
                 {KIND_LABEL[k]} <span className="text-muted">{counts(k)}</span>
               </Chip>
             ))}
+            <Chip on={onBoards} onClick={() => showKind(undefined, true)}>
+              Storyboards <span className="text-muted">{boards.data?.length ?? 0}</span>
+            </Chip>
           </div>
           {project.data && (
             <label className="flex items-center gap-2 text-sm">
@@ -194,11 +223,10 @@ export function LibraryScreen() {
         </div>
 
         <p id="tag-help" className="m-0 -mt-2 text-[13px] text-muted">
-          Give pictures of one character the same tag, like front, side and face shots, then combine
-          them into one character.
+          {onBoards ? BOARDS_HELP : TAG_HELP}
         </p>
 
-        {(tags.data?.length ?? 0) > 0 && (
+        {!onBoards && (tags.data?.length ?? 0) > 0 && (
           <div aria-label="Tags" role="group" className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] text-muted">Tags</span>
             {tags.data!.map((t) => (
@@ -213,7 +241,7 @@ export function LibraryScreen() {
           </div>
         )}
 
-        {tag && tagged.length > 0 && (
+        {!onBoards && tag && tagged.length > 0 && (
           <CombineBar
             key={tag}
             tag={tag}
@@ -242,7 +270,7 @@ export function LibraryScreen() {
             onClose={() => setMakingMusic(false)}
             onQueued={(n) => {
               setMakingMusic(false);
-              setKind('music');
+              showKind('music');
               setNews(
                 `Queued ${n} track${n === 1 ? '' : 's'}. ${n === 1 ? 'It lands' : 'They land'} here when a pod finishes; follow along on Render, Queue.`,
               );
@@ -253,7 +281,19 @@ export function LibraryScreen() {
         {news && <p className="m-0 text-sm">{news}</p>}
         <ErrorText error={bring.error ?? all.error} />
 
-        {all.isPending ? (
+        {onBoards ? (
+          boards.error ? (
+            <ErrorText error={boards.error} />
+          ) : boards.isPending ? (
+            <Spinner label="Loading the storyboards" />
+          ) : (
+            <Storyboards
+              list={boards.data.filter(
+                (s) => !onlyHere || s.project_id === project.data?.project.id,
+              )}
+            />
+          )
+        ) : all.isPending ? (
           <Spinner label="Loading the library" />
         ) : assets.length === 0 ? (
           <p className="m-0 text-muted">
@@ -302,7 +342,7 @@ export function LibraryScreen() {
         )}
       </section>
 
-      {shown && (
+      {shown && !onBoards && (
         <AssetPanel
           key={shown.id}
           kind={shown.kind}
@@ -318,6 +358,43 @@ export function LibraryScreen() {
         />
       )}
     </main>
+  );
+}
+
+/** One card per shot that has a storyboard; its page is where panels are picked and merged. */
+function Storyboards({ list }: { list: StoryboardSummary[] }) {
+  if (!list.length)
+    return (
+      <p className="m-0 text-muted">
+        No storyboards yet. Press Make a storyboard first in a shot’s chat on Direct.
+      </p>
+    );
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
+      {list.map((s) => (
+        <Link
+          key={s.shot_id}
+          to="/library/storyboards/$shotId"
+          params={{ shotId: s.shot_id }}
+          search={{ version: s.storyboard.number }}
+          className="flex flex-col gap-3 rounded-xl border border-transparent p-3 text-left no-underline hover:border-line"
+        >
+          <span className="block aspect-video w-full overflow-hidden rounded-lg bg-surface">
+            <BoardCover b={s.storyboard} alt="" />
+          </span>
+          <span className="text-[15px] text-ink">
+            {s.shot_code}, {s.shot_title}
+            <br />
+            <span className="text-[13px] text-muted">
+              {boardState(s.storyboard, s.in_use)}
+              {s.versions > 1 && `, ${s.versions} versions`}
+              <br />
+              {s.project_name}
+            </span>
+          </span>
+        </Link>
+      ))}
+    </div>
   );
 }
 

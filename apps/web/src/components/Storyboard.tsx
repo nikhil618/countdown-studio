@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import type { Shot, ShotStoryboards, Storyboard, StoryboardPanel } from '@studio/shared';
 import { api } from '../api';
 import { Pic } from './Pic';
@@ -9,7 +10,7 @@ const inWork = (p: StoryboardPanel) =>
   p.takes.some((t) => t.status === 'waiting' || t.status === 'making');
 
 /** A shot's storyboards, looked at again while panels are being drawn. */
-function useStoryboards(shot: Shot) {
+export function useStoryboards(shot: Shot) {
   const qc = useQueryClient();
   const key = ['storyboards', shot.id];
   const query = useQuery({
@@ -24,12 +25,50 @@ function useStoryboards(shot: Shot) {
     onSuccess: (data) => {
       qc.setQueriesData({ queryKey: key }, data);
       void qc.invalidateQueries({ queryKey: ['preflight', shot.id] });
+      void qc.invalidateQueries({ queryKey: ['library', 'storyboards'] });
     },
   });
   return { query, act };
 }
 
-/** One storyboard in a shot's chat: pick or retake each panel, then merge them into one picture. */
+/** How far a storyboard is, in a few words. */
+export function boardState(b: Storyboard, using: boolean): string {
+  const left = b.panels.filter((p) => !p.picked).length;
+  if (left) return `${b.panels.length - left} of ${b.panels.length} panels ready`;
+  if (!b.sheet_url) return 'Ready to merge';
+  if (!b.sheet_current) return 'Changed, merge again';
+  return using ? 'Merged, in use' : 'Merged';
+}
+
+/** The merged picture, or the panels so far in the same places. */
+export function BoardCover({ b, alt }: { b: Storyboard; alt: string }) {
+  if (b.sheet_url && b.sheet_current)
+    return <Pic src={b.sheet_url} alt={alt} className="h-full w-full object-contain" />;
+  return (
+    <span className="grid h-full w-full grid-cols-2 gap-0.5">
+      {b.panels.map((p, i) => {
+        const url = p.takes.find((t) => t.job_id === p.picked)?.url;
+        return url ? (
+          <Pic
+            key={i}
+            src={url}
+            alt=""
+            className="h-full min-h-0 w-full bg-[#262837] object-cover"
+          />
+        ) : (
+          <span
+            key={i}
+            className="flex items-center justify-center bg-[#262837] text-[13px] text-faint"
+          >
+            {i + 1}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/** A storyboard in its shot's chat: how far it is, and the way to its page in the Library. */
 export function StoryboardCard({
   shot,
   id,
@@ -39,13 +78,12 @@ export function StoryboardCard({
   id: string;
   onSend?: (text: string) => void;
 }) {
-  const { query, act } = useStoryboards(shot);
+  const { query } = useStoryboards(shot);
   const all = query.data;
   const b = all?.versions.find((v) => v.id === id);
   if (!b) return query.error ? <ErrorText error={query.error} /> : <Working />;
-  const left = b.panels.filter((p) => !p.picked).length;
   const using = all?.in_use === b.id;
-  const merged = !!b.sheet_url && b.sheet_current;
+  const write = using && b.sheet_current;
   return (
     <section
       aria-label={`Storyboard ${b.number}`}
@@ -55,61 +93,19 @@ export function StoryboardCard({
         <h3 className="m-0 text-sm font-medium">
           {shot.code}, storyboard {b.number}
         </h3>
-        <span className="text-[13px] text-muted">
-          {left
-            ? `${b.panels.length - left} of ${b.panels.length} panels ready`
-            : merged
-              ? using
-                ? 'Merged, in use'
-                : 'Merged'
-              : 'Ready to merge'}
-        </span>
+        <span className="text-[13px] text-muted">{boardState(b, using)}</span>
       </div>
-      {b.shot_changed && (
-        <p className="m-0 text-[13px] text-warn">
-          {shot.code} changed after this was drawn. Make a new storyboard if it no longer fits.
+      <span className="block aspect-video w-full overflow-hidden rounded">
+        <BoardCover b={b} alt={`Storyboard ${b.number}, merged`} />
+      </span>
+      {b.panels.some(inWork) && <Working />}
+      {!write && (
+        <p className="m-0 text-[13px] text-muted">
+          Pick or retake the panels and merge them in the Library.
         </p>
       )}
-      <ol className="m-0 grid list-none grid-cols-2 gap-3 p-0">
-        {b.panels.map((p, i) => (
-          <Panel
-            key={i}
-            p={p}
-            n={i + 1}
-            busy={act.isPending}
-            onPick={(job) => act.mutate(() => api.pickPanel(b.id, i + 1, job))}
-            onRetake={(view) => act.mutate(() => api.retakePanel(b.id, i + 1, view))}
-          />
-        ))}
-      </ol>
-      {merged && (
-        <figure className="m-0 flex flex-col gap-1.5">
-          <Pic
-            src={b.sheet_url!}
-            side={1280}
-            alt={`Storyboard ${b.number}, merged`}
-            className="w-full rounded"
-          />
-          <figcaption className="text-[13px] text-muted">
-            {using
-              ? all.send && !all.send_problem
-                ? 'The prompt writer follows this picture, and it goes to H3 with the render.'
-                : 'The prompt writer follows this picture. It isn’t sent to H3.'
-              : 'Another storyboard is in use, or none.'}
-          </figcaption>
-        </figure>
-      )}
       <div className="flex flex-wrap gap-2">
-        {!merged ? (
-          <button
-            type="button"
-            className={btnPrimary}
-            disabled={!!left || act.isPending}
-            onClick={() => act.mutate(() => api.mergeStoryboard(b.id))}
-          >
-            {b.sheet_url ? 'Merge again' : 'Merge into one storyboard'}
-          </button>
-        ) : using ? (
+        {write && (
           <button
             type="button"
             className={btnPrimary}
@@ -120,23 +116,21 @@ export function StoryboardCard({
           >
             Write the prompt from it
           </button>
-        ) : (
-          <button
-            type="button"
-            className={btnQuiet}
-            disabled={act.isPending}
-            onClick={() => act.mutate(() => api.useStoryboard(shot.id, { storyboard_id: b.id }))}
-          >
-            Use this storyboard
-          </button>
         )}
+        <Link
+          to="/library/storyboards/$shotId"
+          params={{ shotId: shot.id }}
+          search={{ version: b.number }}
+          className={write ? btnQuiet : btnPrimary}
+        >
+          Open in the Library
+        </Link>
       </div>
-      <ErrorText error={act.error} />
     </section>
   );
 }
 
-function Panel({
+export function Panel({
   p,
   n,
   busy,
@@ -156,13 +150,11 @@ function Panel({
   const ready = p.takes.filter((t) => t.status === 'ready');
   const working = inWork(p);
   return (
-    <li
-      aria-label={`Panel ${n}`}
-      className={`flex min-w-0 flex-col gap-1.5 ${edit === null ? '' : 'col-span-2'}`}
-    >
+    <li aria-label={`Panel ${n}`} className="flex min-w-0 flex-col gap-1.5">
       {pick?.url ? (
         <Pic
           src={pick.url}
+          side={1280}
           alt={`Panel ${n}, ${p.caption}`}
           className="aspect-video w-full rounded bg-[#262837] object-contain"
         />
@@ -199,7 +191,7 @@ function Panel({
                 src={t.url!}
                 alt=""
                 data-no-zoom
-                className="block h-8 w-14 rounded-sm object-cover"
+                className="block h-12 w-[84px] rounded-sm object-cover"
               />
             </button>
           ))}
@@ -255,14 +247,24 @@ export function StoryboardInUse({ shot }: { shot: Shot }) {
     >
       <div className="flex items-center justify-between gap-3">
         <h2 className="m-0 text-[15px] font-medium">Storyboard {b.number}</h2>
-        <button
-          type="button"
-          className={btnLink}
-          disabled={act.isPending}
-          onClick={() => set(null)}
-        >
-          Stop using it
-        </button>
+        <span className="flex flex-wrap">
+          <Link
+            to="/library/storyboards/$shotId"
+            params={{ shotId: shot.id }}
+            search={{ version: b.number }}
+            className={btnLink}
+          >
+            Open in the Library
+          </Link>
+          <button
+            type="button"
+            className={btnLink}
+            disabled={act.isPending}
+            onClick={() => set(null)}
+          >
+            Stop using it
+          </button>
+        </span>
       </div>
       <Pic
         src={b.sheet_url}
@@ -288,7 +290,7 @@ export function StoryboardInUse({ shot }: { shot: Shot }) {
       </label>
       {!b.sheet_current && (
         <p className="m-0 text-sm text-warn">
-          A panel changed since these were merged. Merge again in the chat to use it.
+          A panel changed since these were merged. Merge again in the Library to use it.
         </p>
       )}
       {all.send_problem && <p className="m-0 text-sm text-warn">{all.send_problem}</p>}

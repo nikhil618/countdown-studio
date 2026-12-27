@@ -594,7 +594,7 @@ export const TOOLS = [
   tool({
     name: 'make_storyboard',
     description:
-      "Makes a storyboard of the shot before its prompt is written: 4 or 6 moments of its one take, each drawn as its own picture from the shot's Picture refs. Needs plan_shot first. The filmmaker picks or retakes each panel in the chat and merges them into one storyboard. Only when they ask for a storyboard. To change one panel, use retake_panel.",
+      "Makes a storyboard of the shot before its prompt is written: 4 or 6 moments of its one take, each drawn as its own picture from the shot's Picture refs. Needs plan_shot first. The filmmaker picks or retakes each panel in the Library and merges them into one storyboard. Only when they ask for a storyboard. To change one panel, use retake_panel.",
     input: z.object({
       shot: ShotCode,
       panels: PanelCount.optional().describe('4 or 6, only when the filmmaker said how many'),

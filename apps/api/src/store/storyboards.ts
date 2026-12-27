@@ -6,10 +6,11 @@ import {
   type Shot,
   type ShotStoryboards,
   type Storyboard,
+  type StoryboardSummary,
   type UseStoryboardBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { jobs, shots, storyboards, type TakeFile } from '../db/schema.js';
+import { jobs, projects, shots, storyboards, type TakeFile } from '../db/schema.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { waitingReasons } from './jobmeta.js';
 import { joinedSides } from './joins.js';
@@ -192,6 +193,30 @@ export function shotStoryboards(db: Db, shotId: string): ShotStoryboards {
     send: used?.send ?? true,
     send_problem: boardFor(db, shot, slots)?.problem ?? null,
   };
+}
+
+/** Every shot that has a storyboard, the one drawn last first, for the Library. */
+export function allStoryboards(db: Db): StoryboardSummary[] {
+  const rows = db.select().from(storyboards).orderBy(desc(storyboards.createdAt)).all();
+  const names = new Map(
+    db
+      .select({ id: projects.id, name: projects.name })
+      .from(projects)
+      .all()
+      .map((p) => [p.id, p.name]),
+  );
+  return [...new Set(rows.map((r) => r.shotId))].map((shotId) => {
+    const shot = getShot(db, shotId);
+    const mine = storyboardRows(db, shotId);
+    const used = inUse(db, shotId)?.row;
+    return {
+      ...{ shot_id: shotId, shot_code: shot.code, shot_title: shot.title },
+      ...{ project_id: shot.project_id, project_name: names.get(shot.project_id) ?? '' },
+      versions: mine.length,
+      storyboard: toDto(db, used ?? mine[0]!, shot),
+      in_use: !!used,
+    };
+  });
 }
 
 /** Chooses the merged storyboard a shot follows, or none, and whether it goes to H3. */

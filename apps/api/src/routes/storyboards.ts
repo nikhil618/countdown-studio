@@ -5,16 +5,18 @@ import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { parse } from '../lib/http.js';
 import { mergeStoryboard, retakePanel } from '../llm/storyboard.js';
-import { pickPanel, shotStoryboards, useStoryboard } from '../store/storyboards.js';
+import { allStoryboards, pickPanel, shotStoryboards, useStoryboard } from '../store/storyboards.js';
 
 const Id = z.object({ id: z.string() });
 const Panel = Id.extend({ n: PanelNumber });
 
-/** Storyboards of a shot. Every answer is the shot's whole list, so the page shows one state. */
+/** Storyboards of a shot. Every other answer is the shot's whole list, so the page shows one state. */
 export async function storyboardRoutes(
   app: FastifyInstance,
   { db, blobs, kick }: { db: Db; blobs: BlobStore; kick: () => void },
 ) {
+  /** The Library's list, across projects. */
+  app.get('/storyboards', async () => allStoryboards(db));
   app.get('/shots/:id/storyboards', async (req) => shotStoryboards(db, parse(Id, req.params).id));
   /** Chooses the merged storyboard the shot follows, or none, and whether it goes to H3. */
   app.put('/shots/:id/storyboard', async (req) =>
