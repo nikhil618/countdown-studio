@@ -113,15 +113,49 @@ const plain = (s: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 
+/** Who each colored figure of a blockout is, by the tags of the pictures sent with it. */
+function castWords(
+  row: BlockoutRow,
+  pictures: { name: string }[],
+  unsent: (name: string) => string,
+) {
+  const names = pictures.map((r) => plain(r.name));
+  return (row.info?.cast ?? []).flatMap((c) => {
+    const i = names.indexOf(plain(c.name));
+    const who = i >= 0 ? `<Subject ${i + 1}>` : unsent(c.name);
+    return who ? [`the ${c.color} shape is ${who}`] : [];
+  });
+}
+
+/** What a picture model is told of a blockout frame sent as `<Picture tag>` with `refs`. */
+export function layoutWords(row: BlockoutRow, refs: { name: string }[], tag: number) {
+  const who = castWords(row, refs, () => '');
+  return {
+    is: `<Picture ${tag}> is a plain 3D layout of the target image.${who.length ? ` In it, ${who.join(', ')}.` : ''}`,
+    keeps: `<Picture ${tag}> gives the camera's view, the framing, the positions, the sizes and the poses, which are followed exactly. Its plain figures, gray shapes and flat colors become the real people, place and light described here.`,
+  };
+}
+
+/**
+ * The frame of a clip that shows a moment of its shot, like "0 s" or "3 to 5 s" (its middle).
+ * Without a time in it, `share` says how far into the shot it is, from 0 to 1.
+ */
+export function frameAt(row: BlockoutRow, shotSeconds: number, moment: string, share: number) {
+  const times = (moment.match(/\d+(?:\.\d+)?/g) ?? []).slice(0, 2).map(Number);
+  const at = times.length ? times.reduce((a, b) => a + b, 0) / times.length / shotSeconds : share;
+  const frame = Math.round((row.leadS + Math.min(1, at) * row.durationS) * FILM_FPS);
+  return row.frames ? Math.min(row.frames - 1, frame) : frame;
+}
+
 /** A shot's prompt with the lines that tell H3 what the blockout video is for. */
 export function guidePrompt(shot: Shot, { tag, row }: Guide): Record<string, string> | null {
   const p = shot.prompt_sections;
   if (!p) return null;
-  const pictures = shot.refs.filter((r) => r.role === 'picture').map((r) => plain(r.name));
-  const who = (row.info?.cast ?? []).map((c) => {
-    const i = pictures.indexOf(plain(c.name));
-    return `the ${c.color} shape is ${i >= 0 ? `<Subject ${i + 1}>` : c.name}`;
-  });
+  const who = castWords(
+    row,
+    shot.refs.filter((r) => r.role === 'picture'),
+    (name) => name,
+  );
   const is = `<Video ${tag}> is a plain 3D previsualization of this shot, the reference for its camera movement, framing, positions and timing.${who.length ? ` In it, ${who.join(', ')}.` : ''}`;
   const keeps = `<Video ${tag}> (camera movement, framing, positions and timing): attribute_transfer - the camera path, the framing, where everyone is and when they move are followed; the plain figures, gray shapes and flat colors become the real people, place and light described here.`;
   return withReference(p, is, keeps);

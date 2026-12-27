@@ -9,6 +9,7 @@ import {
   ChatHistory,
   ConversationList,
   Job,
+  FILM_FPS,
   Preflight,
   ProjectDetail,
   ShotStoryboards,
@@ -17,10 +18,11 @@ import {
   type Shot,
 } from '@studio/shared';
 import { openDb } from '../src/db/index.js';
-import { jobs, storyboardChats, storyboards } from '../src/db/schema.js';
+import { blockouts, jobs, shots, storyboardChats, storyboards } from '../src/db/schema.js';
 import { BlobStore } from '../src/lib/blobs.js';
 import { panelRequest, sheetLayout } from '../src/llm/storyboard.js';
 import { ffmpegPath } from '../src/render/clipcheck.js';
+import { frameAt, type BlockoutRow } from '../src/store/blockouts.js';
 import { ensureBlob, importAsset } from '../src/store/library.js';
 import { H3_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { fakeLlm, sse } from './fake-llm.js';
@@ -73,10 +75,35 @@ describe('what a panel sends', () => {
   });
 
   it('is also an earlier panel, as the last picture', () => {
-    const { prompt, refs } = panelRequest(shot, 'The bag <Subject 3> hangs.', true);
+    const { prompt, refs } = panelRequest(shot, 'The bag <Subject 3> hangs.', { before: true });
     expect(refs.map((r) => r.name)).toEqual(['Bag']);
     expect(prompt).toContain('<Picture 2> is an earlier frame of the same continuous take.');
     expect(prompt).toContain('<Picture 2> is partially preserved');
+  });
+
+  it('is also a frame of the blockout, before the earlier panel', () => {
+    const cast = [
+      { name: 'Bag', color: 'blue' },
+      { name: 'Kai', color: 'red' },
+    ];
+    const layout = { info: { cast } } as unknown as BlockoutRow;
+    const { prompt } = panelRequest(shot, 'The bag <Subject 3> hangs.', { layout, before: true });
+    expect(prompt).toContain('<Picture 2> is a plain 3D layout of the target image.');
+    expect(prompt).toContain('In it, the blue shape is <Subject 1>.');
+    expect(prompt).not.toContain('Kai');
+    expect(prompt).toContain('<Picture 3> is an earlier frame');
+  });
+
+  it('takes the blockout frame at the panel’s moment', () => {
+    const row = { leadS: 0, durationS: 8, frames: 192 } as BlockoutRow;
+    const at = (moment: string) => frameAt(row, 8, moment, 0.5) / FILM_FPS;
+    expect(at('0 s')).toBe(0);
+    expect(at('2 to 4 s')).toBe(3);
+    expect(at('The end of 8 s')).toBeCloseTo(191 / FILM_FPS);
+    expect(at('Halfway')).toBe(4);
+    // Made for a shot half as long, and opening on a second of the take before.
+    const short = { leadS: 1, durationS: 4, frames: 150 } as BlockoutRow;
+    expect(frameAt(short, 8, '4 s', 0)).toBe(3 * FILM_FPS);
   });
 
   it('is every picture when the words name none', () => {
@@ -451,6 +478,40 @@ describe('storyboards of a shot', () => {
       .find((j) => j.id === two!.id)!;
     expect(left.status).toBe('canceled');
     expect(left.error).toContain('Draw panel 1 first');
+  });
+
+  it('draws each panel over the frame of the blockout that guides the shot', async () => {
+    const s = await studio();
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'blockout-'));
+    const clip = path.join(dir, 'b.mp4');
+    const src = `testsrc=s=320x180:r=${FILM_FPS}:d=4`;
+    await run(ffmpegPath(), ['-v', 'error', '-f', 'lavfi', '-i', src, clip]);
+    const { sha256, bytes } = await s.blobs.put(Readable.from([readFileSync(clip)]));
+    ensureBlob(s.db, { sha256, bytes, mime: 'video/mp4', filename: 'b.mp4' });
+    s.db
+      .insert(blockouts)
+      .values({
+        ...{ id: 'blk_1', shotId: s.shot.id, number: 1, request: '', status: 'ready' },
+        ...{ durationS: 4, frames: 4 * FILM_FPS, frameShape: '16:9', colorSha: sha256 },
+        info: {
+          ...{ summary: '', camera: [], notes: [], brief: '' },
+          cast: [{ name: 'Kai', color: 'red' }] as never,
+        },
+        createdAt: '2026-12-27T00:00:00.000Z',
+      })
+      .run();
+    const guide = { blockout_id: 'blk_1', prompt: '' };
+    s.db.update(shots).set({ guide }).run();
+    await s.say([['plan_panels', { panels: panels(4) }], draw(1), draw(3)]);
+    await settle();
+    const sent = s.db.select().from(jobs).all();
+    expect(sent.map((j) => j.inputs.pictures.map((p) => p.filename))).toEqual([
+      ['Kai', 'Blockout 1, frame 0'],
+      ['Kai', `Blockout 1, frame ${2 * FILM_FPS}`, 'Panel 1'],
+    ]);
+    expect(sent.map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
+    expect(sent[1]!.prompt).toContain('the red shape is <Subject 1>');
+    expect(sent[1]!.prompt).toContain('<Picture 3> is an earlier frame');
   });
 
   it('takes 4 or 6 panels, and starts over without losing the storyboard before', async () => {

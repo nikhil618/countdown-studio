@@ -150,14 +150,14 @@ export async function boardMessage(
 }
 
 /** Runs one tool call and says what came of it, for the model. */
-function runTool(
+async function runTool(
   deps: Deps,
   shot: Shot,
   asked: string,
   tool: string,
   input: unknown,
   show: (e: Pick<Entry, 'board' | 'panel'>) => void,
-): string {
+): Promise<string> {
   const { db } = deps;
   if (tool === 'plan_panels') {
     const b = planStoryboard(db, shot, PlanPanels.parse(input).panels, asked);
@@ -177,7 +177,7 @@ function runTool(
   if (tool === 'draw_panel') {
     const { panel, view } = DrawPanel.parse(input);
     const b = newest();
-    const job_id = drawOnePanel(db, b.id, panel, view);
+    const job_id = await drawOnePanel(db, b.id, panel, view);
     deps.kick();
     show({ panel: { board: b.id, n: panel, job_id } });
     return `Panel ${panel} is being drawn. The filmmaker sees it when it's done.`;

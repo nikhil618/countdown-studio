@@ -13,13 +13,14 @@ import {
   type ShotStoryboards,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
-import { jobs, projects, storyboards } from '../db/schema.js';
+import { jobs, projects, storyboards, type TakeFile } from '../db/schema.js';
 import { attachmentBlock, attachmentStore } from '../lib/attachments.js';
 import { badRequest, conflict, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { smallPicture } from '../lib/smallpicture.js';
 import type { BlobStore } from '../lib/blobs.js';
-import { ffmpeg } from '../render/ffmpeg.js';
+import { ffmpeg, saveFrame } from '../render/ffmpeg.js';
+import { frameAt, guideRow, layoutWords, type BlockoutRow } from '../store/blockouts.js';
 import { filesFor, finishJob, queueImageJob } from '../store/jobs.js';
 import { ensureBlob } from '../store/library.js';
 import { getShot } from '../store/shots.js';
@@ -65,7 +66,7 @@ const KEEPS: Record<string, string> = {
   character:
     'the face, hair, body, clothing and shoes remain, while the pose, the side turned to the camera, the size in the frame and the light change. The plain backdrop is not used',
   scene:
-    'the architecture, materials, wear and light remain, while the view follows the camera described here',
+    'the architecture, materials, wear and light remain, while the view follows the camera described here. Any part of it between the camera and the subjects, like bars, a frame or glass, runs whole and unbroken across the image, in front of them',
   prop: 'the shape, materials, colours and markings remain, while the angle, the size in the frame and the light change. The plain backdrop is not used',
 };
 const KEEPS_OTHER =
@@ -80,8 +81,11 @@ const KEEPS_OTHER =
 export function panelRequest(
   shot: Shot,
   view: string,
-  /** An earlier panel goes with it, as the last picture. */
-  before = false,
+  /**
+   * What goes with it after the refs: a frame of the blockout the shot follows, then an earlier
+   * panel, which is always the last picture.
+   */
+  { layout, before }: { layout?: BlockoutRow; before?: boolean } = {},
 ): { prompt: string; refs: Shot['refs'] } {
   const all = shot.refs.filter((r) => r.role === 'picture');
   const named = all.filter((_, i) => view.includes(`<Subject ${i + 1}>`));
@@ -99,11 +103,19 @@ export function panelRequest(
   const keeps = refs.map(
     (r, i) => `<Subject ${i + 1}> is partially preserved: ${KEEPS[r.kind] ?? KEEPS_OTHER}.`,
   );
+  if (layout) {
+    const words = layoutWords(layout, refs, refs.length + 1);
+    is.push(words.is);
+    keeps.push(words.keeps);
+  }
   if (before) {
-    const n = refs.length + 1;
+    const n = refs.length + (layout ? 2 : 1);
+    const view = layout
+      ? ''
+      : ", and so does the camera's view unless the target image is described from somewhere else";
     is.push(`<Picture ${n}> is an earlier frame of the same continuous take.`);
     keeps.push(
-      `<Picture ${n}> is partially preserved: the place, the sky, the time of day, the weather, the colour and direction of the light, the clothes and the objects remain exactly as they are in it, and so does the camera's view unless the target image is described from somewhere else. Who is in the frame, their poses and what happens are only those described here.`,
+      `<Picture ${n}> is partially preserved: the place, the sky, the time of day, the weather, the colour and direction of the light, the clothes and the objects remain exactly as they are in it${view}. Who is in the frame, their poses and what happens are only those described here.`,
     );
   }
   return {
@@ -114,18 +126,53 @@ export function panelRequest(
 
 const sentenceStart = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
-/** Sends one picture of a panel to the pods, drawn from the panel before it as well. */
-function drawPanel(db: Db, shot: Shot, r: StoryboardRow, number: number, view: string): string {
+type Layout = { row: BlockoutRow; file: TakeFile };
+
+/** The frame of the blockout the shot follows that shows a panel's moment, if it has one. */
+async function panelLayout(
+  db: Db,
+  shot: Shot,
+  r: StoryboardRow,
+  number: number,
+): Promise<Layout | undefined> {
+  const row = guideRow(db, shot.id);
+  const store = attachmentStore();
+  if (row?.status !== 'ready' || !row.colorSha || !store) return undefined;
+  const share = (number - 1) / Math.max(1, r.panels.length - 1);
+  const n = frameAt(row, shot.duration_s, panelOf(r, number).moment, share);
+  const to = path.join(os.tmpdir(), `studio-layout-${randomBytes(6).toString('hex')}.jpg`);
+  try {
+    await saveFrame(store.pathOf(row.colorSha), n, to, LAYOUT_WIDTH);
+    const { sha256, bytes } = await store.put(createReadStream(to));
+    const file = { sha256, filename: `Blockout ${row.number}, frame ${n}`, mime: 'image/jpeg' };
+    ensureBlob(db, { ...file, bytes });
+    return { row, file };
+  } finally {
+    await rm(to, { force: true });
+  }
+}
+const LAYOUT_WIDTH = 1920;
+
+/** Sends one picture of a panel to the pods, drawn from the layout and the panel before it too. */
+function drawPanel(
+  db: Db,
+  shot: Shot,
+  r: StoryboardRow,
+  number: number,
+  view: string,
+  frame?: Layout,
+): string {
   const workflowId = projectDefaults(db, shot.project_id).effective.storyboard;
   if (!workflowId)
     throw badRequest({
       code: 'NO_WORKFLOW',
       message: 'Choose a default storyboard workflow in Settings first.',
     });
-  const alone = panelRequest(shot, view);
-  const slots = loadWorkflow(db, workflowId).mapping.pictures.length;
-  const before = alone.refs.length < slots ? panelBefore(db, r, number) : undefined;
-  const { prompt, refs } = before ? panelRequest(shot, view, true) : alone;
+  const room =
+    loadWorkflow(db, workflowId).mapping.pictures.length - panelRequest(shot, view).refs.length;
+  const layout = room > 0 ? frame : undefined;
+  const before = room > (layout ? 1 : 0) ? panelBefore(db, r, number) : undefined;
+  const { prompt, refs } = panelRequest(shot, view, { layout: layout?.row, before: !!before });
   const file = before && 'file' in before ? [before.file] : [];
   const after = before && 'after' in before ? { after: before.after } : {};
   return queueImageJob(db, {
@@ -133,7 +180,7 @@ function drawPanel(db: Db, shot: Shot, r: StoryboardRow, number: number, view: s
     kind: 'storyboard',
     projectId: shot.project_id,
     prompt,
-    pictures: [...filesFor(db, refs), ...file],
+    pictures: [...filesFor(db, refs), ...(layout ? [layout.file] : []), ...file],
     size: PANEL_SIZE[frameShape(db, shot.project_id)],
     panel: { shot_id: shot.id, number, ...after },
   });
@@ -213,7 +260,15 @@ export function rewordPanel(db: Db, id: string, number: number, to: Partial<Pane
  * Draws one panel, for the first time or again, with new words when given. The newest finished
  * take is used. Returns the job.
  */
-export function drawOnePanel(db: Db, id: string, number: number, view?: string): string {
+export async function drawOnePanel(
+  db: Db,
+  id: string,
+  number: number,
+  view?: string,
+): Promise<string> {
+  const start = storyboardRow(db, id);
+  const layout = await panelLayout(db, getShot(db, start.shotId), start, number);
+  // Read again, as other panels can be drawn meanwhile.
   const r = storyboardRow(db, id);
   const p = panelOf(r, number);
   const shot = getShot(db, r.shotId);
@@ -221,7 +276,7 @@ export function drawOnePanel(db: Db, id: string, number: number, view?: string):
   if (block) throw badRequest({ code: 'NO_STORYBOARD', message: block });
   if (!sameRefs(r, shot)) throw shotChanged(shot.code);
   const words = view?.trim() || p.view;
-  const job = drawPanel(db, shot, r, number, words);
+  const job = drawPanel(db, shot, r, number, words, layout);
   const next = { ...p, view: words, job_ids: [...p.job_ids, job], picked: null };
   savePanels(db, id, r.panels.with(number - 1, next));
   return job;

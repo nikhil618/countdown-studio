@@ -47,7 +47,7 @@ export async function storyboardRoutes(
   /** Draws one panel, for the first time or again. */
   app.post('/storyboards/:id/panels/:n/retake', async (req) => {
     const { id, n } = parse(Panel, req.params);
-    drawOnePanel(db, id, n, parse(RetakePanelBody, req.body ?? {}).view);
+    await drawOnePanel(db, id, n, parse(RetakePanelBody, req.body ?? {}).view);
     kick();
     return shotStoryboards(db, storyboardRow(db, id).shotId);
   });
