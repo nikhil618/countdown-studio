@@ -7,7 +7,6 @@ import type {
   ExportStatus,
   FrameShape,
   ShotStaging,
-  StoryboardSend,
   TakeReason,
 } from '@studio/shared';
 import { sqliteTable, text, integer, real, primaryKey, index } from 'drizzle-orm/sqlite-core';
@@ -64,10 +63,10 @@ export const shots = sqliteTable(
     holdLook: integer('hold_look', { mode: 'boolean' }).notNull().default(false),
     /** The blockout its renders follow, and the prompt it had when that was chosen. */
     guide: text('guide', { mode: 'json' }).$type<{ blockout_id: string; prompt: string } | null>(),
-    /** The merged storyboard its prompt and renders follow, and what of it goes to H3. */
+    /** The merged storyboard its prompt and renders follow, and whether it is sent to H3. */
     storyboard: text('storyboard', { mode: 'json' }).$type<{
       id: string;
-      send: StoryboardSend;
+      send: boolean;
     } | null>(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),

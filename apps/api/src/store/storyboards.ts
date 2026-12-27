@@ -129,7 +129,7 @@ export function inUse(
 /** A shot made from the end of the one before opens on that take, so no storyboard can set it. */
 export const opensOnTake = (db: Db, shot: Shot) => joinedSides(db, shot).after;
 
-export type BoardRef = { file: TakeFile; tag: number; whole: boolean };
+export type BoardRef = { file: TakeFile; tag: number };
 
 /** Why the storyboard in use can't go with a render that has `slots` places for pictures. */
 function sendProblem(db: Db, shot: Shot, slots: number): string | null {
@@ -149,34 +149,25 @@ export function boardFor(
   slots: number,
 ): { ref?: BoardRef; problem?: string } | undefined {
   const b = inUse(db, shot.id);
-  if (!b || b.send === 'none') return undefined;
+  if (!b?.send) return undefined;
   const problem = sendProblem(db, shot, slots);
   if (problem) return { problem };
-  const whole = b.send === 'sheet';
-  const { sha256, filename, mime } = whole
-    ? {
-        sha256: b.sheet.sha256,
-        filename: `storyboard_${b.row.number}.jpg`,
-        mime: 'image/jpeg',
-      }
-    : b.sheet.panels[0]!;
-  const tag = shot.refs.filter((r) => r.role === 'picture').length + 1;
-  return { ref: { file: { sha256, filename, mime }, tag, whole } };
+  const file = {
+    sha256: b.sheet.sha256,
+    filename: `storyboard_${b.row.number}.jpg`,
+    mime: 'image/jpeg',
+  };
+  return { ref: { file, tag: shot.refs.filter((r) => r.role === 'picture').length + 1 } };
 }
 
 /** A prompt with the lines that tell H3 what the storyboard picture is for. */
-export function boardPrompt(
-  p: Record<string, string> | null,
-  { tag, whole }: BoardRef,
-): Record<string, string> | null {
+export function boardPrompt(p: Record<string, string> | null, { tag }: BoardRef) {
   if (!p) return null;
-  const is = whole
-    ? `<Picture ${tag}> is the storyboard of this shot. Its panels, read left to right and top to bottom, are moments of one continuous take in order. The video fills the whole frame with one view at a time.`
-    : `<Picture ${tag}> is the opening frame of this shot.`;
-  const keeps = whole
-    ? `<Picture ${tag}> (appears in [Shot 1]): attribute_transfer - the framing, staging and light of each panel are reached in order by one moving camera; each subject keeps the look of its own reference.`
-    : `<Picture ${tag}> (appears in [Shot 1]): attribute_transfer - [Shot 1] opens on its framing, staging and light, and moves on from there; each subject keeps the look of its own reference.`;
-  return withReference(p, is, keeps);
+  return withReference(
+    p,
+    `<Picture ${tag}> is the storyboard of this shot. Its panels, read left to right and top to bottom, are moments of one continuous take in order. The video opens at once as a normal full-screen shot and shows one full-frame view at a time.`,
+    `<Picture ${tag}> (appears in [Shot 1]): attribute_transfer - the framing, staging and light of each panel are reached in order by one moving camera; each subject keeps the look of its own reference.`,
+  );
 }
 
 /** A prompt with one more reference: what it is, and what is kept of it. */
@@ -198,12 +189,12 @@ export function shotStoryboards(db: Db, shotId: string): ShotStoryboards {
   return {
     versions: storyboardRows(db, shotId).map((r) => toDto(db, r, shot)),
     in_use: used?.row.id ?? null,
-    send: used?.send ?? 'opening',
+    send: used?.send ?? true,
     send_problem: boardFor(db, shot, slots)?.problem ?? null,
   };
 }
 
-/** Chooses the merged storyboard a shot follows, or none, and what of it goes to H3. */
+/** Chooses the merged storyboard a shot follows, or none, and whether it goes to H3. */
 export function useStoryboard(db: Db, shotId: string, b: UseStoryboardBody): ShotStoryboards {
   getShot(db, shotId);
   if (b.storyboard_id) {
@@ -214,7 +205,7 @@ export function useStoryboard(db: Db, shotId: string, b: UseStoryboardBody): Sho
         message: 'Merge the panels of this storyboard first.',
       });
   }
-  const send = b.send ?? inUse(db, shotId)?.send ?? 'opening';
+  const send = b.send ?? inUse(db, shotId)?.send ?? true;
   const storyboard = b.storyboard_id ? { id: b.storyboard_id, send } : null;
   db.update(shots).set({ storyboard }).where(eq(shots.id, shotId)).run();
   return shotStoryboards(db, shotId);

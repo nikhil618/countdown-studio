@@ -1,11 +1,6 @@
 import { createHash } from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
-import {
-  FILM_FPS,
-  type Blockout,
-  type Shot,
-  type ShotBlockouts,
-} from '@studio/shared';
+import { FILM_FPS, type Blockout, type Shot, type ShotBlockouts } from '@studio/shared';
 import { guideTag } from '../comfy/guide.js';
 import { frameCount } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';

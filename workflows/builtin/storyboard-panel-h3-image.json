@@ -115,56 +115,20 @@
     "5": {
       "class_type": "MiniMaxH3ImageConditioning",
       "inputs": {
-        "clip": [
-          "2",
-          0
-        ],
-        "vae": [
-          "3",
-          0
-        ],
-        "prompt": [
-          "4",
-          0
-        ],
+        "clip": ["2", 0],
+        "vae": ["3", 0],
+        "prompt": ["4", 0],
         "width": 2720,
         "height": 1536,
-        "images.image_1": [
-          "21",
-          0
-        ],
-        "images.image_2": [
-          "22",
-          0
-        ],
-        "images.image_3": [
-          "23",
-          0
-        ],
-        "images.image_4": [
-          "24",
-          0
-        ],
-        "images.image_5": [
-          "25",
-          0
-        ],
-        "images.image_6": [
-          "26",
-          0
-        ],
-        "images.image_7": [
-          "27",
-          0
-        ],
-        "images.image_8": [
-          "28",
-          0
-        ],
-        "images.image_9": [
-          "29",
-          0
-        ]
+        "images.image_1": ["21", 0],
+        "images.image_2": ["22", 0],
+        "images.image_3": ["23", 0],
+        "images.image_4": ["24", 0],
+        "images.image_5": ["25", 0],
+        "images.image_6": ["26", 0],
+        "images.image_7": ["27", 0],
+        "images.image_8": ["28", 0],
+        "images.image_9": ["29", 0]
       },
       "_meta": {
         "title": "Look: prompt and 5472x3072 canvas"
@@ -173,10 +137,7 @@
     "6": {
       "class_type": "ConditioningZeroOut",
       "inputs": {
-        "conditioning": [
-          "5",
-          0
-        ]
+        "conditioning": ["5", 0]
       },
       "_meta": {
         "title": "Look: negative (empty, never read at CFG 1)"
@@ -185,22 +146,10 @@
     "7": {
       "class_type": "KSampler",
       "inputs": {
-        "model": [
-          "1",
-          0
-        ],
-        "positive": [
-          "5",
-          0
-        ],
-        "negative": [
-          "6",
-          0
-        ],
-        "latent_image": [
-          "5",
-          1
-        ],
+        "model": ["1", 0],
+        "positive": ["5", 0],
+        "negative": ["6", 0],
+        "latent_image": ["5", 1],
         "seed": 1,
         "steps": 6,
         "cfg": 1.0,
@@ -215,14 +164,8 @@
     "8": {
       "class_type": "VAEDecode",
       "inputs": {
-        "samples": [
-          "7",
-          0
-        ],
-        "vae": [
-          "3",
-          0
-        ]
+        "samples": ["7", 0],
+        "vae": ["3", 0]
       },
       "_meta": {
         "title": "Look: decode"
@@ -231,10 +174,7 @@
     "9": {
       "class_type": "SaveImage",
       "inputs": {
-        "images": [
-          "8",
-          0
-        ],
+        "images": ["8", 0],
         "filename_prefix": "studio/storyboard_panel"
       },
       "_meta": {

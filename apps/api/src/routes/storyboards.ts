@@ -16,7 +16,7 @@ export async function storyboardRoutes(
   { db, blobs, kick }: { db: Db; blobs: BlobStore; kick: () => void },
 ) {
   app.get('/shots/:id/storyboards', async (req) => shotStoryboards(db, parse(Id, req.params).id));
-  /** Chooses the merged storyboard the shot follows, or none, and what of it goes to H3. */
+  /** Chooses the merged storyboard the shot follows, or none, and whether it goes to H3. */
   app.put('/shots/:id/storyboard', async (req) =>
     useStoryboard(db, parse(Id, req.params).id, parse(UseStoryboardBody, req.body)),
   );

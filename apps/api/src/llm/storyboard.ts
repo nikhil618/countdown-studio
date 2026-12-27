@@ -7,10 +7,9 @@ import { Readable } from 'node:stream';
 import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import {
-  MAX_PANELS,
-  MIN_PANELS,
   assetKindWords,
   type FrameShape,
+  type PanelCount,
   type Shot,
   type ShotStoryboards,
 } from '@studio/shared';
@@ -50,6 +49,14 @@ const PANEL_SIZE: Record<FrameShape, { width: number; height: number }> = {
   '9:16': { width: 1536, height: 2720 },
   '1:1': { width: 2048, height: 2048 },
   '2.39:1': { width: 3136, height: 1312 },
+};
+
+/** The film's exact frame shapes, which the panel sizes come within 1% of. */
+const ASPECT: Record<FrameShape, number> = {
+  '16:9': 16 / 9,
+  '9:16': 9 / 16,
+  '1:1': 1,
+  '2.39:1': 2.39,
 };
 
 const Panels = z.object({
@@ -105,7 +112,7 @@ export function storyboardBlock(db: Db, shot: Shot): string | undefined {
 export async function makeStoryboard(
   env: { db: Db; projectId: string; call: Omit<CallContext, 'purpose' | 'promptVersion'> },
   shot: Shot,
-  { panels, notes }: { panels?: number; notes: string },
+  { panels, notes }: { panels?: PanelCount; notes: string },
 ): Promise<StoryboardRow> {
   const { db } = env;
   const sys = systemPrompt(db, 'storyboard', { projectId: env.projectId, shotId: shot.id });
@@ -113,7 +120,7 @@ export async function makeStoryboard(
   delete schema.$schema;
   const last = storyboardRows(db, shot.id)[0];
   const ask = [
-    `Write the storyboard for ${shot.code} in ${panels ?? `${MIN_PANELS} to ${MAX_PANELS}`} panels.`,
+    `Write the storyboard for ${shot.code} in ${panels ?? '4 or 6'} panels.`,
     notes && `The filmmaker asks: ${notes}`,
     notes && last && sameRefs(last, shot)
       ? `The storyboard before this one. Keep what they don't ask to change:\n${last.panels.map((p, i) => `Panel ${i + 1} (${p.moment}), ${p.caption}: ${p.view}`).join('\n')}`
@@ -138,9 +145,10 @@ export async function makeStoryboard(
   } catch {
     throw refused('The storyboard came back in the wrong shape.');
   }
-  written = written.slice(0, panels ?? MAX_PANELS);
-  if (written.length < (panels ?? MIN_PANELS))
-    throw refused(`Only ${written.length} panels came back. Try again.`);
+  const count = panels ?? (written.length >= 6 ? 6 : 4);
+  if (written.length < count) throw refused(`Only ${written.length} panels came back. Try again.`);
+  // Five would leave an empty place: keep the first frame, the last one and those between.
+  written = [...written.slice(0, count - 1), written.at(-1)!];
   // Writing takes a while; the tags count the refs the shot had then.
   const at = getShot(db, shot.id);
   if (at.revision !== shot.revision)
@@ -200,31 +208,39 @@ export function retakePanel(db: Db, id: string, number: number, view?: string): 
   return shotStoryboards(db, r.shotId);
 }
 
-const LONG_SIDE = 1280;
+/** The most H3 video reads of a reference picture, along its short side. */
+const SHEET_SHORT_SIDE = 2048;
 const GAP = 16;
 
-/** Lays pictures out in rows, left to right, as one JPEG. */
-export async function mergePictures(
-  files: string[],
-  shape: FrameShape,
-  to: string,
-): Promise<{ columns: number; rows: number }> {
-  const { width, height } = PANEL_SIZE[shape];
-  const scale = LONG_SIDE / Math.max(width, height);
-  const even = (n: number) => Math.round((n * scale) / 2) * 2;
-  const [w, h] = [even(width), even(height)];
-  const columns = files.length > 4 ? 3 : 2;
-  const rows = Math.ceil(files.length / columns);
+/**
+ * How many panels go in a row, and the size of the merged picture. Six wide panels go two in a
+ * row: three would make it wider than the 2.5 to 1 that H3 takes. Sides are multiples of 32.
+ */
+export function sheetLayout(shape: FrameShape, panels: PanelCount) {
+  const columns = panels === 6 && ASPECT[shape] <= 1 ? 3 : 2;
+  const rows = panels / columns;
+  const ratio = (columns * ASPECT[shape]) / rows;
+  const long = (r: number) => Math.round((SHEET_SHORT_SIDE * r) / 32) * 32;
+  return ratio >= 1
+    ? { columns, rows, width: long(ratio), height: SHEET_SHORT_SIDE }
+    : { columns, rows, width: SHEET_SHORT_SIDE, height: long(1 / ratio) };
+}
+
+/** Shrinks the pictures into one JPEG of H3's size, left to right and top to bottom. */
+export async function mergePictures(files: string[], shape: FrameShape, to: string) {
+  const { columns, rows, width, height } = sheetLayout(shape, files.length as PanelCount);
+  const w = Math.floor((width - GAP * (columns + 1)) / columns);
+  const h = Math.floor((height - GAP * (rows + 1)) / rows);
   const cells = files.map(
     (_, i) =>
-      `[${i}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,format=rgb24[p${i}]`,
+      `[${i}:v]scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${w}:${h},setsar=1,format=rgb24[p${i}]`,
   );
-  const canvas = `color=c=black:s=${columns * (w + GAP) + GAP}x${rows * (h + GAP) + GAP}:d=1:r=1,format=rgb24[b0]`;
   const put = files.map((_, i) => {
     const x = GAP + (i % columns) * (w + GAP);
     const y = GAP + Math.floor(i / columns) * (h + GAP);
     return `[b${i}][p${i}]overlay=${x}:${y}:format=rgb:eof_action=repeat[b${i + 1}]`;
   });
+  const canvas = `color=c=black:s=${width}x${height}:d=1:r=1,format=rgb24[b0]`;
   await ffmpeg(
     [
       ...['-y', ...files.flatMap((f) => ['-i', f])],
@@ -233,7 +249,6 @@ export async function mergePictures(
     ],
     { timeoutMs: 120_000 },
   );
-  return { columns, rows };
 }
 
 /** Merges the picked panels into one picture, which the shot's prompt and renders then follow. */
@@ -254,10 +269,7 @@ export async function mergeStoryboard(
     );
     const { sha256, bytes } = await blobs.put(createReadStream(to));
     ensureBlob(db, { sha256, bytes, mime: 'image/jpeg', filename: `storyboard_${r.number}.jpg` });
-    db.update(storyboards)
-      .set({ sheet: { sha256, panels } })
-      .where(eq(storyboards.id, id))
-      .run();
+    db.update(storyboards).set({ sheet: { sha256, panels } }).where(eq(storyboards.id, id)).run();
   } finally {
     await rm(to, { force: true });
   }
@@ -272,7 +284,8 @@ export async function boardBrief(
   const b = inUse(db, shot.id);
   if (!b || opensOnTake(db, shot)) return undefined;
   const list = b.row.panels.map(
-    (p, i) => `Panel ${i + 1} (${p.moment}), ${p.caption}${sameRefs(b.row, shot) ? `: ${p.view}` : ''}`,
+    (p, i) =>
+      `Panel ${i + 1} (${p.moment}), ${p.caption}${sameRefs(b.row, shot) ? `: ${p.view}` : ''}`,
   );
   const text = `STORYBOARD. The filmmaker approved a storyboard of this shot. The attached picture shows its ${list.length} panels, read left to right and top to bottom.
 

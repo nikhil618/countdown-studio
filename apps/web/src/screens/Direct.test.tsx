@@ -385,6 +385,35 @@ describe('Direct screen', () => {
   const withPrompt = (action: string) =>
     ({ ...detail, shots: [{ ...shot, prompt_sections: { action } }] }) as unknown as typeof detail;
 
+  it('offers a storyboard first or the prompt directly, once the shot has pictures', async () => {
+    const kai = {
+      asset_id: 'ast_k',
+      kind: 'character',
+      name: 'Kai',
+      role: 'picture',
+      url: '/x',
+      version: 1,
+    };
+    const ready = (more = {}) =>
+      ({ ...detail, shots: [{ ...shot, refs: [kai], ...more }] }) as unknown as typeof detail;
+    mount(history, undefined, ready());
+    fireEvent.click(await screen.findByRole('button', { name: 'Make a storyboard first' }));
+    await waitFor(() =>
+      expect(body().text).toBe('Make a storyboard for S1-C1 before writing its prompt.'),
+    );
+
+    cleanup();
+    mount(history, undefined, ready());
+    fireEvent.click(await screen.findByRole('button', { name: 'Write the prompt directly' }));
+    await waitFor(() => expect(body().text).toBe('Write the prompt for S1-C1'));
+
+    // One that carries on from the shot before opens on that take.
+    cleanup();
+    mount(history, undefined, ready({ join: { ...(two.shots[1]!.join! as object) } }));
+    expect(await screen.findByRole('button', { name: 'Write the prompt for S1-C1' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Make a storyboard first' })).toBeNull();
+  });
+
   it('asks for a prompt before it offers to render', async () => {
     const calls = mount(talk([refs]));
     fireEvent.click(await screen.findByRole('button', { name: 'Write the prompt' }));

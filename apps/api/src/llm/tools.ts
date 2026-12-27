@@ -13,7 +13,7 @@ import {
   type GuideCheck,
   type Shot,
   MAX_PANELS,
-  MIN_PANELS,
+  PanelCount,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { HttpError } from '../lib/http.js';
@@ -594,16 +594,10 @@ export const TOOLS = [
   tool({
     name: 'make_storyboard',
     description:
-      "Makes a storyboard of the shot before its prompt is written: 4 to 6 moments of its one take, each drawn as its own picture from the shot's Picture refs. Needs plan_shot first. The filmmaker picks or retakes each panel in the chat and merges them into one storyboard. Only when they ask for a storyboard. To change one panel, use retake_panel.",
+      "Makes a storyboard of the shot before its prompt is written: 4 or 6 moments of its one take, each drawn as its own picture from the shot's Picture refs. Needs plan_shot first. The filmmaker picks or retakes each panel in the chat and merges them into one storyboard. Only when they ask for a storyboard. To change one panel, use retake_panel.",
     input: z.object({
       shot: ShotCode,
-      panels: z
-        .number()
-        .int()
-        .min(MIN_PANELS)
-        .max(MAX_PANELS)
-        .optional()
-        .describe('How many, only when the filmmaker said so'),
+      panels: PanelCount.optional().describe('4 or 6, only when the filmmaker said how many'),
       notes: z
         .string()
         .max(600)
@@ -802,7 +796,10 @@ const TOOL_PARAMS: Anthropic.Beta.Messages.BetaTool[] = TOOLS.map((t) => {
 });
 
 /** Whole film has the story and the storyboard in its instructions already. */
-const NOT_IN = { film: ['read_story', 'make_storyboard', 'retake_panel'], shot: ['get_storyboard'] };
+const NOT_IN = {
+  film: ['read_story', 'make_storyboard', 'retake_panel'],
+  shot: ['get_storyboard'],
+};
 const allowed = (name: string, oneShot: boolean) =>
   !NOT_IN[oneShot ? 'shot' : 'film'].includes(name);
 

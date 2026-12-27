@@ -5,8 +5,10 @@ import { BuildPicture } from './llm.js';
  * A shot's storyboard: a few moments of its one take, each drawn on its own from the shot's
  * Picture refs. Every panel can be made again; the picks are merged into one picture.
  */
-export const MIN_PANELS = 4;
 export const MAX_PANELS = 6;
+/** Counts that fill the merged picture with no empty place. */
+export const PanelCount = z.union([z.literal(4), z.literal(6)]);
+export type PanelCount = z.infer<typeof PanelCount>;
 
 export const StoryboardPanel = z.object({
   /** When in the shot it is, like "0 to 2 s". */
@@ -37,16 +39,13 @@ export const Storyboard = z.object({
 });
 export type Storyboard = z.infer<typeof Storyboard>;
 
-/** What a render sends H3 beside the shot's own refs. */
-export const StoryboardSend = z.enum(['opening', 'sheet', 'none']);
-export type StoryboardSend = z.infer<typeof StoryboardSend>;
-
 export const ShotStoryboards = z.object({
   /** Newest first. */
   versions: z.array(Storyboard),
   /** The merged storyboard the prompt writer and the renders follow. */
   in_use: z.string().nullable(),
-  send: StoryboardSend,
+  /** Its merged picture goes to H3 with each render, beside the shot's own refs. */
+  send: z.boolean(),
   /** Why the one in use can't go with a render. */
   send_problem: z.string().nullable(),
 });
@@ -60,6 +59,6 @@ export const RetakePanelBody = z.object({
 export const PickPanelBody = z.object({ job_id: z.string() });
 export const UseStoryboardBody = z.object({
   storyboard_id: z.string().nullable(),
-  send: StoryboardSend.optional(),
+  send: z.boolean().optional(),
 });
 export type UseStoryboardBody = z.infer<typeof UseStoryboardBody>;

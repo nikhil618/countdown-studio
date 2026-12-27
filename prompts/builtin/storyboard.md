@@ -8,6 +8,8 @@ Look of the film: {{project.direction}}
 The references. Each tag always means the same picture:
 {{shot.pictures}}
 
+Use 4 panels for a simple shot and 6 when more happens, unless you are told how many.
+
 The shot is one continuous take with no cuts. The panels are moments of that take in order: panel 1 is the very first frame, the last panel is the final frame, and the ones between are the beats where the action or the camera changes most. One camera has to be able to move from each panel to the next in the time between them, so never jump to an unrelated angle or change place.
 
 For each panel write:

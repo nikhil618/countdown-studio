@@ -495,12 +495,17 @@ describe('MiniMax H3 Image built-ins', () => {
 
   it("use the model's own sampling settings and recommended 16 MP sizes", () => {
     const sizes = ['4096x4096', '3552x4736', '5472x3072', '6272x2688'];
-    expect(files).toHaveLength(6);
+    // Storyboard panels are drawn at the 4 MP the model is tuned for, to retake them quickly.
+    const panel = files.filter((f) => f.startsWith('storyboard-'));
+    expect(files).toHaveLength(7);
     for (const f of files) {
       const nodes = Object.values(asGraph(load(f).graph));
       const canvases = nodes.filter((n) => n.class_type === 'MiniMaxH3ImageConditioning');
       expect(canvases.length, f).toBeGreaterThan(0);
-      for (const n of canvases) expect(sizes, f).toContain(`${n.inputs.width}x${n.inputs.height}`);
+      for (const n of canvases)
+        expect(panel.includes(f) ? ['2720x1536'] : sizes, f).toContain(
+          `${n.inputs.width}x${n.inputs.height}`,
+        );
       for (const n of nodes.filter((x) => x.class_type === 'KSampler'))
         expect(n.inputs, f).toMatchObject({
           steps: 6,

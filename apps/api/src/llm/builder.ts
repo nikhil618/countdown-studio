@@ -24,7 +24,7 @@ import { newId } from '../lib/ids.js';
 import { finishJob, queueImageJob } from '../store/jobs.js';
 import { waitingReasons } from '../store/jobmeta.js';
 import { jobPicture, pickOutput } from '../store/pictures.js';
-import { addVersion, fileUrl, getAsset, importAsset, patchAsset } from '../store/library.js';
+import { addVersion, getAsset, importAsset, patchAsset } from '../store/library.js';
 import { systemPrompt } from '../store/prompts.js';
 import { globalDefaults, loadWorkflow, projectDefaults } from '../store/workflows.js';
 import { callModel, describeLlmError, textOf } from './call.js';
