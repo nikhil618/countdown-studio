@@ -105,7 +105,7 @@
       "class_type": "StringConcatenate",
       "inputs": {
         "string_a": "A frame of a film.",
-        "string_b": "The target image is one single frame of a film that fills the whole picture area, clean and unmarked. Each subject is partially preserved: its face, body, hair, clothing, shape, materials and colours remain as in its own reference picture, while its pose, size in the frame, the camera angle, the framing and the background are the ones described above. A place keeps its architecture, materials and state of wear, seen from the camera position described. Every subject in the frame shares the same light, perspective and medium.",
+        "string_b": "One undivided photograph-like frame fills the whole picture area, clean and unmarked. Everything in it is seen from the one camera described above, in its perspective, and shares the same light and medium. Anything in front of something else covers it, and what is far from the camera is smaller.",
         "delimiter": "\n\n"
       },
       "_meta": {
