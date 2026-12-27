@@ -318,6 +318,7 @@ async function runTurn(
           label: r.label,
           ok: r.ok,
           ...(r.needs && { needs: r.needs }),
+          ...(r.storyboard_id && { storyboard_id: r.storyboard_id }),
         };
         emit({ type: 'step', step });
         done.push({ id: b.id, ...step });
@@ -461,6 +462,7 @@ export function chatHistory(db: Db, projectId: string, chat: ChatId): ChatHistor
             label: l?.label ?? `Tried ${stepLabel(b)}`,
             ok: l?.ok ?? false,
             ...(l?.needs && { needs: l.needs }),
+            ...(l?.storyboard_id && { storyboard_id: l.storyboard_id }),
           });
         }
       }

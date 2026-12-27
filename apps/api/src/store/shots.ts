@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, or } from 'drizzle-orm';
 import type {
   AssetKind,
   CreateShotsBody,
@@ -31,6 +31,7 @@ import { deleteConversation, directorKey } from './conversations.js';
 import { shotJoins } from './joins.js';
 import { fileUrl } from './library.js';
 import { touch } from './projects.js';
+import { storyboardJobIds } from './storyboards.js';
 
 type ShotRow = typeof shots.$inferSelect;
 
@@ -384,10 +385,12 @@ export function deleteShot(db: Db, id: string, expectedRevision: number) {
       message: 'The Director is still answering. Stop it or wait, then delete.',
     });
   }
+  const drawn = storyboardJobIds(db, id);
+  const mine = or(eq(jobs.shotId, id), inArray(jobs.id, drawn));
   const onPod = db
     .select({ id: jobs.id })
     .from(jobs)
-    .where(and(eq(jobs.shotId, id), inArray(jobs.status, ON_POD_STATUSES)))
+    .where(and(mine, inArray(jobs.status, ON_POD_STATUSES)))
     .all();
   if (onPod.length) {
     throw conflict({
@@ -400,7 +403,7 @@ export function deleteShot(db: Db, id: string, expectedRevision: number) {
   db.transaction((tx) => {
     // Its chat takes its suggestions, star and debug rows along.
     deleteConversation(tx as unknown as Db, key);
-    tx.delete(jobs).where(eq(jobs.shotId, id)).run();
+    tx.delete(jobs).where(mine).run();
     tx.delete(problems).where(eq(problems.shotId, id)).run();
     tx.delete(shots).where(eq(shots.id, id)).run();
     writeOrder(tx as unknown as Db, orderedIds(tx as unknown as Db, r.projectId));

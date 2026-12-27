@@ -102,6 +102,7 @@ export type PatchPodBody = z.input<typeof PatchPodBody>;
  * reference sheets H3 needs (a full-body turnaround, a 3-angle head close-up sheet, an
  * extreme close-up of the face and a full sheet with every side and the face), one job per view: each job runs only that view's pass. `scene_views` and `prop_views` make one view per
  * run from the accepted picture, so the views keep its look.
+ * `storyboard` draws one panel of a shot's storyboard from the shot's Picture refs.
  * `music` makes a music track from a style description and optional lyrics.
  */
 export const WorkflowPurpose = z.enum([
@@ -112,6 +113,7 @@ export const WorkflowPurpose = z.enum([
   'scene_views',
   'prop',
   'prop_views',
+  'storyboard',
   'music',
 ]);
 export type WorkflowPurpose = z.infer<typeof WorkflowPurpose>;
@@ -281,7 +283,7 @@ export const SetWorkflowDefaultBody = z.object({
 
 // ---------- Jobs ----------
 
-export const JobKind = z.enum(['shot_video', 'test', 'asset_look', 'asset_view', 'music']);
+export const JobKind = z.enum(['shot_video', 'test', 'asset_look', 'asset_view', 'storyboard', 'music']);
 export const JobStatus = z.enum([
   /** In a batch that hasn't been sent yet. */
   'staged',

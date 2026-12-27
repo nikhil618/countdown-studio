@@ -19,6 +19,7 @@ import { getProject } from './projects.js';
 import { getShot } from './shots.js';
 import { projectPlaces } from './places.js';
 import { guideShot } from './promptguide.js';
+import { describeStoryboard } from './storyboards.js';
 
 type VarDef = { about: string };
 
@@ -39,6 +40,7 @@ export const VARIABLES: Record<string, VarDef> = {
   'shot.description': { about: 'What happens in the shot' },
   'shot.staging': { about: 'Where its action and camera are, if the Director set that' },
   'shot.prompt': { about: 'Its H3 prompt, if it has one' },
+  'shot.storyboard': { about: 'Its storyboard, panel by panel, and whether it is merged' },
   'shot.before': { about: 'The shot before it: code, title and what happens' },
   'shot.after': { about: 'The shot after it: code, title and what happens' },
   'shot.pictures': {
@@ -96,8 +98,22 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'shot.pictures',
       'shot.voices',
       'shot.prompt',
+      'shot.storyboard',
       'shot.before',
       'shot.after',
+    ],
+  },
+  storyboard: {
+    name: 'Storyboard writer',
+    when: 'Storyboard in a shot’s chat. Plans the panels, which are then drawn one by one.',
+    vars: [
+      'project.name',
+      'project.direction',
+      'project.frame_shape',
+      'shot.id',
+      'shot.seconds',
+      'shot.description',
+      'shot.pictures',
     ],
   },
   shot_prompt: {
@@ -452,6 +468,7 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
         )
         .join('\n') || '(none)';
     v['shot.prompt'] = joinPromptSections(s.prompt_sections) || '(not written)';
+    v['shot.storyboard'] = describeStoryboard(db, s.id);
     v['shot.voices'] = g.voices.map((r, i) => `<Audio ${i + 1}> ${r.name}`).join('\n') || '(none)';
     v['shot.references'] = studioSections(g).subjects || '(no references)';
     v['shot.retention'] = retentionFor(g) || '(no references)';

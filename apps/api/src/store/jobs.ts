@@ -54,6 +54,7 @@ import {
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { guideFor, guidePrompt, guidePromptStale } from './blockouts.js';
+import { boardFor, boardPrompt } from './storyboards.js';
 import { shotCodes } from './codes.js';
 import {
   buildRefs,
@@ -80,6 +81,9 @@ import { globalDefaults, loadWorkflow, projectDefaults, type LoadedWorkflow } fr
 export type JobRow = typeof jobs.$inferSelect;
 type FileRef = { sha256: string; filename: string; mime: string };
 
+/** The shot a job is for: the one it renders, or whose storyboard it draws. */
+const shotOf = (r: JobRow) => r.shotId ?? r.inputs.panel?.shot_id;
+
 export function jobDtos(db: Db, rows: JobRow[]): Job[] {
   if (rows.length === 0) return [];
   const wf = db
@@ -93,7 +97,7 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
     ...new Set(rows.map((r) => r.projectId).filter((x): x is string => !!x)),
   ]);
   const titles = shotTitles(db, [
-    ...new Set(rows.map((r) => r.shotId).filter((x): x is string => !!x)),
+    ...new Set(rows.map((r) => shotOf(r)).filter((x): x is string => !!x)),
   ]);
   const refs = rows.some((r) => r.kind === 'asset_look' || r.kind === 'asset_view')
     ? buildRefs(db)
@@ -141,8 +145,8 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       batch_id: r.batchId ?? null,
       label: jobLabel(r, {
         ref: refs.get(r.id),
-        code: (r.shotId && codes.get(r.shotId)) || null,
-        title: (r.shotId && titles.get(r.shotId)) || undefined,
+        code: codes.get(shotOf(r) ?? '') ?? null,
+        title: titles.get(shotOf(r) ?? ''),
         workflow: w?.name,
       }),
       type: jobType(r, refs.get(r.id)),
@@ -268,11 +272,13 @@ export type ShotPlan = {
   /** Takes it is joined to that are still being rendered. */
   wait?: JobRow['inputs']['wait'];
   guide?: FileRef;
+  /** Why the shot's storyboard isn't sent along. */
+  boardProblem?: string;
   fast: boolean;
   projectId: string;
 };
 
-function filesFor(db: Db, refs: { url: string; name: string }[]): FileRef[] {
+export function filesFor(db: Db, refs: { url: string; name: string }[]): FileRef[] {
   if (refs.length === 0) return [];
   const shas = refs.map((r) => r.url.split('/').pop()!);
   const rows = db.select().from(blobs).where(inArray(blobs.sha256, shas)).all();
@@ -349,9 +355,13 @@ export function planShot(
       });
   }
   const guide = guideFor(db, shot, workflow, frames);
-  const prompt = guide
-    ? promptText(guidePrompt(shot, guide), shot.description) || written
-    : written;
+  const slots = workflow.mapping.pictures.length;
+  const board = boardFor(db, shot, slots);
+  const told = board?.ref
+    ? { ...shot, prompt_sections: boardPrompt(shot.prompt_sections, board.ref) }
+    : shot;
+  const sections = guide ? guidePrompt(told, guide) : told.prompt_sections;
+  const prompt = promptText(sections, shot.description) || written;
   return {
     workflow,
     projectId: project.id,
@@ -362,10 +372,13 @@ export function planShot(
       frames,
       seed: b.seed ?? newSeed(),
     },
-    pictures: filesFor(
-      db,
-      shot.refs.filter((r) => r.role === 'picture'),
-    ).slice(0, workflow.mapping.pictures.length),
+    pictures: [
+      ...filesFor(
+        db,
+        shot.refs.filter((r) => r.role === 'picture'),
+      ).slice(0, slots),
+      ...(board?.ref ? [board.ref.file] : []),
+    ],
     audios: filesFor(
       db,
       shot.refs.filter((r) => r.role === 'voice'),
@@ -374,6 +387,7 @@ export function planShot(
     ...(held?.wait && { wait: held.wait }),
     fast: b.fast ?? getSystemSettings(db).fast_shots,
     ...(guide && { guide: guide.file }),
+    ...(board?.problem && { boardProblem: board.problem }),
   };
 }
 
@@ -604,6 +618,8 @@ export function preflight(
       message:
         'This prompt was written before the blockout, so its camera and staging may say something else. Write it again, or edit and save it.',
     });
+  if (plan?.boardProblem)
+    warnings.push({ code: 'STORYBOARD_NOT_SENT', message: plan.boardProblem });
   if (plan) {
     const { width, height } = plan.values;
     if (!fitsH3({ width, height }))
@@ -918,7 +934,7 @@ export function queueImageJob(
   db: Db,
   o: {
     workflowId: string;
-    kind: 'asset_look' | 'asset_view';
+    kind: 'asset_look' | 'asset_view' | 'storyboard';
     projectId: string | null;
     prompt: string;
     pictures: FileRef[];
@@ -927,6 +943,8 @@ export function queueImageJob(
     status?: 'queued' | 'held';
     /** Make only these named outputs (one view of a character sheet). */
     only?: string[];
+    /** The storyboard panel it draws. */
+    panel?: { shot_id: string; number: number };
   },
 ): string {
   const w = loadWorkflow(db, o.workflowId);
@@ -952,6 +970,7 @@ export function queueImageJob(
         pictures: o.pictures.slice(0, w.mapping.pictures.length),
         audios: [],
         ...(o.only && { only: o.only }),
+        ...(o.panel && { panel: o.panel }),
       },
       outputs: [],
       createdAt: now(),

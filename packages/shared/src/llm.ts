@@ -94,6 +94,7 @@ export const LlmTestResult = z.object({ ok: z.boolean(), message: z.string(), mo
 export const PromptPurpose = z.enum([
   'director',
   'director_shot',
+  'storyboard',
   'shot_prompt',
   'asset_character',
   'asset_scene',
@@ -228,6 +229,8 @@ export const ChatStep = z.object({
   ok: z.boolean(),
   /** Set by request_assets: what to build before the shot can go on. */
   needs: z.array(AssetNeed).optional(),
+  /** Set by make_storyboard: the storyboard to show under the reply. */
+  storyboard_id: z.string().optional(),
 });
 export type ChatStep = z.infer<typeof ChatStep>;
 

@@ -446,4 +446,19 @@ export const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX blockouts_shot ON blockouts(shot_id, number);
   ALTER TABLE shots ADD COLUMN guide TEXT;
   `,
+  // Storyboards: moments of a shot drawn one by one, and the one its prompt and renders follow.
+  `
+  CREATE TABLE storyboards (
+    id TEXT PRIMARY KEY,
+    shot_id TEXT NOT NULL REFERENCES shots(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL,
+    request TEXT NOT NULL,
+    panels TEXT NOT NULL,
+    sheet TEXT,
+    drawn_for TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX storyboards_shot ON storyboards(shot_id, number);
+  ALTER TABLE shots ADD COLUMN storyboard TEXT;
+  `,
 ];

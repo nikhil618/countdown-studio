@@ -151,6 +151,9 @@ const KIND_WORD: Record<string, string> = {
   layout: 'the layout',
 };
 
+/** "the character", "the place": how a prompt introduces a reference. */
+export const assetKindWords = (kind: string) => KIND_WORD[kind] ?? 'the reference';
+
 const sentence = (s: string) => {
   const t = s.trim().replace(/\s+/g, ' ');
   return /[.!?]$/.test(t) ? t : `${t}.`;

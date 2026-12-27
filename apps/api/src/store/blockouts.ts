@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
 import {
   FILM_FPS,
-  isOldLayout,
   type Blockout,
   type Shot,
   type ShotBlockouts,
@@ -15,6 +14,7 @@ import { badRequest, notFound } from '../lib/http.js';
 import { heldSeconds } from './joins.js';
 import { fileUrl } from './library.js';
 import { getShot } from './shots.js';
+import { withReference } from './storyboards.js';
 import { loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
 
 export type BlockoutRow = typeof blockouts.$inferSelect;
@@ -128,13 +128,7 @@ export function guidePrompt(shot: Shot, { tag, row }: Guide): Record<string, str
   });
   const is = `<Video ${tag}> is a plain 3D previsualization of this shot, the reference for its camera movement, framing, positions and timing.${who.length ? ` In it, ${who.join(', ')}.` : ''}`;
   const keeps = `<Video ${tag}> (camera movement, framing, positions and timing): attribute_transfer - the camera path, the framing, where everyone is and when they move are followed; the plain figures, gray shapes and flat colors become the real people, place and light described here.`;
-  // The older layouts have no fields for it, so it goes first, in words.
-  if (isOldLayout(p)) {
-    const [first, ...rest] = Object.entries(p).filter(([, v]) => v.trim());
-    return first ? { ...p, [first[0]]: `${is} ${first[1]}`, ...Object.fromEntries(rest) } : p;
-  }
-  const add = (k: string, line: string) => [p[k]?.trim(), line].filter(Boolean).join('\n');
-  return { ...p, subjects: add('subjects', is), retention: add('retention', keeps) };
+  return withReference(p, is, keeps);
 }
 
 /** Marks a prompt, leaving out the lines the studio keeps up to date itself. */
