@@ -19,7 +19,7 @@ import {
 import { openDb } from '../src/db/index.js';
 import { jobs, storyboardChats, storyboards } from '../src/db/schema.js';
 import { BlobStore } from '../src/lib/blobs.js';
-import { sheetLayout } from '../src/llm/storyboard.js';
+import { panelRequest, sheetLayout } from '../src/llm/storyboard.js';
 import { ffmpegPath } from '../src/render/clipcheck.js';
 import { ensureBlob, importAsset } from '../src/store/library.js';
 import { H3_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
@@ -47,6 +47,33 @@ describe('the merged size', () => {
         expect(s.width / s.height).toBeGreaterThanOrEqual(0.4);
         expect(s.width / s.height).toBeLessThanOrEqual(2.5);
       }
+  });
+});
+
+describe('what a panel sends', () => {
+  const ref = (name: string, kind: string, role = 'picture') => ({ name, kind, role });
+  const shot = {
+    refs: [
+      ref('Grate', 'scene'),
+      ref('Kai', 'character'),
+      ref('Kai’s voice', 'voice', 'voice'),
+      ref('Bag', 'prop'),
+    ],
+  } as unknown as Shot;
+  const names = (view: string) => panelRequest(shot, view).refs.map((r) => r.name);
+
+  it('is only the pictures its words name, counted from 1', () => {
+    expect(names('Rain falls past <Subject 1>.')).toEqual(['Grate']);
+    const { prompt, refs } = panelRequest(shot, 'The bag <Subject 3> hangs above <Subject 1>.');
+    expect(refs.map((r) => r.name)).toEqual(['Grate', 'Bag']);
+    expect(prompt).toContain('The prop Bag in <Picture 2> is <Subject 2>.');
+    expect(prompt).toContain('The bag <Subject 2> hangs above <Subject 1>.');
+    expect(prompt).not.toContain('Kai');
+    expect(prompt).not.toContain('<Subject 3>');
+  });
+
+  it('is every picture when the words name none', () => {
+    expect(names('Closer on the bag.')).toEqual(['Grate', 'Kai', 'Bag']);
   });
 });
 
@@ -284,7 +311,8 @@ describe('storyboards of a shot', () => {
     pod!.prompts.forEach((p, i) => {
       const words = JSON.stringify(p.graph);
       expect(words).toContain(`VIEW-${i + 1}`);
-      expect(words).toContain('<Subject 1> is');
+      expect(words).toContain('The character Kai in <Picture 1> is <Subject 1>.');
+      expect(words).toContain('<Subject 1> is partially preserved');
       expect(words.match(/VIEW-/g)).toHaveLength(1);
       expect(p.graph['5']!.inputs).toMatchObject({ width: 2720, height: 1536 });
     });

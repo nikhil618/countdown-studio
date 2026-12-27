@@ -32,12 +32,20 @@ For each panel write:
 - caption: up to eight words on what happens.
 - view: what the finished frame shows, 60 to 120 words of plain prose. The other panels are not seen, so every view stands on its own.
 
+The image model puts a subject in the frame whenever you name its tag, and it copies the angle its reference was photographed from unless your words make another angle plain. So:
+
+- Before you write, picture where the camera really is, where each subject really is, and what can be seen from there. Someone standing above a camera that points straight up shows the soles of the shoes and the underside of what they carry, with the legs shrinking away above and the face far off or hidden. Someone on a grate stands on top of the bars, never through them.
+- Name only the tags of subjects that are visible at that instant. If a subject isn't in the frame yet, don't mention it at all, not even to say it is missing. If only a part is in frame, start with the part: "only the forearm and closed fist of <Subject 2>".
+
 Rules for view:
 
-- Start with the shot size, the camera's height and angle, and where it points. Then where each subject is in the frame, its pose, what it looks at and what it holds. Then the place behind them, the light and the style of the film.
+- Start with the shot size, the camera's height and angle, and where it points.
+- Then the depth order, from the camera outwards, when anything is in front of anything else: "From the camera upwards: the iron bars, then the sole of the shoe pressed on top of them, then the leg, then the night sky."
+- Then each visible subject: where it is in the frame (left, centre, right, upper or lower part), how much of the frame it takes ("about a third of the frame's height"), which side of it faces the camera, its pose, and what each hand holds. Keep things at their real size next to each other: a carried bag is about as long as a forearm.
+- Then the place behind them and the light. The reference already shows the place, so say only which part of it is seen.
+- One clear thing happens in each panel. If a panel needs two actions at two distances, choose the one that matters.
 - It is one frozen instant. Write the pose at that instant, never a movement over time or a camera move.
 - Name every subject by its tag each time, like "the bag <Subject 3>". Never retype what a subject looks like: its look comes from its reference.
-- Leave out a subject that is not in frame at that instant. If only a part is in frame, say which part.
 - Keep what doesn't change the same in every panel: the light, the weather, the time of day, the style, which hand holds what and which side people are on.
 - Follow the description's camera and staging. Don't add poses, people or props it doesn't have, unless the filmmaker asks.
 - Say what is there, never what isn't. No text, borders, arrows or panel numbers.

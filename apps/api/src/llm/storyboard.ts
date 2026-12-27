@@ -22,7 +22,6 @@ import type { BlobStore } from '../lib/blobs.js';
 import { ffmpeg } from '../render/ffmpeg.js';
 import { filesFor, finishJob, queueImageJob } from '../store/jobs.js';
 import { ensureBlob } from '../store/library.js';
-import { guideShot } from '../store/promptguide.js';
 import { getShot } from '../store/shots.js';
 import {
   drawnFor,
@@ -60,14 +59,47 @@ const frameShape = (db: Db, projectId: string) =>
   db.select({ f: projects.frameShape }).from(projects).where(eq(projects.id, projectId)).get()!
     .f as FrameShape;
 
-/** The prompt for one panel: who is in which picture, then what the frame shows. */
-export function panelPrompt(db: Db, shot: Shot, view: string): string {
-  const who = guideShot(db, shot).pictures.map((p, i) => {
-    const words = p.exact_words.trim().replace(/[.\s]+$/, '');
-    return `<Subject ${i + 1}> is ${assetKindWords(p.kind)} ${p.name} in <Picture ${i + 1}>${words ? `: ${words}` : ''}.`;
+/** What a panel keeps of a reference and what it changes. The picture shows the look itself. */
+const KEEPS: Record<string, string> = {
+  character:
+    'the face, hair, body, clothing and shoes remain, while the pose, the side turned to the camera, the size in the frame and the light change. The plain backdrop is not used',
+  scene:
+    'the architecture, materials, wear and light remain, while the view follows the camera described here',
+  prop: 'the shape, materials, colours and markings remain, while the angle, the size in the frame and the light change. The plain backdrop is not used',
+};
+const KEEPS_OTHER =
+  'its look remains, while the angle, the size in the frame and the light change to fit this frame';
+
+/**
+ * What one panel sends: only the pictures its words name, since the model puts whatever it is
+ * given in the frame, and a prompt in the order MiniMax's own guide asks for: what each picture
+ * is, the target image, then what is kept of each. The look isn't repeated in words. The exact
+ * words of a place can also name passing things, which would then be drawn in every panel.
+ */
+export function panelRequest(shot: Shot, view: string): { prompt: string; refs: Shot['refs'] } {
+  const all = shot.refs.filter((r) => r.role === 'picture');
+  const named = all.filter((_, i) => view.includes(`<Subject ${i + 1}>`));
+  // Words with no tags at all, written by hand: any of them could be meant.
+  const refs = named.length ? named : all;
+  // Tags count the pictures that are sent.
+  const target = view.trim().replace(/<Subject (\d+)>/g, (tag, n: string) => {
+    const at = refs.indexOf(all[Number(n) - 1]!);
+    return at < 0 ? tag : `<Subject ${at + 1}>`;
   });
-  return `${who.join('\n')}\n\n${view.trim()}`;
+  const is = refs.map(
+    (r, i) =>
+      `${sentenceStart(assetKindWords(r.kind))} ${r.name} in <Picture ${i + 1}> is <Subject ${i + 1}>.`,
+  );
+  const keeps = refs.map(
+    (r, i) => `<Subject ${i + 1}> is partially preserved: ${KEEPS[r.kind] ?? KEEPS_OTHER}.`,
+  );
+  return {
+    prompt: `${is.join(' ')}\n\nThe target image is one frame of a film. ${target}\n\n${keeps.join(' ')}`,
+    refs,
+  };
 }
+
+const sentenceStart = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 /** Sends one picture of a panel to the pods. */
 function drawPanel(db: Db, shot: Shot, number: number, view: string): string {
@@ -77,15 +109,13 @@ function drawPanel(db: Db, shot: Shot, number: number, view: string): string {
       code: 'NO_WORKFLOW',
       message: 'Choose a default storyboard workflow in Settings first.',
     });
+  const { prompt, refs } = panelRequest(shot, view);
   return queueImageJob(db, {
     workflowId,
     kind: 'storyboard',
     projectId: shot.project_id,
-    prompt: panelPrompt(db, shot, view),
-    pictures: filesFor(
-      db,
-      shot.refs.filter((r) => r.role === 'picture'),
-    ),
+    prompt,
+    pictures: filesFor(db, refs),
     size: PANEL_SIZE[frameShape(db, shot.project_id)],
     panel: { shot_id: shot.id, number },
   });
