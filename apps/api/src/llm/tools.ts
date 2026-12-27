@@ -3,7 +3,9 @@ import { z } from 'zod';
 import {
   LLM_SECTIONS,
   REWRITE_CODES,
+  SHOT_CARD_FIELDS,
   assetNamed,
+  cardText,
   describeIssues,
   isOldLayout,
   joinPromptSections,
@@ -23,6 +25,7 @@ import { projectPlaces } from '../store/places.js';
 import { joinedSides, setJoin, unpromptedJoins } from '../store/joins.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { callModel, textOf, type CallContext } from './call.js';
+import { cardBrief } from './cards.js';
 import { cutBrief } from './cutbrief.js';
 import { guideBrief } from '../store/blockouts.js';
 import { joinBrief } from './joinbrief.js';
@@ -113,6 +116,7 @@ function describeShot(s: Shot) {
     s.staging
       ? `Plan: action in ${s.staging.action_in}; camera in ${s.staging.camera_in}; the camera sees ${s.staging.camera_sees}`
       : 'Plan: none yet, call plan_shot',
+    ...(s.card ? [`Shot card, set by the filmmaker:\n${cardText(SHOT_CARD_FIELDS, s.card)}`] : []),
     `Pictures: ${r.pictures.join(', ') || '(none)'}`,
     `Voices: ${r.voices.join(', ') || '(none)'}`,
     `Prompt: ${s.prompt_sections ? joinPromptSections(s.prompt_sections) : '(not written)'}`,
@@ -209,7 +213,13 @@ export async function writePromptSections(
   // A small change stays small: the neighbours only guide what the notes touch.
   const only = current && !forCut ? ' Change nothing for their sake beyond the notes.' : '';
   const blockout = guideBrief(env.db, shot);
-  const ask = [task, cuts && `${cuts}${only}`, blockout].filter(Boolean).join('\n\n');
+  const cards = cardBrief(env.db, shot);
+  const voiceless =
+    !shot.refs.some((r) => r.role === 'voice') &&
+    `${shot.code} has no voice file. Never write <Audio 1> or "audio reference" anywhere; describe how a line sounds in words.`;
+  const ask = [task, voiceless, cards, cuts && `${cuts}${only}`, blockout]
+    .filter(Boolean)
+    .join('\n\n');
   type Content = Anthropic.Beta.Messages.BetaUserMessageParam['content'];
   const board = await boardBrief(env.db, shot);
   let pictures = [...(joined?.pictures ?? []), ...(board?.pictures ?? [])];

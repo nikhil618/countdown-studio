@@ -48,7 +48,7 @@ const t = '2026-12-27T00:00:00Z';
 const shot: Shot = {
   ...{ id: 'shot_1', project_id: 'prj_1', code: 'S1-C1', position: 0, part: 'Opening' },
   ...{ title: 'The stalk', description: 'Kai runs home.', duration_s: 10, status: 'draft' },
-  ...{ prompt_sections: null, refs: [], staging: null, cut_job_id: null, join: null },
+  ...{ prompt_sections: null, refs: [], staging: null, card: null, cut_job_id: null, join: null },
   ...{ hold_look: false, revision: 1, created_at: t, updated_at: t },
 } as Shot;
 

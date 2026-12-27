@@ -84,6 +84,9 @@ import {
   type BuildKind,
   type ChatEvent,
   type PatchShotBody,
+  type SetSceneCardBody,
+  type DraftCardsBody,
+  DraftCardsResult,
   type ShotMaterialsBody,
 } from '@studio/shared';
 
@@ -386,6 +389,11 @@ export const api = {
   exportFilm: (projectId: string) => call('POST', `/api/projects/${projectId}/exports`, FilmExport),
   /** Stops an export, or deletes a finished one and its file. */
   deleteExport: (id: string) => call('DELETE', `/api/exports/${id}`, z.unknown()),
+  setSceneCard: (projectId: string, body: SetSceneCardBody) =>
+    call('PUT', `/api/projects/${projectId}/scene-card`, ProjectDetail, body),
+  /** Has the model write a scene's cards. Saved as they come; the ones there stay. */
+  draftCards: (projectId: string, body: DraftCardsBody) =>
+    call('POST', `/api/projects/${projectId}/draft-cards`, DraftCardsResult, body),
   assistShot: (id: string, request: string) =>
     call('POST', `/api/shots/${id}/assist`, z.object({ description: z.string() }), { request }),
   writePrompt: (id: string, notes = '') =>

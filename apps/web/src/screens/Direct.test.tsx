@@ -39,6 +39,7 @@ const shot = {
   prompt_sections: null,
   refs: [],
   staging: null,
+  card: null,
   cut_job_id: null,
   join: null,
   hold_look: false,

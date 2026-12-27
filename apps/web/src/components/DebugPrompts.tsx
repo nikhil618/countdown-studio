@@ -14,6 +14,7 @@ const JOB: Record<string, string> = {
   storyboard: 'Storyboard builder',
   story_analysis: 'Story analysis',
   shot_assist: 'Shot assist',
+  scene_cards: 'Card writer',
   blockout: 'Blockout writer',
   compaction: 'Chat summary',
 };

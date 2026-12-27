@@ -22,6 +22,7 @@ import {
 } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
+import { sceneCardsOf } from './cards.js';
 import { partsOf } from './codes.js';
 import { fileUrl } from './library.js';
 import { nameIn, shotDtos } from './shots.js';
@@ -106,7 +107,9 @@ export function projectAssetList(db: Db, projectId: string): ProjectAsset[] {
 export function getProject(db: Db, id: string): ProjectDetail {
   const project = projectDtos(db, [row(db, id)])[0]!;
   const list = shotDtos(db, id);
-  return { project, parts: partsOf(list), shots: list, assets: projectAssetList(db, id) };
+  const cards = sceneCardsOf(db, id);
+  const parts = partsOf(list).map((p) => ({ ...p, card: cards.get(p.title) ?? null }));
+  return { project, parts, shots: list, assets: projectAssetList(db, id) };
 }
 
 export function createProject(

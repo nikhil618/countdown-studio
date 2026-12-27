@@ -7,6 +7,8 @@ import type {
   ClipCheck,
   ExportStatus,
   FrameShape,
+  SceneCard,
+  ShotCard,
   ShotStaging,
   TakeReason,
 } from '@studio/shared';
@@ -22,6 +24,20 @@ export const projects = sqliteTable('projects', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
+
+/** One card per scene; a scene is the shots that share a part. */
+export const sceneCards = sqliteTable(
+  'scene_cards',
+  {
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    part: text('part').notNull(),
+    card: text('card', { mode: 'json' }).notNull().$type<SceneCard>(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.part] })],
+);
 
 export type SavedJoin = { prev: string; kind: 'continues' | 'led_into'; prompted: boolean };
 export type TakeFile = { sha256: string; filename: string; mime: string };
@@ -52,6 +68,9 @@ export const shots = sqliteTable(
     > | null>(),
     /** Where the action and camera are, and which place pictures show what the camera sees. */
     staging: text('staging', { mode: 'json' }).$type<ShotStaging | null>(),
+    card: text('card', { mode: 'json' }).$type<ShotCard | null>(),
+    /** Stands for the cards as they were when the prompt was saved. */
+    promptCards: text('prompt_cards'),
     revision: integer('revision').notNull().default(1),
     /** The take used in the cut (a job id; the database clears it if the job goes). */
     cutJobId: text('cut_job_id'),

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SceneCard, ShotCard } from './cards.js';
 import { ShotJoin } from './join.js';
 
 // ---------- Library ----------
@@ -231,6 +232,8 @@ export const Shot = z.object({
   prompt_sections: PromptSections.nullable(),
   /** Written by the Director before it picks refs; cleared when the description changes. */
   staging: ShotStaging.nullable(),
+  /** Its shot card: what it is for, how it is framed and played. */
+  card: ShotCard.nullable(),
   refs: z.array(ShotRef),
   /** The take in the cut, if you chose one. */
   cut_job_id: z.string().nullable(),
@@ -246,7 +249,10 @@ export type Shot = z.infer<typeof Shot>;
 
 export const ProjectDetail = z.object({
   project: Project,
-  parts: z.array(z.object({ number: z.number().int(), title: z.string() })),
+  /** Its scenes, each with its scene card. */
+  parts: z.array(
+    z.object({ number: z.number().int(), title: z.string(), card: SceneCard.nullable() }),
+  ),
   shots: z.array(Shot),
   assets: z.array(ProjectAsset),
 });
@@ -282,10 +288,12 @@ export const PatchShotBody = z.object({
   duration_s: z.number().positive().max(120).optional(),
   status: ShotStatus.optional(),
   prompt_sections: PromptSections.nullable().optional(),
+  /** null clears the shot card. */
+  card: ShotCard.nullable().optional(),
   /** New 0-based position in the project's shot order. */
   position: z.number().int().min(0).optional(),
 });
-export type PatchShotBody = z.infer<typeof PatchShotBody>;
+export type PatchShotBody = z.input<typeof PatchShotBody>;
 
 export const ShotMaterialsBody = z.object({
   expected_revision: z.number().int(),

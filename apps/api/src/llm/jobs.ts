@@ -9,7 +9,7 @@ import { callModel, describeLlmError, textOf } from './call.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
 import { ToolError, writePromptSections } from './tools.js';
 
-type Deps = { db: Db; llm: ClientFactory };
+export type Deps = { db: Db; llm: ClientFactory };
 
 const schemaOf = (s: z.ZodType) => {
   const j = z.toJSONSchema(s) as Record<string, unknown>;
@@ -18,7 +18,7 @@ const schemaOf = (s: z.ZodType) => {
 };
 
 /** Model failures become a 502 with a readable message. */
-async function guard<T>(f: () => Promise<T>): Promise<T> {
+export async function guard<T>(f: () => Promise<T>): Promise<T> {
   try {
     return await f();
   } catch (e) {
@@ -29,10 +29,10 @@ async function guard<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
-async function structured<S extends z.ZodType>(
+export async function structured<S extends z.ZodType>(
   deps: Deps,
   o: {
-    purpose: 'story_analysis' | 'shot_assist';
+    purpose: 'story_analysis' | 'shot_assist' | 'scene_cards';
     projectId: string;
     shotId?: string;
     request?: string;

@@ -22,6 +22,7 @@ import {
 } from '@studio/shared';
 import { api, streamChat } from '../api';
 import { useCurrent } from '../state';
+import { CardsPanel } from '../components/CardsPanel';
 import { BlockoutPanel } from '../components/BlockoutPanel';
 import {
   BoardLink,
@@ -1240,7 +1241,7 @@ function ShotPane({
     JOIN_ISSUES.includes(p.code),
   );
   const blockoutIssues = [...(preflight?.problems ?? []), ...(preflight?.warnings ?? [])].filter(
-    (p) => p.code.startsWith('BLOCKOUT_'),
+    (p) => p.code.startsWith('BLOCKOUT_') || p.code === 'CARD_PROMPT',
   );
   const checks: [boolean, string][] = [
     [shot.duration_s >= 4 && shot.duration_s <= 15, `${shot.duration_s} s, within H3’s 4 to 15`],
@@ -1436,6 +1437,7 @@ function ShotPane({
           <ErrorText error={save.error} />
         </div>
         <Staging shot={shot} />
+        <CardsPanel detail={detail} shot={shot} />
         <StoryboardInUse shot={shot} />
         <BlockoutPanel key={shot.id} shot={shot} />
       </div>

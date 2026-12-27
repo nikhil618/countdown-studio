@@ -91,6 +91,30 @@ const PANELS = [
   ...{ moment, caption },
   view: `${view} <Subject 1> stands on the wet asphalt in cold blue rain light. Frame ${i + 1}.`,
 }));
+const cards = (codes: string[]) => ({
+  scene: {
+    turn: 'Kai learns that something under the street wants the medicine.',
+    people: 'Kai walks from left to right along the curb. The grate is on the right.',
+    camera: 'On the street side of the curb, never behind Kai.',
+    light: 'An amber streetlamp above the grate. Cold blue rain light on everything else.',
+    sound: 'Rain on iron, a low drip from below.',
+    starts: 'Kai is soaked, the pharmacy bag in his right hand.',
+    ends: 'The bag is gone. Kai kneels at the open grate.',
+  },
+  shots: codes.map((shot) => ({
+    shot,
+    job: 'We see that Kai is being followed, and he does not.',
+    framing:
+      'Medium shot from the curb. Kai on the left half, facing right. The camera holds still.',
+    action: 'Kai walks to the grate. He slows. He looks down between the bars.',
+    starts: 'The bag hangs from his right hand.',
+    ends: 'He stands at the grate, the bag against his leg.',
+    shows: 'A boy in a hurry.',
+    hides: 'He heard something under the street.',
+    slips: 'His hand closes tighter on the bag.',
+  })),
+  left_out: ['Kai promises June he will be quick.'],
+});
 let n = 0;
 const fake = fakeLlm(async (p) => {
   await new Promise((r) => setTimeout(r, 600));
@@ -118,6 +142,10 @@ const fake = fakeLlm(async (p) => {
     return next < 0
       ? say('Every panel is drawn. You can merge them.')
       : { content: [draw(next + 1)] };
+  }
+  if (sys.startsWith('You plan how one scene')) {
+    const codes = /Write shot cards for: ([^.]*)\./.exec(last)?.[1]?.split(', ') ?? [];
+    return { content: [{ type: 'text', text: JSON.stringify(cards(codes)) }] };
   }
   if (p.output_config?.format)
     return { content: [{ type: 'text', text: JSON.stringify(SECTIONS) }] };

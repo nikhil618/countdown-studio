@@ -41,6 +41,7 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
       })),
     voices: shot.refs.filter((r) => r.role === 'voice').map((r) => ({ name: r.name })),
     held: heldSeconds(db, shot),
+    ...(shot.card && { carded: true }),
   };
 }
 

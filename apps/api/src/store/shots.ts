@@ -6,11 +6,18 @@ import type {
   PatchShotBody,
   Shot,
   ShotMaterialsBody,
+  ShotCard,
   ShotJoin,
   ShotStaging,
   ShotStatus,
 } from '@studio/shared';
-import { FULL_SHEET, ON_POD_STATUSES, repairPrompt, type PromptRepair } from '@studio/shared';
+import {
+  cardOrNull,
+  FULL_SHEET,
+  ON_POD_STATUSES,
+  repairPrompt,
+  type PromptRepair,
+} from '@studio/shared';
 import type { Db } from '../db/index.js';
 import {
   assets,
@@ -26,6 +33,7 @@ import {
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { isAnswering } from '../llm/director.js';
+import { cardsMark, saveSceneCard, sceneCard } from './cards.js';
 import { codesFor } from './codes.js';
 import { deleteConversation, boardKey, directorKey } from './conversations.js';
 import { shotJoins } from './joins.js';
@@ -170,6 +178,7 @@ function toDto(
     // Saved prompts are fitted to the shot and the library as they are now.
     prompt_sections: fitPrompt(r, frameShape, refs).sections,
     staging: r.staging ?? null,
+    card: r.card ?? null,
     refs: refs.map((x) => ({
       asset_id: x.asset.id,
       role: x.ref.role as 'picture' | 'voice',
@@ -355,6 +364,26 @@ function markPrompted(db: Db, r: ShotRow) {
   if (next) mark(shotRow(db, next), 'led_into');
 }
 
+/** A scene whose last shot moves to a new part takes its card along. */
+function followPart(db: Db, projectId: string, from: string, to: string) {
+  const left = db
+    .select({ id: shots.id })
+    .from(shots)
+    .where(and(eq(shots.projectId, projectId), eq(shots.part, from)))
+    .get();
+  const card = sceneCard(db, projectId, from);
+  if (left || !card || sceneCard(db, projectId, to)) return;
+  saveSceneCard(db, projectId, to, card);
+  saveSceneCard(db, projectId, from, null);
+}
+
+/** Whether the shot's cards changed after its prompt was saved, or came after it. */
+export function cardsChanged(db: Db, id: string): boolean {
+  const r = shotRow(db, id);
+  const mark = cardsMark(db, r.projectId, r.part, r.card ?? null);
+  return !!r.promptSections && !!mark && mark !== r.promptCards;
+}
+
 export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
   db.transaction((tx) => {
     const r = shotRow(tx as unknown as Db, id);
@@ -370,12 +399,22 @@ export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
         ...(body.duration_s !== undefined && { durationS: body.duration_s }),
         ...(body.status !== undefined && { status: body.status }),
         ...(body.prompt_sections !== undefined && { promptSections: body.prompt_sections }),
+        ...(body.card !== undefined && { card: cardOrNull(body.card as ShotCard | null) }),
         revision: r.revision + 1,
         updatedAt: now(),
       })
       .where(eq(shots.id, id))
       .run();
-    if (body.prompt_sections) markPrompted(tx as unknown as Db, r);
+    if (body.part !== undefined && body.part !== r.part)
+      followPart(tx as unknown as Db, r.projectId, r.part, body.part);
+    if (body.prompt_sections) {
+      markPrompted(tx as unknown as Db, r);
+      const s = shotRow(tx as unknown as Db, id);
+      tx.update(shots)
+        .set({ promptCards: cardsMark(tx as unknown as Db, s.projectId, s.part, s.card ?? null) })
+        .where(eq(shots.id, id))
+        .run();
+    }
     if (body.position !== undefined) {
       const order = orderedIds(tx as unknown as Db, r.projectId).filter((x) => x !== id);
       order.splice(Math.min(body.position, order.length), 0, id);

@@ -23,6 +23,7 @@ const shot = {
   prompt_sections: { refmap: 'Create a 6-second 16:9 video.', action: 'Old words <Subject 4>.' },
   refs: [],
   staging: null,
+  card: null,
   cut_job_id: null,
   join: null,
   hold_look: false,
