@@ -63,6 +63,44 @@ const detail = {
   shots: [shot],
   assets: [],
 };
+/** A finished take. */
+const finished = {
+  kind: 'shot_video',
+  project_id: 'prj_1',
+  shot_id: 'shot_1',
+  shot_code: 'S1-C1',
+  workflow_id: 'wf_1',
+  workflow_name: 'H3',
+  workflow_version: 1,
+  pod_id: null,
+  pod_name: null,
+  status: 'succeeded',
+  seed: 1,
+  width: 1280,
+  height: 720,
+  frames: null,
+  prompt: '',
+  error: null,
+  outputs: [],
+  note: '',
+  gpu_seconds: null,
+  cost: null,
+  created_at: t,
+  started_at: null,
+  render_started_at: null,
+  finished_at: null,
+  attempts: 0,
+  models_switched: false,
+  pinned_pod_id: null,
+  batch_id: null,
+  label: 'S1-C1',
+  type: 'shot',
+  build_id: null,
+  waiting_reason: null,
+  clip_check: null,
+  has_data: true,
+  joins: null,
+};
 const proposal = {
   id: 'prop_1',
   shot_id: 'shot_1',
@@ -110,6 +148,7 @@ function mount(
   project = detail,
   view?: unknown,
   boards?: unknown,
+  takes: unknown[] = [],
 ) {
   const calls: string[] = [];
   vi.stubGlobal(
@@ -143,7 +182,7 @@ function mount(
         '/api/projects/prj_1/chat/history': url.includes('shot_id=') ? hist : (film ?? hist),
         '/api/projects/prj_1/chat/fresh': { cleared: 1 },
         '/api/director/model': llm,
-        '/api/shots/shot_1/takes': [],
+        '/api/shots/shot_1/takes': takes,
         ...(view ? { '/api/shots/shot_1/render': view } : {}),
         ...(boards ? { '/api/shots/shot_1/storyboards': boards } : {}),
         '/api/shots/shot_1/cut': shot,
@@ -323,6 +362,26 @@ describe('Direct screen', () => {
     expect(body()).toEqual({ job_id: 'job_9' });
   });
 
+  it('puts the newest take in the cut from the shot’s own buttons', async () => {
+    const takes = [
+      { ...finished, id: 'job_8' },
+      { ...finished, id: 'job_7' },
+    ];
+    const calls = mount(history, undefined, detail, undefined, undefined, takes);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use take 2 in the cut' }));
+    await waitFor(() => expect(calls).toContain('PUT /api/shots/shot_1/cut'));
+    expect(body()).toEqual({ job_id: 'job_8' });
+
+    cleanup();
+    const chosen = { ...detail, shots: [{ ...shot, cut_job_id: 'job_8' }] };
+    mount(history, undefined, chosen as never, undefined, undefined, takes);
+    expect(await screen.findByText('Take 2 is in the cut')).toBeVisible();
+
+    cleanup();
+    mount();
+    expect(await screen.findByRole('button', { name: 'Use in the cut' })).toBeDisabled();
+  });
+
   it('follows a render step by step, and can stop it', async () => {
     const busy = {
       ...two,
@@ -364,7 +423,9 @@ describe('Direct screen', () => {
   it('waits for the neighbour’s take before it can render', async () => {
     const waiting = { ...seam, state: 'waiting', take: null };
     mount(history, undefined, withPrompt('Kai runs.'), page({ after: waiting }));
-    expect(await screen.findByRole('button', { name: 'Waiting on S1-C2' })).toBeDisabled();
+    expect(
+      await screen.findByRole('button', { name: 'No approved take for S1-C2' }),
+    ).toBeDisabled();
   });
 
   it('sends the whole joined run at once, or queues behind a take that is coming', async () => {

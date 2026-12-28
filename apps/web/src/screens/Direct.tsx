@@ -1256,6 +1256,16 @@ function ShotPane({
     onSettled: refresh,
   });
 
+  const cut = useMutation({
+    mutationFn: (jobId: string) => api.setCut(shot.id, jobId),
+    onSettled: () => {
+      refresh();
+      // The shots beside this one can be made from the take now.
+      void qc.invalidateQueries({ queryKey: ['preflight'] });
+      void qc.invalidateQueries({ queryKey: ['film', pid] });
+    },
+  });
+
   const experimental = useExperimental();
   const pictures = shot.refs.filter((r) => r.role === 'picture');
   const voices = shot.refs.filter((r) => r.role === 'voice');
@@ -1311,7 +1321,7 @@ function ShotPane({
           ]
         : s.coming
           ? [true, `${s.code} is being rendered, and this shot waits for its take`]
-          : [false, `${s.code} has no take in the cut yet`],
+          : [false, `No approved take for ${s.code}`],
     ),
     ...blockoutIssues.map((p): [boolean, string] => [false, p.message]),
     ...joinIssues.map((p): [boolean, string] => [false, p.message]),
@@ -1359,6 +1369,22 @@ function ShotPane({
                 Add shot {side}
               </button>
             ))}
+            {/* The newest take, which is the one the player shows. */}
+            {take && shot.cut_job_id === take.id ? (
+              <span className="flex min-h-11 items-center px-3 text-sm text-muted">
+                Take {takes.data!.length} is in the cut
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={!take || cut.isPending}
+                title={take ? undefined : `${shot.code} has no finished take yet`}
+                onClick={() => take && cut.mutate(take.id)}
+                className={`${btnLink} disabled:cursor-default disabled:opacity-45`}
+              >
+                {take ? `Use take ${takes.data!.length} in the cut` : 'Use in the cut'}
+              </button>
+            )}
             <button
               type="button"
               aria-label={`Delete ${shot.code}`}
@@ -1369,6 +1395,7 @@ function ShotPane({
             </button>
           </div>
         </div>
+        <ErrorText error={cut.error} />
         {adding && (
           <AddShotDialog
             detail={detail}
@@ -1519,7 +1546,7 @@ function ShotPane({
                 ? 'Waiting for a pod'
                 : 'Rendering'
               : blocked
-                ? `Waiting on ${blocked.code}`
+                ? `No approved take for ${blocked.code}`
                 : take && toJoin
                   ? `Render again to join ${toJoin.code}`
                   : take

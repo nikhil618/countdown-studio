@@ -98,7 +98,11 @@ export function ShotSeams({
           {s.take.has_data ? '' : ', joined by its video'}
         </span>
       ) : (
-        <span className="text-[13px] leading-snug text-muted">No take in the cut yet</span>
+        <span
+          className={`text-[13px] leading-snug ${s.state === 'waiting' && !s.theirs && !s.coming ? 'text-warn' : 'text-muted'}`}
+        >
+          No approved take yet
+        </span>
       )}
       <button
         type="button"
@@ -141,7 +145,7 @@ export function ShotSeams({
         type="button"
         aria-pressed={on === value}
         disabled={off || busy || join.isPending}
-        title={off ? `${s.code} has no take in the cut yet` : undefined}
+        title={off ? `No approved take for ${s.code}` : undefined}
         onClick={() => pick(value)}
         className={`min-h-9 rounded-md px-3 text-[13px] whitespace-nowrap disabled:cursor-default disabled:opacity-45 ${
           on === value ? 'bg-[#423a6a] text-ink' : 'text-muted hover:text-ink'
