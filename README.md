@@ -292,6 +292,12 @@ the shots that share a part.
    first, then the action in order, in about 120 to 220 words. Without a shot card it writes as
    before.
 
+When shots play as one unbroken take, their cards are drafted together: a later shot opens in the
+view the one before ends in, and an earlier one leaves its movement running for the next. If the
+shot beside it has a take in the cut, the model sees its frames. When a join changes, the panel says
+which cards are behind. **Update this card** rewrites only that one; **Update ... together** does
+the flagged ones of the take. Shots across a cut keep a framing of their own.
+
 If a shot card puts a character in the frame whose picture isn't on the shot, the panel says so and
 **Add ... to the pictures** adds it. Without the picture H3 makes up a stranger.
 
