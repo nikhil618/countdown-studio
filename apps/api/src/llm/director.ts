@@ -219,6 +219,7 @@ async function runTurn(
   const purpose = chat ? 'director_shot' : 'director';
   let steps = 0;
   const asked: AssetNeed[] = [];
+  const added = new Set<string>();
   let lastInput = 0;
   let note: string | null = null;
   try {
@@ -301,6 +302,7 @@ async function runTurn(
               toolUseId: b.id,
               onlyShotId: chat,
               asked,
+              added,
               call,
               kick: deps.kick,
               onProposal: (proposal) => emit({ type: 'proposal', proposal }),
@@ -318,6 +320,7 @@ async function runTurn(
           label: r.label,
           ok: r.ok,
           ...(r.needs && { needs: r.needs }),
+          ...(r.checked && { checked: r.checked }),
         };
         emit({ type: 'step', step });
         done.push({ id: b.id, ...step });
@@ -465,6 +468,7 @@ export function chatHistory(db: Db, projectId: string, chat: ChatId): ChatHistor
             label: l?.label ?? `Tried ${stepLabel(b)}`,
             ok: l?.ok ?? false,
             ...(l?.needs && { needs: l.needs }),
+            ...(l?.checked && { checked: l.checked }),
           });
         }
       }

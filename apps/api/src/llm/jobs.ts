@@ -10,7 +10,12 @@ import { callModel, describeLlmError, textOf } from './call.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
 import { ToolError, writePromptSections } from './tools.js';
 
-export type Deps = { db: Db; llm: ClientFactory };
+export type Deps = {
+  db: Db;
+  llm: ClientFactory;
+  /** Set when the Director asks for the job, so Stop ends it too. */
+  turn?: { turnId?: string | null; signal?: AbortSignal };
+};
 
 const schemaOf = (s: z.ZodType) => {
   const j = z.toJSONSchema(s) as Record<string, unknown>;
@@ -55,6 +60,7 @@ export async function structured<S extends z.ZodType>(
       promptVersion: sys.version,
       projectId: o.projectId,
       shotId: o.shotId,
+      ...deps.turn,
     },
     {
       max_tokens: 32000,

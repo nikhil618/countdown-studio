@@ -45,9 +45,9 @@ beforeEach(async () => {
   answer = {
     scene: sceneCard({ turn: 'He learns she hides something', ends: 'Kai crouched' }),
     shots: [
-      { shot: 'S2-C1', ...shotCard({ job: 'He hides the light' }) },
-      { shot: 'S2-C2', ...shotCard({ job: 'She knows', framing: 'Medium close-up' }) },
-      { shot: 'S9-C9', ...shotCard({ job: 'No such shot' }) },
+      { shot: 'S2-C1', seconds: 9, ...shotCard({ job: 'He hides the light' }) },
+      { shot: 'S2-C2', seconds: 5, ...shotCard({ job: 'She knows', framing: 'Medium close-up' }) },
+      { shot: 'S9-C9', seconds: 5, ...shotCard({ job: 'No such shot' }) },
     ],
     left_out: ['"It broke," he says.', ' '],
   };
@@ -61,6 +61,7 @@ describe('cards', () => {
       shots: ['S2-C1', 'S2-C2'],
       scene: true,
       left_out: ['"It broke," he says.'],
+      lengths: [{ shot: 'S2-C1', seconds: 9 }],
     });
     expect(asked()).toContain('Just before it: S1-C1');
     let d = await film();
@@ -68,7 +69,7 @@ describe('cards', () => {
     expect(d.shots.map((s) => s.card?.job)).toEqual([undefined, 'He hides the light', 'She knows']);
 
     // Nothing missing: the model isn't asked.
-    expect((await draft()).json()).toEqual({ shots: [], scene: false, left_out: [] });
+    expect((await draft()).json()).toEqual({ shots: [], scene: false, left_out: [], lengths: [] });
     expect(llm.requests).toHaveLength(1);
 
     // A cleared card is written again; the others and the scene card stay as they are.
@@ -164,6 +165,7 @@ describe('cards', () => {
       scene: sceneCard({ turn: 'New' }),
       shots: some.map((shot) => ({
         shot,
+        seconds: 5,
         ...shotCard({ job: n, framing: `${n} view`, starts: `${n} start`, ends: `${n} end` }),
       })),
       left_out: [],

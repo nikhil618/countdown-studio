@@ -23,6 +23,23 @@ export const Preflight = z.object({
 });
 export type Preflight = z.infer<typeof Preflight>;
 
+/** Where a shot stands on the way to a render, for a scene directed in the chat. */
+export const ShotReady = z.object({
+  shot_id: z.string(),
+  code: z.string(),
+  title: z.string(),
+  /**
+   * fix: a check stops it. accept: a suggestion waits for the filmmaker. ready: can be staged.
+   * staged: in a batch or rendering. rendered: has a take already.
+   */
+  state: z.enum(['fix', 'accept', 'ready', 'staged', 'rendered']),
+  /** The Director's suggestions that wait for a yes or no. */
+  suggestions: z.array(z.string()),
+  problems: z.array(PreflightProblem),
+  warnings: z.array(PreflightProblem),
+});
+export type ShotReady = z.infer<typeof ShotReady>;
+
 // ---------- Batches ----------
 
 export const BatchState = z.enum(['draft', 'running', 'stopped', 'done']);

@@ -12,6 +12,7 @@ import {
 import type { Db } from '../db/index.js';
 import { badRequest } from '../lib/http.js';
 import { saveSceneCard, sceneCard } from '../store/cards.js';
+import { H3 } from '../store/jobs.js';
 import { getProject } from '../store/projects.js';
 import { planText } from '../store/cardfit.js';
 import { heldTakes } from '../store/joins.js';
@@ -82,10 +83,14 @@ const Draft = z.object({
       shows: said,
       hides: said,
       slips: said,
+      seconds: z.number(),
     }),
   ),
   left_out: z.array(said),
 });
+
+/** A length this many seconds off the shot's own is worth changing. */
+const LENGTH_OFF = 2;
 
 /** Keeps a model's words inside what a card field holds. */
 const fit = <T extends Record<string, string>>(card: T) =>
@@ -158,6 +163,7 @@ Inside an unbroken take there are no cuts, so its cards have to fit like this:
  * Drafts the cards of one scene from the story and its shots, and saves them. Cards that are
  * there stay unless `replace` is set, and a card edited while the model was writing always stays.
  * `only` rewrites only those shots' cards, to go with the shots they are one take with.
+ * `alone` writes the missing card of that one shot and leaves the rest of the scene as it is.
  */
 export const draftCards = (
   deps: Deps,
@@ -165,16 +171,20 @@ export const draftCards = (
   part: string,
   replace: boolean,
   only?: string[],
+  alone?: string,
 ): Promise<DraftCardsResult> =>
   guard(async () => {
     const { shots, parts } = getProject(deps.db, projectId);
     const mine = shots.filter((s) => s.part === part);
     if (!mine.length) throw badRequest({ code: 'NO_SHOTS', message: 'This scene has no shots.' });
     const had = sceneCard(deps.db, projectId, part);
-    const todo = mine.filter((s) => (only ? only.includes(s.id) : replace || !s.card));
+    const todo = mine.filter((s) =>
+      alone ? s.id === alone && !s.card : only ? only.includes(s.id) : replace || !s.card,
+    );
     if (only && !todo.length)
       throw badRequest({ code: 'NO_SHOTS', message: 'These shots are not in this scene.' });
-    if (!todo.length && had && !replace && !only) return { shots: [], scene: false, left_out: [] };
+    if (!todo.length && (alone || (had && !replace && !only)))
+      return { shots: [], scene: false, left_out: [], lengths: [] };
     const first = shots.indexOf(mine[0]!);
     const last = shots.indexOf(mine.at(-1)!);
     const before = shots[first - 1];
@@ -243,7 +253,13 @@ export const draftCards = (
     deps.db.transaction((tx) => {
       const db = tx as unknown as Db;
       const card = cardOrNull(fit(out.scene));
-      if (card && !only && (replace || !had) && same(sceneCard(db, projectId, part), had)) {
+      if (
+        card &&
+        !only &&
+        !alone &&
+        (replace || !had) &&
+        same(sceneCard(db, projectId, part), had)
+      ) {
         saveSceneCard(db, projectId, part, card);
         scene = true;
       }
@@ -251,7 +267,7 @@ export const draftCards = (
         const found = out.shots.find((c) => c.shot.trim().split(/[\s,]/)[0] === was.code);
         const s = now.find((x) => x.id === was.id);
         if (!found || !s || s.part !== part || !same(s.card, was.card)) continue;
-        const { shot: _code, ...fields } = found;
+        const { shot: _code, seconds: _seconds, ...fields } = found;
         const mineNow = cardOrNull(fit(fields));
         if (!mineNow) continue;
         patchShot(db, s.id, { expected_revision: s.revision, card: mineNow });
@@ -273,5 +289,12 @@ export const draftCards = (
       shots: done.map((s) => s.code),
       scene,
       left_out: out.left_out.map((x) => x.trim()).filter(Boolean),
+      lengths: done.flatMap((s) => {
+        const n = out.shots.find((c) => c.shot.trim().split(/[\s,]/)[0] === s.code)!.seconds;
+        const seconds = Math.min(H3.maxS, Math.max(H3.minS, Math.ceil(n)));
+        return n > 0 && Math.abs(seconds - s.duration_s) >= LENGTH_OFF
+          ? [{ shot: s.code, seconds }]
+          : [];
+      }),
     };
   });

@@ -507,7 +507,7 @@ export function submitRun(db: Db, shotId: string): Job[] {
   return ids.map((id) => getJob(db, id));
 }
 
-const H3 = { minS: 4, maxS: 15, maxChars: 7000, maxPictures: 9, maxVoices: 3 };
+export const H3 = { minS: 4, maxS: 15, maxChars: 7000, maxPictures: 9, maxVoices: 3 };
 
 /**
  * Can the shot render as things stand? Checks the workflow, prompt, references and the H3

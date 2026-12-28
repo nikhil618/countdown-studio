@@ -112,6 +112,7 @@ const cards = (codes: string[]) => ({
     shows: 'A boy in a hurry.',
     hides: 'He heard something under the street.',
     slips: 'His hand closes tighter on the bag.',
+    seconds: 5,
   })),
   left_out: ['Kai promises June he will be quick.'],
 });
@@ -143,6 +144,12 @@ const fake = fakeLlm(async (p) => {
       ? say('Every panel is drawn. You can merge them.')
       : { content: [draw(next + 1)] };
   }
+  if (sys.startsWith('You check location pictures')) {
+    const fits = last.includes('wet street');
+    const why = fits ? 'It is the same street.' : 'It does not show that view.';
+    const places = [{ number: 1, shows: 'A wet street at night.', fits, why }];
+    return { content: [{ type: 'text', text: JSON.stringify({ view: '', places }) }] };
+  }
   if (sys.startsWith('You plan how one scene')) {
     const codes = /Write shot cards for: ([^.]*)\./.exec(last)?.[1]?.split(', ') ?? [];
     return { content: [{ type: 'text', text: JSON.stringify(cards(codes)) }] };
@@ -172,6 +179,46 @@ const fake = fakeLlm(async (p) => {
         }),
       ],
     };
+  }
+  // A whole scene, step by step: each answer follows from the tool that just ran.
+  if (
+    /Direct the first scene/.test(
+      JSON.stringify(
+        p.messages.findLast((m) => m.role === 'user' && !JSON.stringify(m).includes('tool_result')),
+      ),
+    )
+  ) {
+    const codes = ['S1-C1', 'S1-C2', 'S1-C3'];
+    const call = (name: string, input: unknown) => ({ content: [tu(`t${++n}`, name, input)] });
+    if (last.includes('Added')) return call('draft_cards', { part: 'The grab' });
+    if (last.includes('Scene card:'))
+      return call('prepare_shots', {
+        shots: codes.map((shot) => ({
+          ...{ shot, action_in: 'on the street', camera_in: 'on the street, at the curb' },
+          ...{ camera_sees: 'the wet street and the grate', place_name: 'Rainy Street' },
+          pictures: ['Kai'],
+        })),
+      });
+    if (last.includes('planned')) return call('write_prompts', { shots: codes });
+    if (last.includes('Proposed')) return call('check_shots', { shots: codes });
+    if (last.includes('tool_result'))
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'The grab is planned in **3 shots, 15 seconds**. Read the three prompts, accept them, and stage the scene when you are happy.\n\nThe story still has one line no shot shows: Kai promises June he will be quick.',
+          },
+        ],
+      };
+    return call('add_shots', {
+      shots: [
+        ['The stalk', 'Kai crosses the grate in the rain while something follows below.'],
+        ['The grab', 'A claw rips the pharmacy bag out of Kai’s fist.'],
+        ['The empty hand', 'Kai stares at his empty hand, then at the grate.'],
+      ].map(([title, description]) => ({
+        ...{ part: 'The grab', title, description, duration_s: 8, pictures: ['Kai'] },
+      })),
+    });
   }
   if (last.includes('Find what'))
     return {
@@ -366,22 +413,30 @@ const proj = await call('POST', '/projects', {
     'Kai, 12, runs medicine home to June through the rain. Something under the street takes it.',
 });
 const boundary = '----demo';
-const body = Buffer.concat([
-  Buffer.from(
-    `--${boundary}\r\nContent-Disposition: form-data; name="kind"\r\n\r\ncharacter\r\n--${boundary}\r\nContent-Disposition: form-data; name="name"\r\n\r\nKai\r\n--${boundary}\r\nContent-Disposition: form-data; name="project_id"\r\n\r\n${proj.project.id}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="kai.png"\r\nContent-Type: image/png\r\n\r\n`,
-  ),
-  png('kai-reference'),
-  Buffer.from(`\r\n--${boundary}--\r\n`),
-]);
-await app.inject({
-  method: 'POST',
-  url: '/api/library/import',
-  payload: body,
-  headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
-});
+for (const [kind, name] of [
+  ['character', 'Kai'],
+  ['scene', 'Rainy Street'],
+]) {
+  const body = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="kind"\r\n\r\n${kind}\r\n--${boundary}\r\nContent-Disposition: form-data; name="name"\r\n\r\n${name}\r\n--${boundary}\r\nContent-Disposition: form-data; name="project_id"\r\n\r\n${proj.project.id}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="kai.png"\r\nContent-Type: image/png\r\n\r\n`,
+    ),
+    png(`${name}-reference`),
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  await app.inject({
+    method: 'POST',
+    url: '/api/library/import',
+    payload: body,
+    headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+  });
+}
 
 if (process.env.DEMO_POOL) {
-  const kai = (await call('GET', `/library?project_id=${proj.project.id}`)) as { id: string }[];
+  const kai = (await call('GET', `/library?project_id=${proj.project.id}`)) as {
+    id: string;
+    kind: string;
+  }[];
   pod.pollsToFinish = 24;
   for (const i of [2, 3]) {
     const extra = await startFakeComfy();
@@ -422,7 +477,7 @@ if (process.env.DEMO_POOL) {
   for (const s of made.shots as { id: string; revision: number }[]) {
     const saved = await call('PUT', `/shots/${s.id}/materials`, {
       expected_revision: s.revision,
-      refs: [{ asset_id: kai[0]!.id, role: 'picture' }],
+      refs: [{ asset_id: kai.find((a) => a.kind === 'character')!.id, role: 'picture' }],
     });
     await call('PATCH', `/shots/${s.id}`, {
       expected_revision: saved.revision,
