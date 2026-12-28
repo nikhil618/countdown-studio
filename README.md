@@ -349,7 +349,8 @@ On **Direct**:
    takes. To change those, open them. The link between two shots means no cut. It is filled purple
    once the takes fit, outlined purple when the shot is ready to render, outlined orange while it
    waits for the other take, and filled orange when out of date.
-3. A shot is joined to its neighbour's take **in the cut**, at the same size. Write its prompt
+3. A shot is joined to its neighbour's take **in the cut**, at the same size. If you see **No
+   approved take for S1-C1**, open that shot and press **Use take 1 in the cut** above the player. Write its prompt
    after you join it: the writer sees the frames it has to match.
    Across a normal cut the writer reads what the shots before and after say, so hands, sides and
    light carry over. It doesn't look at their takes.

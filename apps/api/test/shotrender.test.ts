@@ -72,9 +72,14 @@ describe('the shot page’s joins', () => {
     const [a, b] = [s.shots[0]!, s.shots[1]!];
     expect((await view(1)).before).toMatchObject({ state: 'cut', take: null, theirs: false });
     await s.inject('PUT', `/shots/${b.id}/join`, { start: true });
-    expect((await view(1)).before!.note).toContain('there is none yet. Open S1-C1');
+    expect((await view(1)).before!.note).toBe(
+      'No approved take for S1-C1. Render S1-C1, then press Use in the cut there. S1-C2 is made from it.',
+    );
 
     const old = await s.take(0, clip);
+    expect((await view(1)).before!.note).toBe(
+      'No approved take for S1-C1. It has a finished one: open S1-C1 and press Use in the cut. S1-C2 is made from it.',
+    );
     await cut(0, old);
     let v = await view(1);
     expect(v.before).toMatchObject({ state: 'ready', take: { number: 1, has_data: false } });

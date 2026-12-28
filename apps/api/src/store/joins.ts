@@ -38,6 +38,18 @@ export const jobJoins = (j: Pick<JobRow, 'inputs'>): JobJoins | null => {
     : null;
 };
 
+/** Why a shot can't be made from the one beside it yet, and what to press. */
+export function noTake(db: Db, shotId: string, code: string): string {
+  const finished = db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.shotId, shotId), eq(jobs.status, 'succeeded')))
+    .get();
+  return finished
+    ? `No approved take for ${code}. It has a finished one: open ${code} and press Use in the cut.`
+    : `No approved take for ${code}. Render ${code}, then press Use in the cut there.`;
+}
+
 /** The shot whose take comes first, and the one rendered onto it. */
 const sides = <T>(kind: SavedJoin['kind'], prev: T, shot: T) =>
   kind === 'continues' ? { first: prev, second: shot } : { first: shot, second: prev };
@@ -67,7 +79,7 @@ export function shotJoins(db: Db, rows: Row[], codes: Map<string, string>) {
     const made = second.cutJobId ? cut.get(second.cutJobId) : undefined;
     const used = join.kind === 'continues' ? 'after' : 'before';
     const [state, note]: [ShotJoin['state'], string] = !onto
-      ? ['waiting', `Render ${a} and put a take in the cut first. ${b} is made from it.`]
+      ? ['waiting', `${noTake(db, first.id, a)} ${b} is made from it.`]
       : made && made.inputs.joins?.[used]?.job_id === onto.id
         ? ['joined', `${codes.get(prev.id)} and ${codes.get(r.id)} play as one take.`]
         : made
@@ -249,7 +261,7 @@ export function heldTakes(db: Db, shot: Shot, pending?: Map<string, string>) {
     if (!j)
       throw badRequest({
         code: 'JOIN_NO_TAKE',
-        message: `${shot.code} is one take with ${s.code}, so it is made from the take of ${s.code} in the cut. Render ${s.code} and put a take in the cut first.`,
+        message: `${noTake(db, s.id, s.code)} ${shot.code} is made from it.`,
       });
     const take = heldTake(j, s.id);
     if (!take)

@@ -18,7 +18,7 @@ import { isFast } from '../comfy/speed.js';
 import { stoppedBatchIds } from './batches.js';
 import { endShift, startShift, videoOf } from './film.js';
 import { waitingReasons } from './jobmeta.js';
-import { comingTake, jobJoins, joinedRun } from './joins.js';
+import { comingTake, jobJoins, joinedRun, noTake } from './joins.js';
 import { planShot, type JobRow } from './jobs.js';
 import { podRow } from './pods.js';
 import { getShot, shotDtos } from './shots.js';
@@ -147,8 +147,7 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
         return `${shot.code} is waiting for the new take of ${other.code}. Then it is rendered so that it ${frames} of it.`;
       if (base.coming)
         return `${other.code} is being rendered. Render ${shot.code} now and it waits for that take, then ${frames} of it.`;
-      if (!onto)
-        return `${shot.code} is made from ${other.code}’s take in the cut, and there is none yet. Open ${other.code}, render it and put a take in the cut.`;
+      if (!onto) return `${noTake(db, other.id, other.code)} ${shot.code} is made from it.`;
       if (busyJob?.inputs.joins?.[end]?.job_id === onto.id)
         return `${shot.code} is being rendered so that it ${frames} of ${other.code}’s ${theirTake}.`;
       if (join.state === 'waiting')
