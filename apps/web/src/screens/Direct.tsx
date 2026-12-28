@@ -1416,54 +1416,74 @@ function ShotPane({
             onClose={() => setDeleting(false)}
           />
         )}
-        <div className="relative aspect-video w-full max-w-[min(760px,calc(44dvh*16/9))] overflow-hidden rounded-lg bg-[#262837]">
-          {playing ? (
-            <video
-              key={playing.url}
-              ref={joinVideo}
-              loop={loop}
-              src={playing.url}
-              controls
-              autoPlay
-              onTimeUpdate={(e) => {
-                const time = e.currentTarget.currentTime;
-                setPlaying((p) => p && { ...p, time });
-              }}
-              onEnded={() => setPlaying(null)}
-              onError={() => setPlaying(null)}
-              className="absolute inset-0 h-full w-full object-cover"
-              aria-label="The join between two takes"
-            />
-          ) : clip && !busy ? (
-            <video
-              key={clip.url}
-              src={clip.url}
-              controls
-              className="absolute inset-0 h-full w-full object-cover"
-              aria-label={`Latest take of ${shot.code}`}
-            />
-          ) : (
-            <>
-              <p className="absolute inset-0 m-0 flex items-center justify-center text-muted">
-                {step ? step.name : busy ? 'Rendering on a pod' : 'Not rendered yet'}
-              </p>
-              {view?.handoff && (
-                <figure className="absolute bottom-4 left-4 m-0 flex w-[200px] max-w-[45%] flex-col gap-1.5 rounded-lg bg-ground/90 p-2">
-                  <Pic
-                    src={view.handoff.picture_url}
-                    alt=""
-                    className="aspect-video w-full rounded object-cover saturate-70"
-                  />
-                  <figcaption className="text-xs text-[#cfd3e5]">
-                    {busy
-                      ? `Starting from ${view.handoff.code}’s last frame`
-                      : `${shot.code} will start from this frame of ${view.handoff.code}, take ${view.handoff.number}`}
-                  </figcaption>
-                </figure>
-              )}
-            </>
-          )}
-          {busy && <Sweep />}
+        {/* The words sit beside the player, and drop below it when there is no room. */}
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-3.5">
+          <div className="relative aspect-video min-w-0 flex-[999_1_480px] max-w-[min(760px,calc(44dvh*16/9))] overflow-hidden rounded-lg bg-[#262837]">
+            {playing ? (
+              <video
+                key={playing.url}
+                ref={joinVideo}
+                loop={loop}
+                src={playing.url}
+                controls
+                autoPlay
+                onTimeUpdate={(e) => {
+                  const time = e.currentTarget.currentTime;
+                  setPlaying((p) => p && { ...p, time });
+                }}
+                onEnded={() => setPlaying(null)}
+                onError={() => setPlaying(null)}
+                className="absolute inset-0 h-full w-full object-cover"
+                aria-label="The join between two takes"
+              />
+            ) : clip && !busy ? (
+              <video
+                key={clip.url}
+                src={clip.url}
+                controls
+                className="absolute inset-0 h-full w-full object-cover"
+                aria-label={`Latest take of ${shot.code}`}
+              />
+            ) : (
+              <>
+                <p className="absolute inset-0 m-0 flex items-center justify-center text-muted">
+                  {step ? step.name : busy ? 'Rendering on a pod' : 'Not rendered yet'}
+                </p>
+                {view?.handoff && (
+                  <figure className="absolute bottom-4 left-4 m-0 flex w-[200px] max-w-[45%] flex-col gap-1.5 rounded-lg bg-ground/90 p-2">
+                    <Pic
+                      src={view.handoff.picture_url}
+                      alt=""
+                      className="aspect-video w-full rounded object-cover saturate-70"
+                    />
+                    <figcaption className="text-xs text-[#cfd3e5]">
+                      {busy
+                        ? `Starting from ${view.handoff.code}’s last frame`
+                        : `${shot.code} will start from this frame of ${view.handoff.code}, take ${view.handoff.number}`}
+                    </figcaption>
+                  </figure>
+                )}
+              </>
+            )}
+            {busy && <Sweep />}
+          </div>
+          <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="happens" className="text-[13px] text-muted">
+                What happens. Edit it here, or ask the Director.
+              </label>
+              <textarea
+                id="happens"
+                rows={3}
+                value={desc}
+                onChange={(e) => setDesc(e.target.value)}
+                onBlur={() => desc !== shot.description && save.mutate(desc)}
+                className="field-sizing-content min-h-24 w-full resize-y rounded-lg border border-transparent bg-[#232532] px-3.5 py-3 text-base leading-normal text-ink"
+              />
+              <ErrorText error={save.error} />
+            </div>
+            <Staging shot={shot} />
+          </div>
         </div>
         {playing && (
           <JoinSteps
@@ -1492,21 +1512,6 @@ function ShotPane({
             />
           </>
         )}
-        <div className="flex flex-col gap-1">
-          <label htmlFor="happens" className="text-[13px] text-muted">
-            What happens. Edit it here, or ask the Director.
-          </label>
-          <textarea
-            id="happens"
-            rows={2}
-            value={desc}
-            onChange={(e) => setDesc(e.target.value)}
-            onBlur={() => desc !== shot.description && save.mutate(desc)}
-            className="w-full resize-y rounded-lg border border-transparent bg-[#232532] px-3.5 py-3 text-base leading-normal text-ink"
-          />
-          <ErrorText error={save.error} />
-        </div>
-        <Staging shot={shot} />
         <CardsPanel detail={detail} shot={shot} />
         <StoryboardInUse shot={shot} />
         <BlockoutPanel key={shot.id} shot={shot} offered={experimental} />
