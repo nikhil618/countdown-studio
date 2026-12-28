@@ -188,10 +188,13 @@ describe('problems', () => {
     });
     expect(busy.statusCode).toBe(409);
     expect(busy.json().detail.code).toBe('PROJECT_RENDERING');
+    const archive = () => inject('PUT', `/api/projects/${project.id}/archived`, { archived: true });
+    expect((await archive()).json().detail.code).toBe('PROJECT_RENDERING');
 
     // Once the render is off the pod, the project and its problems go.
     await inject('POST', `/api/jobs/${job.id}/cancel`, {});
     for (let i = 0; i < 3; i++) await round();
+    expect((await archive()).statusCode).toBe(200);
     const del = await inject('DELETE', `/api/projects/${project.id}`, {
       confirmation: 'Countdown',
     });
@@ -344,6 +347,7 @@ describe('backups', () => {
         VALUES ('ast_1', 'character', 'Kai', 'then', 'then');
       INSERT INTO asset_versions (asset_id, version, sha256, filename, created_at)
         VALUES ('ast_1', 1, '${'a'.repeat(64)}', 'kai.png', 'then');
+      ALTER TABLE projects DROP COLUMN archived_at;
       ALTER TABLE shots DROP COLUMN card_fit;
       ALTER TABLE assets DROP COLUMN voice_id;
       ALTER TABLE assets ADD COLUMN exact_words TEXT NOT NULL DEFAULT '';

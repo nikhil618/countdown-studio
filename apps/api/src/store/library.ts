@@ -1,4 +1,4 @@
-import { and, eq, inArray, desc, isNotNull, like } from 'drizzle-orm';
+import { and, eq, inArray, desc, isNotNull, like, sql } from 'drizzle-orm';
 import { FULL_SHEET, LOOK_NAME } from '@studio/shared';
 import type {
   Asset,
@@ -75,6 +75,7 @@ export function assetDtos(db: Db, rows: AssetRow[]): AssetDetail[] {
       shotId: shots.id,
       projectId: projects.id,
       projectName: projects.name,
+      archivedAt: projects.archivedAt,
     })
     .from(shotRefs)
     .innerJoin(shots, eq(shots.id, shotRefs.shotId))
@@ -112,6 +113,7 @@ export function assetDtos(db: Db, rows: AssetRow[]): AssetDetail[] {
         project_name: u.projectName,
         shot_id: u.shotId,
         shot_code: codes.get(u.shotId) ?? '',
+        archived: !!u.archivedAt,
       }));
     return {
       id: r.id,
@@ -450,17 +452,32 @@ export function useVersion(db: Db, id: string, kind: string, body: UseVersionBod
   });
 }
 
-/** Removes an asset from the library. Refused while any shot uses it. */
+/**
+ * Removes an asset, with all its versions, from the library. Refused while a shot uses it, except
+ * in archived projects: their shots lose it. Finished takes keep their own copies of the files.
+ */
 export function deleteAsset(db: Db, id: string, kind: string) {
   const a = getAsset(db, id, kind);
-  if (a.used_by.length > 0) {
+  const live = a.used_by.filter((u) => !u.archived);
+  if (live.length > 0) {
+    const names = [...new Set(live.map((u) => u.project_name))].join(', ');
     throw conflict({
       code: 'ASSET_IN_USE',
-      message: 'Shots still use it, so it can’t be removed.',
-      used_by: a.used_by,
+      message: `Shots still use it, so it can’t be removed. Take it off them, or archive the project: ${names}.`,
+      used_by: live,
     });
   }
-  db.delete(assets).where(eq(assets.id, id)).run();
+  db.transaction((tx) => {
+    const lose = a.used_by.map((u) => u.shot_id);
+    if (lose.length) {
+      tx.delete(shotRefs).where(eq(shotRefs.assetId, id)).run();
+      tx.update(shots)
+        .set({ revision: sql`${shots.revision} + 1`, updatedAt: now() })
+        .where(inArray(shots.id, lose))
+        .run();
+    }
+    tx.delete(assets).where(eq(assets.id, id)).run();
+  });
 }
 
 /** Every tag in the library, with how many pictures carry it. */

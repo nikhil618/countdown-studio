@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  ArchiveProjectBody,
   CreateProjectBody,
   CreateShotsBody,
   DeleteProjectBody,
@@ -15,6 +16,7 @@ import {
 import type { Db } from '../db/index.js';
 import { notFound, parse } from '../lib/http.js';
 import {
+  archiveProject,
   createProject,
   deleteProject,
   getProject,
@@ -50,6 +52,10 @@ export async function projectRoutes(app: FastifyInstance, opts: { db: Db }) {
     deleteProject(db, parse(Id, req.params).id, parse(DeleteProjectBody, req.body).confirmation);
     return reply.status(204).send();
   });
+
+  app.put('/projects/:id/archived', async (req) =>
+    archiveProject(db, parse(Id, req.params).id, parse(ArchiveProjectBody, req.body).archived),
+  );
 
   // Assets brought into a project, each pinned at a version.
   app.get('/projects/:id/assets', async (req) => {

@@ -165,6 +165,8 @@ export function DeleteProjectDialog({
       qc.removeQueries({ queryKey: ['project', project.id] });
       void qc.invalidateQueries({ queryKey: ['projects'] });
       void qc.invalidateQueries({ queryKey: ['problems'] });
+      void qc.invalidateQueries({ queryKey: ['library'] });
+      void qc.invalidateQueries({ queryKey: ['asset'] });
       onClose();
     },
   });

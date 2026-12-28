@@ -296,6 +296,7 @@ describe('library', () => {
         project_name: 'The Countdown',
         shot_id: shot.id,
         shot_code: 'S1-C1',
+        archived: false,
       },
     ]);
 
@@ -316,5 +317,51 @@ describe('library', () => {
     expect(
       (await app.inject({ method: 'DELETE', url: `/api/library/character/${kai.id}` })).statusCode,
     ).toBe(204);
+  });
+
+  it('lets an asset go once only archived projects use it', async () => {
+    const kai = (await importImage({ kind: 'character', name: 'Kai' })).body!.asset;
+    const put = (url: string, payload: object) =>
+      app.inject({ method: 'PUT', url: `/api${url}`, payload });
+    const use = async (name: string) => {
+      const d = await newProject({ name, asset_ids: [kai.id] });
+      const made = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${d.project.id}/shots`,
+        payload: { request_id: name, shots: [{ part: 'Sewer', title: 'In' }] },
+      });
+      const shot = Shot.parse(made.json().shots[0]);
+      const refs = [{ asset_id: kai.id, role: 'picture' }];
+      const r = await put(`/shots/${shot.id}/materials`, { expected_revision: 1, refs });
+      expect(r.statusCode).toBe(200);
+      return { project: d.project.id, shot: shot.id };
+    };
+    const remove = () => app.inject({ method: 'DELETE', url: `/api/library/character/${kai.id}` });
+    const old = await use('Old one');
+    const current = await use('New one');
+
+    const away = await put(`/projects/${old.project}/archived`, { archived: true });
+    expect(ProjectDetail.parse(away.json()).project.archived_at).toBeTruthy();
+
+    // The project in use still holds it, and is the only one named.
+    const refused = await remove();
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().detail.message).toContain('New one');
+    expect(refused.json().detail.message).not.toContain('Old one');
+
+    await put(`/projects/${current.project}/archived`, { archived: true });
+    // One brought back holds it again.
+    await put(`/projects/${old.project}/archived`, { archived: false });
+    expect((await remove()).statusCode).toBe(409);
+    await put(`/projects/${old.project}/archived`, { archived: true });
+    expect((await remove()).statusCode).toBe(204);
+
+    const back = ProjectDetail.parse(
+      (await put(`/projects/${old.project}/archived`, { archived: false })).json(),
+    );
+    expect(back.project.archived_at).toBeNull();
+    expect(back.assets).toEqual([]);
+    expect(back.shots).toHaveLength(1);
+    expect(back.shots[0]).toMatchObject({ id: old.shot, refs: [] });
   });
 });

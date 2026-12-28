@@ -227,6 +227,12 @@ the automatic retry on a declined request.
    take up, and deletes them for good when you confirm. Takes in the cut, the newest take of a
    shot with none there, takes a kept one was joined onto, open builds and the library all stay.
    Deleted files don't come back with a database backup.
+6. **Archive**, next to a project's name on **Projects**, puts an old project away without deleting
+   anything. It moves to **Archived projects** at the bottom of the page, where **Bring back**
+   opens it again. Renders still waiting or on a pod have to finish or be stopped first.
+   An archived project no longer keeps its characters, places and other assets in the library:
+   **Remove from library** deletes such an asset with all its versions. The archived shots lose it,
+   and need another reference if you bring the project back. Finished takes stay.
 
 Clips are saved under `DATA_DIR` as soon as the pod finishes. Its `cache` folder holds small
 pictures and clips made from them. You can delete it; the studio makes them again.

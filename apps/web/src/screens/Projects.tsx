@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useQuery, useQueries } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import type { Project } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
 import { ErrorText, Filmstrip, btnLink, btnPrimary, btnQuiet } from '../components/ui';
@@ -15,7 +16,8 @@ function countLine(c: { shots: number; rendered: number }) {
 export function ProjectsScreen() {
   const { projectId, setProject } = useCurrent();
   const list = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const projects = list.data ?? [];
+  const projects = (list.data ?? []).filter((p) => !p.archived_at);
+  const archived = (list.data ?? []).filter((p) => p.archived_at);
   const currentId = projects.some((p) => p.id === projectId) ? projectId : projects[0]?.id;
   // Each card shows its project's strip, so load the details.
   const details = useQueries({
@@ -28,6 +30,7 @@ export function ProjectsScreen() {
   const now = currentId ? detailOf(currentId) : undefined;
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
   const close = () => setDialog(null);
+  const archive = useArchive();
 
   return (
     <main className="mx-auto flex w-full max-w-[1560px] flex-col gap-12 px-6 py-10">
@@ -57,6 +60,14 @@ export function ProjectsScreen() {
               </button>
               <button
                 type="button"
+                className={btnQuiet}
+                disabled={archive.isPending}
+                onClick={() => archive.mutate({ id: now.project.id, archived: true })}
+              >
+                {archive.isPending ? 'Archiving…' : 'Archive'}
+              </button>
+              <button
+                type="button"
                 className={`${btnLink} text-warn!`}
                 onClick={() => setDialog('delete')}
               >
@@ -64,6 +75,7 @@ export function ProjectsScreen() {
               </button>
             </div>
           </div>
+          {archive.variables?.id === now.project.id && <ErrorText error={archive.error} />}
           <Filmstrip shots={now.shots} height="h-16" />
           <p className="m-0 text-[13px] text-muted">
             Outlined frames are planned, filled ones are rendered.
@@ -76,7 +88,7 @@ export function ProjectsScreen() {
       <section aria-label="All projects" className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-4">
           <h2 className="m-0 text-xl font-semibold">
-            {projects.length ? 'All projects' : 'Start your first project'}
+            {list.data?.length ? 'All projects' : 'Start your first project'}
           </h2>
           <div className="flex flex-wrap gap-3">
             <Link to="/projects/import" className={btnQuiet}>
@@ -116,6 +128,75 @@ export function ProjectsScreen() {
           </Link>
         </div>
       </section>
+
+      {archived.length > 0 && <Archived list={archived} />}
     </main>
+  );
+}
+
+function useArchive() {
+  const qc = useQueryClient();
+  const { projectId, setProject } = useCurrent();
+  return useMutation({
+    mutationFn: (b: { id: string; archived: boolean }) => api.archiveProject(b.id, b.archived),
+    onSuccess: (d, b) => {
+      if (b.archived && projectId === b.id) setProject(undefined);
+      if (!b.archived) setProject(b.id);
+      qc.setQueryData(['project', b.id], d);
+      // The library says which projects use an asset, and lists storyboards.
+      for (const key of ['projects', 'library', 'asset'])
+        void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+}
+
+/** Projects put away: nothing in them is lost, and they can come back. */
+function Archived({ list }: { list: Project[] }) {
+  const archive = useArchive();
+  const [deleting, setDeleting] = useState<Project | null>(null);
+  return (
+    <details aria-label="Archived projects" className="flex flex-col gap-4">
+      <summary className="min-h-11 cursor-pointer content-center text-[15px] text-muted">
+        Archived projects ({list.length})
+      </summary>
+      <p className="m-0 mb-3 text-[13px] text-muted">
+        Shots and takes are kept. Library assets that only archived projects use can be removed.
+      </p>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {list.map((p) => (
+          <li
+            key={p.id}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line px-4 py-2"
+          >
+            <span className="text-[15px]">
+              {p.name}
+              <br />
+              <span className="text-[13px] text-muted">{countLine(p.counts)}</span>
+            </span>
+            <span className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                aria-label={`Bring back ${p.name}`}
+                className={btnQuiet}
+                disabled={archive.isPending}
+                onClick={() => archive.mutate({ id: p.id, archived: false })}
+              >
+                Bring back
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete ${p.name}`}
+                className={`${btnLink} text-warn!`}
+                onClick={() => setDeleting(p)}
+              >
+                Delete
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <ErrorText error={archive.error} />
+      {deleting && <DeleteProjectDialog project={deleting} onClose={() => setDeleting(null)} />}
+    </details>
   );
 }

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import {
   ACTIVE_JOB_STATUSES,
   type CreateWorkflowBody,
@@ -347,7 +347,7 @@ export function setDefault(
 }
 
 /**
- * Workflows something still needs: the defaults (global, and of projects that exist), and those of
+ * Workflows something still needs: the defaults (global, and of projects not archived), and those of
  * unfinished jobs, which include the views an open build has on hold.
  */
 export function workflowsInUse(db: Db): Set<string> {
@@ -356,6 +356,7 @@ export function workflowsInUse(db: Db): Set<string> {
     ...db
       .select({ id: projects.id })
       .from(projects)
+      .where(isNull(projects.archivedAt))
       .all()
       .map((p) => p.id),
   ]);

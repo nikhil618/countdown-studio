@@ -31,6 +31,8 @@ export const projects = sqliteTable('projects', {
   direction: text('direction').notNull().default(''),
   frameShape: text('frame_shape').notNull().default('16:9'),
   revision: integer('revision').notNull().default(1),
+  /** When it was put away; null for a project in use. */
+  archivedAt: text('archived_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
