@@ -6,7 +6,7 @@ import type { Batch, Costs, Job, Pod, Shot } from '@studio/shared';
 import { api } from '../api';
 import { ClipFlag } from '../components/ClipCheck';
 import { useCurrent } from '../state';
-import { STATE } from '../components/pods';
+import { NotSetUp, STATE, lacking } from '../components/pods';
 import { Badge, ErrorText, Working, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 import { ago, lasts, since, useNow } from '../components/time';
 
@@ -523,7 +523,7 @@ function PodCard({
   } else {
     state = 'Free';
   }
-  const missing = (p.checks ?? []).filter((c) => c.missing_nodes.length || c.missing_models.length);
+  const missing = lacking(p).used;
   const meta = [
     p.gpu,
     p.down_since
@@ -607,6 +607,7 @@ function PodCard({
         </p>
       )}
       <p className="m-0 text-[13px] text-muted">{meta}</p>
+      <NotSetUp p={p} />
     </article>
   );
 }

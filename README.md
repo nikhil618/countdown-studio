@@ -107,7 +107,8 @@ The web app is on <http://localhost:5173> (it forwards `/api` to the API on port
    (user name and password, token, or none), type the variable **name** (`POD_1_PASSWORD`),
    and click **Add pod**. Optionally set its dollars an hour to see costs.
 5. Click **Check**. The pod should show **Working**, and the check lists any nodes or models
-   your workflows need that the pod is missing.
+   your workflows need that the pod is missing. Workflows that aren't a default and have no job
+   waiting are only listed in a closed note, as nothing needs them.
 
 The studio never stores or shows the password itself, only the variable's name.
 

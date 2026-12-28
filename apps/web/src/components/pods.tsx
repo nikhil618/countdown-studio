@@ -14,6 +14,33 @@ export const STATE: Record<Pod['state'], [string, boolean]> = {
   no_password: ['Password not in .env', true],
 };
 
+/** Checked workflows this pod lacks something for: those in use, and those nothing needs now. */
+export function lacking(p: Pod) {
+  const bad = (p.checks ?? []).filter((c) => c.missing_nodes.length || c.missing_models.length);
+  return {
+    used: bad.filter((c) => c.in_use !== false),
+    unused: bad.filter((c) => c.in_use === false),
+  };
+}
+
+/** A quiet, closed note naming the workflows that aren't set up on this pod and aren't in use. */
+export function NotSetUp({ p }: { p: Pod }) {
+  const { unused } = lacking(p);
+  if (!unused.length) return null;
+  return (
+    <details className="text-[13px] text-muted">
+      <summary className="cursor-pointer">
+        {unused.length === 1
+          ? '1 workflow you don’t use isn’t set up'
+          : `${unused.length} workflows you don’t use aren’t set up`}
+      </summary>
+      <p className="mt-1.5 mb-0">
+        {unused.map((c) => c.name).join(', ')}. Nothing to do unless you choose one in Settings.
+      </p>
+    </details>
+  );
+}
+
 export function podMeta(p: Pod): string {
   if (p.state === 'offline')
     return `${p.last_error ?? 'No answer.'} Start it again in RunPod, then it rejoins by itself.`;
@@ -31,11 +58,13 @@ export function podMeta(p: Pod): string {
     mem && mem.warnings.length === 0 ? 'Keeps models loaded between jobs.' : undefined,
   ];
   if (p.checks) {
-    const bad = p.checks.filter((c) => c.missing_nodes.length || c.missing_models.length);
+    const { used: bad, unused } = lacking(p);
     parts.push(
       bad.length
         ? `Missing pieces for ${bad.map((c) => c.name).join(', ')}. See Workflows.`
-        : 'Has every node and model the workflows need.',
+        : unused.length
+          ? 'Has every node and model the workflows you use need.'
+          : 'Has every node and model the workflows need.',
     );
     const lacks = (k: 'studio_nodes' | 'studio_extras' | 'studio_redo' | 'sparse_attention') =>
       p.checks!.some((c) => c[k] === false) && !p.checks!.some((c) => c[k]);

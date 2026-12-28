@@ -245,6 +245,39 @@ describe('pod pool', () => {
     expect(fakes[0]!.uploads).toHaveLength(2);
   });
 
+  it('says which checked workflows are in use, as defaults and jobs change', async () => {
+    const [p] = await setup(1);
+    fakes[0]!.models = ['other.safetensors'];
+    const main = (await inject('GET', '/api/workflow-defaults')).json().shot_video as string;
+    const copy = (
+      await inject('POST', `/api/workflows/${main}/duplicate`, { name: 'Old one' })
+    ).json().id as string;
+    await inject('POST', `/api/pods/${p!.id}/check`, {});
+    const inUse = async () => {
+      const [pod] = (await inject('GET', '/api/pods')).json();
+      const checks = Pod.parse(pod).checks!;
+      expect(checks.every((c) => c.missing_models.length === 1)).toBe(true);
+      return Object.fromEntries(checks.map((c) => [c.workflow_id, c.in_use]));
+    };
+    expect(await inUse()).toEqual({ [main]: true, [copy]: false });
+
+    // A waiting job needs it, without checking the pod again. Taken out, nothing does.
+    const { project, shots: list } = await shots(1);
+    await inject('POST', `/api/shots/${list[0]!.id}/submit`, { workflow_id: copy });
+    expect(await inUse()).toEqual({ [main]: true, [copy]: true });
+    const [j] = await allJobs(project.id);
+    expect((await inject('POST', `/api/jobs/${j!.id}/cancel`, {})).statusCode).toBe(200);
+    expect(await inUse()).toEqual({ [main]: true, [copy]: false });
+
+    // So does a project that has it as its default.
+    const set = await inject('PUT', `/api/projects/${project.id}/workflow-defaults`, {
+      purpose: 'shot_video',
+      workflow_id: copy,
+    });
+    expect(set.statusCode).toBe(200);
+    expect(await inUse()).toEqual({ [main]: true, [copy]: true });
+  });
+
   it('only sends a job to pods that have its nodes and models', async () => {
     const pods = await setup(2);
     fakes[0]!.classes = fakes[0]!.classes.filter((c) => c !== 'StartFrameEncode');

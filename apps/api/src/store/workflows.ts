@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
+  ACTIVE_JOB_STATUSES,
   type CreateWorkflowBody,
   type ProjectWorkflowDefaults,
   type Workflow,
@@ -343,6 +344,48 @@ export function setDefault(
       set: { workflowId },
     })
     .run();
+}
+
+/**
+ * Workflows something still needs: the defaults (global, and of projects that exist), and those of
+ * unfinished jobs, which include the views an open build has on hold.
+ */
+export function workflowsInUse(db: Db): Set<string> {
+  const scopes = new Set([
+    'global',
+    ...db
+      .select({ id: projects.id })
+      .from(projects)
+      .all()
+      .map((p) => p.id),
+  ]);
+  const defaults = db.select().from(workflowDefaults).all();
+  const waiting = db
+    .selectDistinct({ id: jobs.workflowId })
+    .from(jobs)
+    .where(inArray(jobs.status, ['staged', 'held', ...ACTIVE_JOB_STATUSES]))
+    .all();
+  return new Set([
+    ...defaults.filter((d) => scopes.has(d.scope)).map((d) => d.workflowId),
+    ...waiting.map((j) => j.id),
+  ]);
+}
+
+/** Which of these checked workflows are in use. */
+export function usedAmong(db: Db, checked: string[]): Set<string> {
+  const used = workflowsInUse(db);
+  const has = new Set(checked);
+  const familyOf = new Map(
+    db
+      .select({ id: workflows.id, family: workflows.family })
+      .from(workflows)
+      .all()
+      .map((w) => [w.id, w.family]),
+  );
+  // One in use that this pod wasn't checked for yet, as after a studio update: the check of its
+  // other version is the best there is to go on.
+  const unchecked = new Set([...used].filter((id) => !has.has(id)).map((id) => familyOf.get(id)));
+  return new Set(checked.filter((id) => used.has(id) || unchecked.has(familyOf.get(id))));
 }
 
 // ---------- Built-ins ----------

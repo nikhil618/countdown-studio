@@ -29,6 +29,13 @@ const pod = (id: string, name: string, extra: object = {}) => ({
   created_at: t,
   ...extra,
 });
+const check = (name: string, model: string, in_use: boolean) => ({
+  workflow_id: name,
+  name,
+  missing_nodes: [],
+  missing_models: [model],
+  in_use,
+});
 const job = (id: string, extra: object) => ({
   id,
   kind: 'shot_video',
@@ -94,7 +101,13 @@ describe('Render screen', () => {
         }
         if (path === '/api/pods')
           return Response.json([
-            pod('pod_1', 'Pod 1', { active_jobs: 1 }),
+            pod('pod_1', 'Pod 1', {
+              active_jobs: 1,
+              checks: [
+                check('H3 shot v2', 'h3.safetensors', true),
+                check('Old look v3', 'qwen.safetensors', false),
+              ],
+            }),
             pod('pod_2', 'Pod 2', { state: 'offline', down_since: t }),
           ]);
         if (path === '/api/jobs') return Response.json(url.includes('active=true') ? active : []);
@@ -136,6 +149,11 @@ describe('Render screen', () => {
     expect(screen.getByText('Not answering')).toBeInTheDocument();
     expect(screen.getByText(/RTX 5090, 3 references already on it/)).toBeInTheDocument();
     expect(screen.getByText(/stopped answering while rendering/)).toBeInTheDocument();
+    // Only a workflow in use gets the warning; the other is named in a closed note.
+    expect(screen.getByText('Can’t run H3 shot v2: missing h3.safetensors.')).toBeInTheDocument();
+    const note = screen.getByText('1 workflow you don’t use isn’t set up').closest('details')!;
+    expect(note).not.toHaveAttribute('open');
+    expect(note).toHaveTextContent('Old look v3');
     expect(screen.getByRole('button', { name: 'Take S1-C3 out of the queue' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Render on another pod' }));
