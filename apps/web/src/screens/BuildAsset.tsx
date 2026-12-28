@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
-  BUILD_VIEWS,
+  FULL_SHEET,
+  LOOK_NAME,
   type AssetBuild,
   type Attachment,
   type BuildKind,
@@ -20,6 +21,7 @@ import { UseFromLibrary } from '../components/UseFromLibrary';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 import { Pic } from '../components/Pic';
 import { Spinner } from '../components/Spinner';
+import { WordsCheck } from '../components/WordsCheck';
 
 const KINDS: [BuildKind, string][] = [
   ['character', 'Character'],
@@ -205,6 +207,9 @@ export function BuildAssetScreen() {
   );
 }
 
+/** The stored file behind a picture's address. */
+const shaOf = (url?: string | null) => /\/files\/([0-9a-f]{64})/.exec(url ?? '')?.[1];
+
 const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 const making = (b?: AssetBuild) =>
@@ -300,7 +305,7 @@ function AddView({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) {
   const [name, setName] = useState('');
   const [ask, setAsk] = useState('');
   const add = useMutation({
-    mutationFn: () => api.addView(b.id, { name: name.trim(), ask: ask.trim() }),
+    mutationFn: (v: { name: string; ask?: string }) => api.addView(b.id, v),
     onSuccess: (x) => {
       set(x);
       setName('');
@@ -310,10 +315,24 @@ function AddView({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) {
   });
   if (!open)
     return (
-      <div>
-        <button type="button" className={btnLink} onClick={() => setOpen(true)}>
-          Add a view
-        </button>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {b.more_views.map((v) => (
+            <button
+              key={v}
+              type="button"
+              className={btnQuiet}
+              disabled={add.isPending}
+              onClick={() => add.mutate({ name: v })}
+            >
+              Add {v}
+            </button>
+          ))}
+          <button type="button" className={btnLink} onClick={() => setOpen(true)}>
+            {b.more_views.length ? 'Add another view' : 'Add a view'}
+          </button>
+        </div>
+        <ErrorText error={add.error} />
       </div>
     );
   return (
@@ -321,7 +340,7 @@ function AddView({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) {
       className="flex flex-col gap-2.5"
       onSubmit={(e) => {
         e.preventDefault();
-        if (name.trim() && ask.trim()) add.mutate();
+        if (name.trim() && ask.trim()) add.mutate({ name: name.trim(), ask: ask.trim() });
       }}
     >
       <div className="flex flex-wrap gap-2.5">
@@ -583,7 +602,7 @@ function Builder({
     mutationFn: async () => {
       if (name !== b.name || words !== b.exact_words)
         await api.patchBuild(b.id, { name, exact_words: words });
-      return api.saveBuild(b.id, also);
+      return api.saveBuild(b.id, also, cover === LOOK_NAME ? undefined : cover);
     },
     onSuccess: (r) => {
       set(r.build);
@@ -591,6 +610,21 @@ function Builder({
       void qc.invalidateQueries({ queryKey: ['project'] });
     },
   });
+
+  // A view corrected after the look was accepted no longer matches it, so ask which one shows.
+  const ready = b.views.filter((v) => v.status === 'ready');
+  const corrected = ready.filter((v) => v.note);
+  const [chosenCover, setCover] = useState<string>();
+  const cover = !corrected.length
+    ? LOOK_NAME
+    : ready.some((v) => v.name === chosenCover) || chosenCover === LOOK_NAME
+      ? chosenCover!
+      : (ready.find((v) => v.name === FULL_SHEET) ?? corrected[0]!).name;
+  // The words are held against the accepted full sheet; without one, against the accepted look.
+  const accepted = b.views.find((v) => v.name === FULL_SHEET && v.accepted && v.url);
+  const sheetSha = shaOf(accepted?.url);
+  const [openedWith] = useState(sheetSha);
+  const wordsSha = sheetSha ?? shaOf(b.look?.url);
 
   const what = b.kind;
   const cur = b.rounds[round];
@@ -958,6 +992,19 @@ function Builder({
             className="w-full resize-y rounded-lg border border-[#75798c] bg-ground px-3.5 py-3 text-[15px] leading-normal text-ink"
           />
         </label>
+        {wordsSha && !saved && (
+          <WordsCheck
+            kind={b.kind}
+            name={name}
+            words={words}
+            sha256={wordsSha}
+            auto={!!sheetSha && sheetSha !== openedWith && !!words.trim()}
+            onUse={(w) => {
+              setWords(w);
+              patch.mutate({ exact_words: w });
+            }}
+          />
+        )}
         <div className="flex flex-col gap-2.5">
           <h2 className="m-0 text-[15px] font-medium">Before it’s saved</h2>
           {(
@@ -967,7 +1014,11 @@ function Builder({
                 allOk,
                 b.look && !b.views.length
                   ? 'No views kept'
-                  : `Accept its ${b.views.length || BUILD_VIEWS[b.kind].length} views`,
+                  : b.views.length === 1
+                    ? `Accept its ${b.views[0]!.name}`
+                    : b.views.length
+                      ? `Accept its ${b.views.length} views`
+                      : 'Accept its views',
               ],
               [named, 'Give it a name'],
             ] as const
@@ -988,6 +1039,36 @@ function Builder({
             />
             Also add it to {projectName ?? 'this project'}
           </label>
+        )}
+        {corrected.length > 0 && !saved && (
+          <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
+            <legend className="p-0 pb-1.5 text-[13px] text-muted">
+              {corrected.map((v) => v.name).join(' and ')} changed after you accepted the look.
+              Which picture is the cover?
+            </legend>
+            {[{ name: LOOK_NAME, url: b.look?.url ?? null }, ...ready].map((v) => (
+              <label
+                key={v.name}
+                className="flex min-h-11 cursor-pointer items-center gap-3 text-sm"
+              >
+                <input
+                  type="radio"
+                  name="cover"
+                  className="size-[18px] flex-none accent-accent"
+                  checked={cover === v.name}
+                  onChange={() => setCover(v.name)}
+                />
+                {v.url && (
+                  <Pic
+                    src={v.url}
+                    alt=""
+                    className="h-10 w-16 rounded bg-[#262837] object-contain"
+                  />
+                )}
+                {v.name === LOOK_NAME ? 'The accepted look' : v.name}
+              </label>
+            ))}
+          </fieldset>
         )}
         <div className="mt-auto flex flex-col gap-2.5">
           {saved ? (

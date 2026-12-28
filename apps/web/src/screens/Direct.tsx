@@ -1254,6 +1254,13 @@ function ShotPane({
   const experimental = useExperimental();
   const pictures = shot.refs.filter((r) => r.role === 'picture');
   const voices = shot.refs.filter((r) => r.role === 'voice');
+  /** Characters on the shot whose own voice isn't. */
+  const missingVoices = detail.assets.filter(
+    (a) =>
+      a.voice_id &&
+      pictures.some((r) => r.asset_id === a.asset_id) &&
+      !voices.some((r) => r.asset_id === a.voice_id),
+  );
   const take = takes.data?.[0];
   const clip = take?.outputs.find((o) => o.mime.startsWith('video/')) ?? take?.outputs[0];
   const busy = shot.status === 'queued' || shot.status === 'running';
@@ -1627,9 +1634,20 @@ function ShotPane({
             </div>
             {voices.map((v, n) => (
               <div key={v.asset_id} className="flex items-center gap-2.5 text-[13px]">
-                <span>{v.name}</span>
+                <span>{v.voice_of ? `The voice of ${v.voice_of}` : v.name}</span>
                 <span className="ml-auto text-faint">Voice {n + 1}</span>
               </div>
+            ))}
+            {missingVoices.map((c) => (
+              <button
+                key={c.asset_id}
+                type="button"
+                className={btnQuiet}
+                disabled={voices.length >= MAX_VOICES || refs.isPending}
+                onClick={() => toggle(c.voice_id!, 'voice')}
+              >
+                Add the voice of {c.name}
+              </button>
             ))}
             <PlaceWarning shot={shot} />
           </>

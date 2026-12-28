@@ -495,4 +495,14 @@ export const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  // Words and the cover's name belong to a version, and a character can have a voice.
+  `
+  ALTER TABLE asset_versions ADD COLUMN cover TEXT NOT NULL DEFAULT '';
+  ALTER TABLE asset_versions ADD COLUMN exact_words TEXT NOT NULL DEFAULT '';
+  ALTER TABLE asset_versions ADD COLUMN front_sha256 TEXT;
+  UPDATE asset_versions SET exact_words =
+    (SELECT a.exact_words FROM assets a WHERE a.id = asset_versions.asset_id);
+  ALTER TABLE assets DROP COLUMN exact_words;
+  ALTER TABLE assets ADD COLUMN voice_id TEXT REFERENCES assets(id) ON DELETE SET NULL;
+  `,
 ];

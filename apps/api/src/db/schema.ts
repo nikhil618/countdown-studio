@@ -13,7 +13,15 @@ import type {
   ShotStaging,
   TakeReason,
 } from '@studio/shared';
-import { sqliteTable, text, integer, real, primaryKey, index } from 'drizzle-orm/sqlite-core';
+import {
+  sqliteTable,
+  text,
+  integer,
+  real,
+  primaryKey,
+  index,
+  type AnySQLiteColumn,
+} from 'drizzle-orm/sqlite-core';
 
 export const projects = sqliteTable('projects', {
   id: text('id').primaryKey(),
@@ -183,7 +191,10 @@ export const assets = sqliteTable('assets', {
   kind: text('kind').notNull(),
   name: text('name').notNull(),
   notes: text('notes').notNull().default(''),
-  exactWords: text('exact_words').notNull().default(''),
+  /** A character's voice: another asset, of kind voice. */
+  voiceId: text('voice_id').references((): AnySQLiteColumn => assets.id, {
+    onDelete: 'set null',
+  }),
   /** Free labels; imports that share one can be combined into one asset. */
   tags: text('tags', { mode: 'json' }).notNull().default([]).$type<string[]>(),
   currentVersion: integer('current_version').notNull().default(1),
@@ -205,7 +216,13 @@ export const assetVersions = sqliteTable(
     createdAt: text('created_at').notNull(),
     /** For a place: what its picture shows and from where, as the model saw it. */
     shows: text('shows'),
-    /** Extra views made by the asset builder: front, side and so on. */
+    /** What the cover shows, such as Full sheet; empty for the look it was made from. */
+    cover: text('cover').notNull().default(''),
+    /** Exact words used in every prompt with this version. */
+    exactWords: text('exact_words').notNull().default(''),
+    /** The front figure cut out of a cover that shows several, for a redo to start from. */
+    frontSha256: text('front_sha256'),
+    /** Its other pictures: a character's full sheet, a place's reverse angle and so on. */
     views: text('views', { mode: 'json' })
       .notNull()
       .default([])

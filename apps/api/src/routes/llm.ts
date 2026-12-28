@@ -340,7 +340,8 @@ export async function llmRoutes(
     const p = parse(ViewId, req.params);
     return acceptViews(db, p.id, p.name === 'all' ? 'all' : [p.name]);
   });
-  app.post('/asset-builds/:id/save', async (req) =>
-    saveBuild(db, parse(BuildId, req.params).id, parse(SaveBuildBody, req.body).add_to_project),
-  );
+  app.post('/asset-builds/:id/save', async (req) => {
+    const b = parse(SaveBuildBody, req.body);
+    return saveBuild(db, parse(BuildId, req.params).id, b.add_to_project, b.cover);
+  });
 }

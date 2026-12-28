@@ -338,15 +338,32 @@ describe('backups', () => {
     const file = path.join(dir, 'studio.db');
     const db = openDb(file);
     // Undo the newest migration, as if the database came from the release before it.
-    db.$client.exec(`DROP TABLE imports;`);
-    db.$client.pragma('user_version = 31');
+    db.$client.exec(`
+      INSERT INTO blobs VALUES ('${'a'.repeat(64)}', 'image/png', 1, 'then');
+      INSERT INTO assets (id, kind, name, created_at, updated_at)
+        VALUES ('ast_1', 'character', 'Kai', 'then', 'then');
+      INSERT INTO asset_versions (asset_id, version, sha256, filename, created_at)
+        VALUES ('ast_1', 1, '${'a'.repeat(64)}', 'kai.png', 'then');
+      ALTER TABLE assets DROP COLUMN voice_id;
+      ALTER TABLE assets ADD COLUMN exact_words TEXT NOT NULL DEFAULT '';
+      UPDATE assets SET exact_words = 'Kai, a grey hoodie';
+      ALTER TABLE asset_versions DROP COLUMN cover;
+      ALTER TABLE asset_versions DROP COLUMN exact_words;
+      ALTER TABLE asset_versions DROP COLUMN front_sha256;
+    `);
+    db.$client.pragma('user_version = 32');
     db.$client.close();
 
-    openDb(file).$client.close();
+    const upgraded = openDb(file);
+    // Each version gets the words its asset had.
+    expect(upgraded.$client.prepare('SELECT exact_words FROM asset_versions').all()).toEqual([
+      { exact_words: 'Kai, a grey hoodie' },
+    ]);
+    upgraded.$client.close();
     const kept = listBackups(path.join(dir, 'backups'));
     expect(kept.map((b) => b.reason)).toEqual(['upgrade']);
     const old = new Database(path.join(dir, 'backups', kept[0]!.name), { readonly: true });
-    expect(old.pragma('user_version', { simple: true })).toBe(31);
+    expect(old.pragma('user_version', { simple: true })).toBe(32);
     old.close();
 
     // Opening an up-to-date database makes no copy.

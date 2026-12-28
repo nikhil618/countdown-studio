@@ -26,7 +26,7 @@ import { readItems } from '../import/files.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
-import { importAsset } from './library.js';
+import { bringVoices, importAsset } from './library.js';
 import { createProject, getProject } from './projects.js';
 import { createShots } from './shots.js';
 
@@ -278,6 +278,8 @@ export function createFromImport(db: Db, id: string): ProjectDetail {
           names: p.names.length === 1 && plain(p.names[0]!) === plain(p.library) ? [] : p.names,
         })
         .run();
+
+    bringVoices(t, [...pins.keys()]);
 
     if (draft.shots.length) {
       const missing = missingRefs(draft);

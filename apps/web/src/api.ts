@@ -45,6 +45,11 @@ import {
   CombineTagResult,
   type CombineTagBody,
   type PatchAssetBody,
+  type EditAssetBody,
+  type UseVersionBody,
+  type CheckWordsBody,
+  UploadedPicture,
+  WordsCheck,
   type PatchProjectBody,
   Project,
   ProjectAsset,
@@ -205,6 +210,14 @@ export const api = {
   ) => call('POST', '/api/library/import', ImportResult, upload(fields, file)),
   patchAsset: (kind: AssetKind, id: string, body: PatchAssetBody) =>
     call('PATCH', `/api/library/${kind}/${id}`, AssetDetail, body),
+  /** Stores a picture for an edit; it is on no asset until the edit is saved. */
+  uploadPicture: (file: File) =>
+    call('POST', '/api/library/pictures', UploadedPicture, upload({}, file)),
+  editAsset: (kind: AssetKind, id: string, body: EditAssetBody) =>
+    call('POST', `/api/library/${kind}/${id}/edit`, AssetDetail, body),
+  useVersion: (kind: AssetKind, id: string, body: UseVersionBody) =>
+    call('POST', `/api/library/${kind}/${id}/current`, AssetDetail, body),
+  checkWords: (body: CheckWordsBody) => call('POST', '/api/library/check-words', WordsCheck, body),
   replaceAsset: (kind: AssetKind, id: string, file: File) =>
     call('POST', `/api/library/${kind}/${id}/versions`, ImportResult, upload({}, file)),
   deleteAsset: (kind: AssetKind, id: string) => call('DELETE', `/api/library/${kind}/${id}`, null),
@@ -495,7 +508,7 @@ export const api = {
     id: string,
     body: { kind?: BuildKind; name?: string; exact_words?: string; hold_views?: boolean },
   ) => call('PATCH', `/api/asset-builds/${id}`, AssetBuild, body),
-  addView: (id: string, body: { name: string; ask: string; note?: string }) =>
+  addView: (id: string, body: { name: string; ask?: string; note?: string }) =>
     call('POST', `/api/asset-builds/${id}/views`, AssetBuild, body),
   buildMessage: (id: string, text: string, attachments: Attachment[] = []) =>
     call('POST', `/api/asset-builds/${id}/messages`, AssetBuild, { text, attachments }),
@@ -530,12 +543,12 @@ export const api = {
       AssetBuild,
       {},
     ),
-  saveBuild: (id: string, add_to_project: boolean) =>
+  saveBuild: (id: string, add_to_project: boolean, cover?: string) =>
     call(
       'POST',
       `/api/asset-builds/${id}/save`,
       z.object({ build: AssetBuild, asset: AssetDetail }),
-      { add_to_project },
+      { add_to_project, cover },
     ),
 };
 

@@ -1,11 +1,14 @@
-import { and, eq, inArray, desc, like } from 'drizzle-orm';
+import { and, eq, inArray, desc, isNotNull, like } from 'drizzle-orm';
+import { FULL_SHEET, LOOK_NAME } from '@studio/shared';
 import type {
   Asset,
   AssetDetail,
   AssetKind,
   AssetVersion,
   CombineTagBody,
+  EditAssetBody,
   PatchAssetBody,
+  UseVersionBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import {
@@ -48,7 +51,9 @@ function versionDto(
     bytes: b.bytes,
     url: fileUrl(v.sha256),
     created_at: v.createdAt,
-    views: v.views.map((x) => ({ name: x.name, url: fileUrl(x.sha256) })),
+    cover: v.cover,
+    exact_words: v.exactWords,
+    views: v.views.map((x) => ({ ...x, url: fileUrl(x.sha256) })),
   };
 }
 
@@ -76,6 +81,21 @@ export function assetDtos(db: Db, rows: AssetRow[]): AssetDetail[] {
     .innerJoin(projects, eq(projects.id, shots.projectId))
     .where(inArray(shotRefs.assetId, ids))
     .all();
+  const voiceIds = rows.flatMap((r) => r.voiceId ?? []);
+  const voices = voiceIds.length
+    ? db
+        .select({ id: assets.id, name: assets.name, sha256: assetVersions.sha256 })
+        .from(assets)
+        .innerJoin(
+          assetVersions,
+          and(
+            eq(assetVersions.assetId, assets.id),
+            eq(assetVersions.version, assets.currentVersion),
+          ),
+        )
+        .where(inArray(assets.id, voiceIds))
+        .all()
+    : [];
   const codes = shotCodes(db, [...new Set(uses.map((u) => u.projectId))]);
 
   return rows.map((r) => {
@@ -83,6 +103,7 @@ export function assetDtos(db: Db, rows: AssetRow[]): AssetDetail[] {
       .filter((v) => v.asset_versions.assetId === r.id)
       .map((v) => versionDto(v.asset_versions, v.blobs));
     const latest = vs.find((v) => v.version === r.currentVersion) ?? vs[0]!;
+    const voice = voices.find((v) => v.id === r.voiceId);
     const seen = new Set<string>();
     const used_by = uses
       .filter((u) => u.assetId === r.id && !seen.has(u.shotId) && seen.add(u.shotId))
@@ -97,7 +118,8 @@ export function assetDtos(db: Db, rows: AssetRow[]): AssetDetail[] {
       kind: r.kind as AssetKind,
       name: r.name,
       notes: r.notes,
-      exact_words: r.exactWords,
+      exact_words: latest.exact_words,
+      voice: voice ? { id: voice.id, name: voice.name, url: fileUrl(voice.sha256) } : null,
       tags: r.tags,
       current_version: r.currentVersion,
       latest,
@@ -237,8 +259,21 @@ export function importAsset(
   });
 }
 
-/** Replace file: stores a new version and makes it current. Projects keep their pinned version. */
-export function addVersion(db: Db, id: string, kind: string, file: StoredFile) {
+type VersionParts = Partial<
+  Pick<typeof assetVersions.$inferInsert, 'cover' | 'exactWords' | 'views'>
+>;
+
+/**
+ * Stores a new version and makes it current. Projects keep their pinned version. Words and other
+ * pictures carry over from the version before, unless `parts` has new ones.
+ */
+export function addVersion(
+  db: Db,
+  id: string,
+  kind: string,
+  file: StoredFile,
+  parts: VersionParts = {},
+) {
   return db.transaction((tx) => {
     const row = tx.select().from(assets).where(eq(assets.id, id)).get();
     if (!row || row.kind !== kind) throw notFound('Asset');
@@ -247,7 +282,7 @@ export function addVersion(db: Db, id: string, kind: string, file: StoredFile) {
       .from(assetVersions)
       .where(and(eq(assetVersions.assetId, id), eq(assetVersions.version, row.currentVersion)))
       .get();
-    if (cur?.sha256 === file.sha256)
+    if (cur?.sha256 === file.sha256 && !parts.views)
       return { asset: getAsset(tx as unknown as Db, id), deduplicated: true };
     ensureBlob(tx as unknown as Db, file);
     const last = tx
@@ -259,7 +294,19 @@ export function addVersion(db: Db, id: string, kind: string, file: StoredFile) {
     const version = (last?.v ?? 0) + 1;
     const t = now();
     tx.insert(assetVersions)
-      .values({ assetId: id, version, sha256: file.sha256, filename: file.filename, createdAt: t })
+      .values({
+        assetId: id,
+        version,
+        sha256: file.sha256,
+        filename: file.filename,
+        createdAt: t,
+        cover: cur?.cover ?? '',
+        exactWords: cur?.exactWords ?? '',
+        views: cur?.views ?? [],
+        // The same picture still shows the same place, and has the same front figure.
+        ...(cur?.sha256 === file.sha256 && { shows: cur.shows, frontSha256: cur.frontSha256 }),
+        ...parts,
+      })
       .run();
     tx.update(assets).set({ currentVersion: version, updatedAt: t }).where(eq(assets.id, id)).run();
     return { asset: getAsset(tx as unknown as Db, id), deduplicated: false };
@@ -269,17 +316,138 @@ export function addVersion(db: Db, id: string, kind: string, file: StoredFile) {
 export function patchAsset(db: Db, id: string, kind: string, body: PatchAssetBody): AssetDetail {
   const row = db.select().from(assets).where(eq(assets.id, id)).get();
   if (!row || row.kind !== kind) throw notFound('Asset');
+  if (body.voice_id) {
+    const v = db.select().from(assets).where(eq(assets.id, body.voice_id)).get();
+    if (kind !== 'character' || v?.kind !== 'voice')
+      throw badRequest({
+        code: 'NOT_A_VOICE',
+        message: 'Only a character has a voice, and it has to be a voice from the library.',
+      });
+  }
+  if (body.exact_words !== undefined) setWords(db, id, row.currentVersion, body.exact_words);
   db.update(assets)
     .set({
       ...(body.name !== undefined && { name: body.name }),
       ...(body.notes !== undefined && { notes: body.notes }),
-      ...(body.exact_words !== undefined && { exactWords: body.exact_words }),
+      ...(body.voice_id !== undefined && { voiceId: body.voice_id }),
       ...(body.tags !== undefined && { tags: [...new Set(body.tags)] }),
       updatedAt: now(),
     })
     .where(eq(assets.id, id))
     .run();
+  if (body.voice_id) bringVoices(db, [id]);
   return getAsset(db, id);
+}
+
+const setWords = (db: Db, id: string, version: number, exactWords: string) =>
+  db
+    .update(assetVersions)
+    .set({ exactWords })
+    .where(and(eq(assetVersions.assetId, id), eq(assetVersions.version, version)))
+    .run();
+
+/** Brings the voices of these characters into every project that has the character. */
+export function bringVoices(db: Db, characterIds: string[]) {
+  if (!characterIds.length) return;
+  const found = db
+    .select({ projectId: projectAssets.projectId, voiceId: assets.voiceId })
+    .from(projectAssets)
+    .innerJoin(assets, eq(assets.id, projectAssets.assetId))
+    .where(and(inArray(assets.id, characterIds), isNotNull(assets.voiceId)))
+    .all();
+  for (const f of found) {
+    const voice = db.select().from(assets).where(eq(assets.id, f.voiceId!)).get()!;
+    db.insert(projectAssets)
+      .values({ projectId: f.projectId, assetId: voice.id, version: voice.currentVersion })
+      .onConflictDoNothing()
+      .run();
+  }
+}
+
+/** Moves the named projects, of those that have the asset, to one of its versions. */
+function moveProjects(db: Db, id: string, version: number, projectIds: string[]) {
+  if (!projectIds.length) return;
+  db.update(projectAssets)
+    .set({ version })
+    .where(and(eq(projectAssets.assetId, id), inArray(projectAssets.projectId, projectIds)))
+    .run();
+  db.update(projects).set({ updatedAt: now() }).where(inArray(projects.id, projectIds)).run();
+}
+
+/** Saves an asset's pictures and words, as a new version when the pictures changed. */
+export function editAsset(db: Db, id: string, kind: string, body: EditAssetBody): AssetDetail {
+  return db.transaction((tx) => {
+    const t = tx as unknown as Db;
+    const row = tx.select().from(assets).where(eq(assets.id, id)).get();
+    if (!row || row.kind !== kind) throw notFound('Asset');
+    if (row.currentVersion !== body.base_version)
+      throw conflict({
+        code: 'STALE_VERSION',
+        message: `${row.name} was changed since you opened it. Close Edit and open it again.`,
+      });
+    const cur = tx
+      .select()
+      .from(assetVersions)
+      .where(and(eq(assetVersions.assetId, id), eq(assetVersions.version, row.currentVersion)))
+      .get()!;
+    // Shots look for the full sheet by its name, however it was typed.
+    const pictures = body.pictures.map((p) => ({
+      name: plain(p.name) === plain(FULL_SHEET) ? FULL_SHEET : p.name,
+      sha256: p.sha256,
+    }));
+    if (new Set(pictures.map((p) => plain(p.name))).size < pictures.length)
+      throw badRequest({ code: 'SAME_NAME', message: 'Give each picture its own name.' });
+    const was = [{ name: cur.cover || LOOK_NAME, sha256: cur.sha256 }, ...cur.views];
+    let version = row.currentVersion;
+    if (
+      JSON.stringify(was.map((p) => [p.name, p.sha256])) !==
+      JSON.stringify(pictures.map((p) => [p.name, p.sha256]))
+    ) {
+      const stored = picturesOf(t, [...new Set(pictures.map((p) => p.sha256))]);
+      if (pictures.some((p) => !stored.some((b) => b.sha256 === p.sha256)))
+        throw badRequest({
+          code: 'FILE_MISSING',
+          message: 'One of the pictures is not stored any more. Upload it again.',
+        });
+      const [cover, ...views] = pictures;
+      const blob = stored.find((b) => b.sha256 === cover!.sha256)!;
+      version = addVersion(
+        t,
+        id,
+        kind,
+        {
+          ...blob,
+          filename: cur.sha256 === blob.sha256 ? cur.filename : `${row.name}, ${cover!.name}`,
+        },
+        {
+          cover: cover!.name === LOOK_NAME ? '' : cover!.name,
+          exactWords: body.exact_words,
+          views,
+        },
+      ).asset.current_version;
+    } else setWords(t, id, version, body.exact_words);
+    moveProjects(t, id, version, body.project_ids);
+    tx.update(assets).set({ updatedAt: now() }).where(eq(assets.id, id)).run();
+    return getAsset(t, id);
+  });
+}
+
+const plain = (s: string) => s.trim().toLowerCase();
+
+/** Makes one of an asset's versions the current one again. */
+export function useVersion(db: Db, id: string, kind: string, body: UseVersionBody): AssetDetail {
+  return db.transaction((tx) => {
+    const t = tx as unknown as Db;
+    const a = getAsset(t, id, kind);
+    if (!a.versions.some((v) => v.version === body.version))
+      throw notFound(`Version ${body.version}`);
+    tx.update(assets)
+      .set({ currentVersion: body.version, updatedAt: now() })
+      .where(eq(assets.id, id))
+      .run();
+    moveProjects(t, id, body.version, body.project_ids);
+    return getAsset(t, id);
+  });
 }
 
 /** Removes an asset from the library. Refused while any shot uses it. */
@@ -351,7 +519,6 @@ export function combineTag(db: Db, body: CombineTagBody) {
           .map((r) => r.notes.trim())
           .filter(Boolean)
           .join('\n\n'),
-        exactWords: rows.map((r) => r.exactWords.trim()).find(Boolean) ?? '',
         tags: [body.tag],
         createdAt: at,
         updatedAt: at,
@@ -363,6 +530,8 @@ export function combineTag(db: Db, body: CombineTagBody) {
         version: 1,
         sha256: mainV.sha256,
         filename: mainV.filename,
+        cover: mainV.cover,
+        exactWords: rows.map((r) => current(r.id).exactWords.trim()).find(Boolean) ?? '',
         createdAt: at,
         views: others.map((r) => ({ name: r.name, sha256: current(r.id).sha256 })),
       })

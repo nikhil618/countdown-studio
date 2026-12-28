@@ -139,8 +139,11 @@ export type GuideShot = {
   frame_shape: string;
   /** Picture refs in load order: the first is <Subject 1>. */
   pictures: GuideRef[];
-  /** Voice refs in load order: the first is <Audio 1>. */
-  voices: { name: string }[];
+  /**
+   * Voice refs in load order: the first is <Audio 1>. `of` is the character it is linked to, so
+   * the prompt can say whose voice it is instead of naming a file.
+   */
+  voices: { name: string; of?: string }[];
   /** Seconds at each end that are another take's, already filmed; the clip is that much longer. */
   held?: { start_s: number; end_s: number };
   /** It has a shot card, so its prompt is short: the card settled what the shot needs. */
@@ -172,6 +175,9 @@ export const SHEET_NOTE =
 
 const VOICE_ROLE = ', a voice-timbre reference.';
 
+/** What follows "the voice" in a prompt: "of June Mercer", or the file's own name. */
+const voiceLabel = (v: { name: string; of?: string }) => (v.of ? `of ${v.of}` : v.name);
+
 /**
  * subject_definitions for a shot: one line per reference, in load order. A picture's line
  * carries its exact words from the library unchanged.
@@ -183,7 +189,9 @@ export function studioSections(shot: GuideShot): { subjects: string } {
     const words = says.filter(Boolean).join(' ');
     return words ? `${head}: ${words}` : `${head}.`;
   });
-  shot.voices.forEach((v, i) => lines.push(`<Audio ${i + 1}> is the voice ${v.name}${VOICE_ROLE}`));
+  shot.voices.forEach((v, i) =>
+    lines.push(`<Audio ${i + 1}> is the voice ${voiceLabel(v)}${VOICE_ROLE}`),
+  );
   return { subjects: lines.join('\n') };
 }
 
@@ -205,7 +213,7 @@ export function retentionFor(shot: GuideShot): string {
   });
   shot.voices.forEach((v, i) =>
     lines.push(
-      `<Audio ${i + 1}>: reference - the voice timbre and delivery of ${v.name} are followed without copying its original words.`,
+      `<Audio ${i + 1}>: reference - the voice timbre and delivery of ${v.of ?? v.name} are followed without copying its original words.`,
     ),
   );
   return lines.join('\n');
@@ -218,7 +226,7 @@ export function paragraphSections(shot: GuideShot): { refmap: string; identity: 
   shot.pictures.forEach((p, i) =>
     map.push(`<Subject ${i + 1}> is ${KIND_WORD[p.kind] ?? 'the reference'} ${p.name}.`),
   );
-  shot.voices.forEach((v, i) => map.push(`<Audio ${i + 1}> is the voice ${v.name}.`));
+  shot.voices.forEach((v, i) => map.push(`<Audio ${i + 1}> is the voice ${voiceLabel(v)}.`));
   if (shot.pictures.length)
     map.push(
       'Use the references only for how each one looks, not for pose, framing or background.',
@@ -321,7 +329,7 @@ function moveTags(
   );
   const audio = renumber(
     old.voices,
-    shot.voices.map((v) => ({ kind: 'the voice', name: v.name })),
+    shot.voices.map((v) => ({ kind: 'the voice', name: voiceLabel(v) })),
   );
   let moved = false;
   for (const key of keys) {
@@ -338,7 +346,8 @@ function moveTags(
       .replace(AUDIO, (tag, n: string) => {
         const to = audio.get(Number(n));
         if (to === undefined || to === Number(n)) return tag;
-        if (to > shot.voices.length) return `<Removed: ${old.voices.get(Number(n))!.name}>`;
+        if (to > shot.voices.length)
+          return `<Removed: ${old.voices.get(Number(n))!.name.replace(/^of /, '')}>`;
         return `<Audio ${to}>`;
       });
     if (fixed === text) continue;
@@ -377,7 +386,7 @@ export function repairPrompt(
     const now = [
       ...shot.pictures.map((p) => ({ kind: KIND_WORD[p.kind] ?? 'the reference', name: p.name })),
     ];
-    const voicesNow = shot.voices.map((v) => ({ kind: 'the voice', name: v.name }));
+    const voicesNow = shot.voices.map((v) => ({ kind: 'the voice', name: voiceLabel(v) }));
     if (sameMap(old.pictures, now) && sameMap(old.voices, voicesNow)) {
       repairs.push('EXACT_WORDS');
     } else {

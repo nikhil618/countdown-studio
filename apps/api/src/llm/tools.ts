@@ -11,6 +11,7 @@ import {
   joinPromptSections,
   nameList,
   studioSections,
+  voiceWarning,
   wrongPlaces,
   type AssetNeed,
   type GuideCheck,
@@ -83,11 +84,15 @@ function findShot(db: Db, projectId: string, code: string): Shot {
 
 function resolveRefs(db: Db, projectId: string, pictures: string[], voices: string[]) {
   const assets = projectAssetList(db, projectId).filter((x) => x.kind !== 'music');
-  const find = (name: string, voice: boolean) => {
-    const a = assetNamed(
+  const named = (name: string, voice: boolean) =>
+    assetNamed(
       assets.filter((x) => (x.kind === 'voice') === voice),
       name,
     );
+  const find = (name: string, voice: boolean) => {
+    // "June Mercer" as a voice means the voice she has.
+    const own = voice ? named(name, false)?.voice_id : null;
+    const a = named(name, voice) ?? (own && assets.find((x) => x.asset_id === own));
     if (!a) {
       const have = assets.filter((x) => (x.kind === 'voice') === voice).map((x) => x.name);
       throw new ToolError(
@@ -108,6 +113,19 @@ const refNames = (s: Shot) => ({
   pictures: s.refs.filter((r) => r.role === 'picture').map((r) => r.name),
   voices: s.refs.filter((r) => r.role === 'voice').map((r) => r.name),
 });
+
+/** Reminds the Director of the voices its characters have, when a shot speaks without them. */
+function voiceAdvice(env: ToolEnv, s: Shot, text = s.description): string {
+  if (!voiceWarning({ voices: [] }, text)) return '';
+  const all = projectAssetList(env.db, env.projectId);
+  const on = (id: string) => s.refs.some((r) => r.asset_id === id);
+  const lacking = all.filter((a) => on(a.asset_id) && a.voice_id && !on(a.voice_id));
+  if (!lacking.length) return '';
+  const list = lacking.map(
+    (a) => `${a.name} (${all.find((v) => v.asset_id === a.voice_id)?.name ?? 'their voice'})`,
+  );
+  return ` ${s.code} has a spoken line. If one of these speaks in it, suggest the refs with their voice too: ${list.join(', ')}.`;
+}
 
 /** The shot as it would be with these refs. */
 const withRefs = (env: ToolEnv, s: Shot, refs: ReturnType<typeof resolveRefs>): Shot => {
@@ -322,6 +340,9 @@ function changeable(env: ToolEnv, code: string): Shot {
 
 // ---------- Tools ----------
 
+const SPEAKERS =
+  'The voice of each character who speaks in the shot, if they have one. None for a silent shot';
+
 export const TOOLS = [
   tool({
     name: 'get_storyboard',
@@ -379,7 +400,7 @@ export const TOOLS = [
             description: z.string().max(20000),
             duration_s: z.number().int().min(4).max(15),
             pictures: Names.default([]),
-            voices: Names.default([]),
+            voices: Names.default([]).describe(SPEAKERS),
           }),
         )
         .min(1)
@@ -423,11 +444,10 @@ export const TOOLS = [
           setMaterials(env.db, s.id, { expected_revision: s.revision, refs: [...have, ...more] });
       });
       env.onShotsChanged();
-      const codes = shotDtos(env.db, env.projectId)
-        .filter((s) => shots.some((x) => x.id === s.id))
-        .map((s) => s.code);
+      const added = shotDtos(env.db, env.projectId).filter((s) => shots.some((x) => x.id === s.id));
+      const codes = added.map((s) => s.code);
       return {
-        result: `Added ${codes.join(', ')}.${left ? ' Places were left off: call plan_shot for each shot, then set_refs.' : ''}${i.one_take ? ` They play as one take with ${i.after ?? i.before}, whose characters, props and voices they have. They need no place picture. Each is rendered once the shot it joins has a take in the cut.` : ''}`,
+        result: `Added ${codes.join(', ')}.${left ? ' Places were left off: call plan_shot for each shot, then set_refs.' : ''}${i.one_take ? ` They play as one take with ${i.after ?? i.before}, whose characters, props and voices they have. They need no place picture. Each is rendered once the shot it joins has a take in the cut.` : ''}${added.map((s) => voiceAdvice(env, s)).join('')}`,
         label: `Added ${shots.length} ${shots.length === 1 ? 'shot' : 'shots'}`,
       };
     },
@@ -578,7 +598,7 @@ export const TOOLS = [
     input: z.object({
       shot: ShotCode,
       pictures: Names,
-      voices: Names.default([]),
+      voices: Names.default([]).describe(SPEAKERS),
       keep_place: z
         .boolean()
         .default(false)
@@ -610,9 +630,10 @@ export const TOOLS = [
         after: { pictures: i.pictures, voices: i.voices, refs },
         baseRevision: s.revision,
       });
-      const unseen = nameList(castWithoutPicture(env.db, withRefs(env, s, refs)));
+      const next = withRefs(env, s, refs);
+      const unseen = nameList(castWithoutPicture(env.db, next));
       return {
-        result: `Proposed ${p.id} for ${s.code}.${places.length ? '' : ` It has no place picture. ${placeAdvice(s)}`}${unseen ? ` The shot card has ${unseen} in the frame, but these refs leave ${unseen} out. Suggest them again with ${unseen}, or tell the filmmaker that the card and the refs disagree.` : ''}`,
+        result: `Proposed ${p.id} for ${s.code}.${places.length ? '' : ` It has no place picture. ${placeAdvice(s)}`}${unseen ? ` The shot card has ${unseen} in the frame, but these refs leave ${unseen} out. Suggest them again with ${unseen}, or tell the filmmaker that the card and the refs disagree.` : ''}${voiceAdvice(env, next)}`,
         label: `Suggested refs for ${s.code}`,
       };
     },
