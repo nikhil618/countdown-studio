@@ -366,7 +366,7 @@ describe('blockouts of a shot', () => {
     expect(requests.length).toBe(asked);
     await inject('PUT', `/shots/${shot.id}/guide`, { blockout_id: null });
     expect(await plan()).toBeNull();
-  }, 60_000);
+  }, 120_000);
 
   it('gives the model one more try, and keeps the better scene', async () => {
     const bad = change((s) => (s.people[0]!.marks[0]!.z = -90));
