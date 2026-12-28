@@ -24,6 +24,7 @@ const shot = {
   refs: [],
   staging: null,
   card: null,
+  card_stale: null,
   cut_job_id: null,
   join: null,
   hold_look: false,

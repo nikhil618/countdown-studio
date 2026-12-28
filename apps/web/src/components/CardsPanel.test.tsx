@@ -8,19 +8,27 @@ const t = '2026-12-27T00:00:00.000Z';
 const shot = {
   ...{ id: 'shot_1', project_id: 'prj_1', code: 'S1-C1', position: 0, part: 'Gran' },
   ...{ title: 'The scan', description: '', duration_s: 8, status: 'draft', revision: 3 },
-  ...{ prompt_sections: null, refs: [], staging: null, card: null, cut_job_id: null, join: null },
+  ...{
+    prompt_sections: null,
+    refs: [],
+    staging: null,
+    card: null,
+    card_stale: null,
+    cut_job_id: null,
+    join: null,
+  },
   ...{ hold_look: false, created_at: t, updated_at: t },
 } as Shot;
-const detail = (s: Shot, assets: unknown[]) =>
+const detail = (s: Shot, assets: unknown[], more: Shot[] = []) =>
   ({
     project: { id: 'prj_1' },
     parts: [{ number: 1, title: 'Gran', card: null }],
-    shots: [s],
+    shots: [s, ...more],
     assets,
   }) as unknown as ProjectDetail;
 
 const sent: [string, unknown][] = [];
-function show(s = shot, reply: unknown = s, assets: unknown[] = []) {
+function show(s = shot, reply: unknown = s, assets: unknown[] = [], more: Shot[] = []) {
   sent.length = 0;
   vi.stubGlobal(
     'fetch',
@@ -31,7 +39,7 @@ function show(s = shot, reply: unknown = s, assets: unknown[] = []) {
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <CardsPanel detail={detail(s, assets)} shot={s} />
+      <CardsPanel detail={detail(s, assets, more)} shot={s} />
       <button type="button">Elsewhere</button>
     </QueryClientProvider>,
   );
@@ -101,4 +109,34 @@ it('drafts the cards and lists what the shots leave out', async () => {
     'POST /api/projects/prj_1/draft-cards',
     { part: 'Gran', replace: false },
   ]);
+});
+
+it('says what one take hands over, and updates one card or all that fell behind', async () => {
+  const card = ShotCard.parse({ starts: 'Kai mid-step' });
+  const next = {
+    ...{ ...shot, id: 'shot_2', code: 'S1-C2', card, card_stale: 'Old.' },
+    join: { kind: 'continues', prev_shot_id: 'shot_1', state: 'waiting', note: '' },
+  } as Shot;
+  const old = 'This card was written before S1-C1 became one take with S1-C2.';
+  show(
+    { ...shot, card, card_stale: old },
+    { shots: ['S1-C1'], scene: false, left_out: [] },
+    [],
+    [next],
+  );
+  expect(screen.getByText('S1-C2 starts with: Kai mid-step')).toBeInTheDocument();
+  expect(screen.getByText(old)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Update this card to fit S1-C2' }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]![1]).toEqual({ part: 'Gran', fit: ['shot_1'] });
+  fireEvent.click(await screen.findByRole('button', { name: 'Update S1-C1 and S1-C2 together' }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]![1]).toEqual({ part: 'Gran', fit: ['shot_1', 'shot_2'] });
+});
+
+it('says nothing of the shots beside a cut', () => {
+  const card = ShotCard.parse({ job: 'She knows' });
+  show({ ...shot, card }, shot, [], [{ ...shot, id: 'shot_2', code: 'S1-C2', card }]);
+  expect(screen.queryByText(/one unbroken take/i)).toBeNull();
+  expect(screen.queryByRole('button', { name: /Update/ })).toBeNull();
 });

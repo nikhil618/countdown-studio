@@ -621,6 +621,11 @@ export function preflight(
       code: 'CAST_MISSING',
       message: `The shot card has ${nameList(unseen)} in the frame, but no picture of ${nameList(unseen)} is on the shot, so H3 would make up a stranger. Add ${nameList(unseen)} to the pictures and write the prompt again, or change the card.`,
     });
+  if (shot.card_stale)
+    warnings.push({
+      code: 'CARD_JOIN',
+      message: `${shot.card_stale} Update the card on Direct, then write the prompt again.`,
+    });
   if (text && cardsChanged(db, shotId))
     warnings.push({
       code: 'CARD_PROMPT',

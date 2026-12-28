@@ -30,7 +30,7 @@ export async function joinBrief(
   } catch {
     // No take to look at yet: the neighbour's words have to do.
   }
-  const pictures: Picture[] = [];
+  const pictures = held ? await joinPictures(db, shot, held) : [];
   const text = [
     'This shot is part of one unbroken camera take. These rules come before the usual ones for the opening frame.',
   ];
@@ -45,17 +45,8 @@ export async function joinBrief(
   );
   if (after) {
     const h = held?.joins?.after;
-    if (h)
-      pictures.push(
-        ...(await frames(
-          db,
-          h.job_id,
-          [-h.drop - 1 - FILM_FPS, -h.drop - 1],
-          [`one second before ${shot.code} takes over`, `the frame ${shot.code} carries on from`],
-        )),
-      );
     text.push(
-      `It carries on from ${aboutShot(db, after)}
+      `It carries on from ${aboutShot(db, after, true)}
 
 - Its first second is the end of ${after.code}, already filmed and locked. Open [Shot 1] on exactly that view: the same shot size, angle, lens, place in the frame and light${h ? ', as in the pictures' : ''}. Say how the camera was moving there and that it keeps moving the same way.
 - For the first two seconds only small things move, like rain, breath or cloth. Then this shot's own action begins, seen by the same camera.
@@ -66,17 +57,8 @@ export async function joinBrief(
   }
   if (before) {
     const h = held?.joins?.before;
-    if (h)
-      pictures.push(
-        ...(await frames(
-          db,
-          h.job_id,
-          [h.skip, h.skip + FILM_FPS],
-          [`the frame ${shot.code} has to arrive at`, `one second later in ${before.code}`],
-        )),
-      );
     text.push(
-      `It runs into ${aboutShot(db, before)}
+      `It runs into ${aboutShot(db, before, true)}
 
 - Its last second is the start of ${before.code}, already filmed and locked. End [Shot 1] on exactly that view: the same shot size, angle, lens, place in the frame, light and sounds${h ? ', as in the pictures' : ''}.
 - Bring everyone and the camera to those places by smooth, continuous movement, there at least a second before the end. This takes the place of the held pose at the end.
@@ -84,6 +66,36 @@ export async function joinBrief(
     );
   }
   return { text: text.join('\n\n'), pictures };
+}
+
+/** What the takes in the cut show at the places where a shot joins them. */
+export async function joinPictures(
+  db: Db,
+  shot: Shot,
+  held: NonNullable<ReturnType<typeof heldTakes>>,
+): Promise<Picture[]> {
+  const { after, before } = held.joins ?? {};
+  return [
+    ...(after
+      ? await frames(
+          db,
+          after.job_id,
+          [-after.drop - 1 - FILM_FPS, -after.drop - 1],
+          [`one second before ${shot.code} takes over`, `the frame ${shot.code} carries on from`],
+        )
+      : []),
+    ...(before
+      ? await frames(
+          db,
+          before.job_id,
+          [before.skip, before.skip + FILM_FPS],
+          [
+            `the frame ${shot.code} has to arrive at`,
+            `one second later in ${joinedSides(db, shot).before?.code}`,
+          ],
+        )
+      : []),
+  ];
 }
 
 /** Frames of a take as pictures for the model. Negative numbers count from the clip's end. */

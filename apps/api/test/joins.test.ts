@@ -730,6 +730,13 @@ describe('joined takes in the film', () => {
     expect(first).toContain('last 0.7 seconds');
     expect(first).not.toContain('The film cuts');
 
+    // A shot that ends on this one's start is in the same take, not across a cut.
+    await s.inject('PUT', `/shots/${at(1).id}/join`, { start: false });
+    await s.inject('PUT', `/shots/${at(0).id}/join`, { end: true });
+    const later = cutBrief(s.db, at(1))!;
+    expect(later).toContain('S1-C1 runs into the start of S1-C2 in one take');
+    expect(later).not.toContain('Just before the cut');
+
     const words = { summary: '', retention: '', description: '', soundscape: '', music: '' };
     const fake = fakeLlm(() => ({ content: [{ type: 'text', text: JSON.stringify(words) }] }));
     const call = { db: s.db, llm: () => fake.client, settings: getLlmSettings(s.db) };

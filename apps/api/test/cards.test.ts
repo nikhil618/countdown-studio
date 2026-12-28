@@ -149,4 +149,76 @@ describe('cards', () => {
     await inject('PUT', `/projects/${pid}/scene-card`, { part: 'Gran', card: null });
     expect(await warned()).toContain('CARD_PROMPT');
   });
+
+  it('fits cards to one unbroken take, and leaves shots across a cut alone', async () => {
+    const put = (s: Shot, body: object) => inject('PUT', `/shots/${s.id}/join`, body);
+    await inject('POST', `/projects/${pid}/shots`, {
+      request_id: 'r2',
+      shots: [
+        { part: 'Gran', title: 'The crack', description: 'The bottle cracks.' },
+        { part: 'Gran', title: 'After', description: 'They wait.' },
+      ],
+    });
+    const codes = ['S2-C1', 'S2-C2', 'S2-C3', 'S2-C4'];
+    const reply = (n: string, some = codes) => ({
+      scene: sceneCard({ turn: 'New' }),
+      shots: some.map((shot) => ({
+        shot,
+        ...shotCard({ job: n, framing: `${n} view`, starts: `${n} start`, ends: `${n} end` }),
+      })),
+      left_out: [],
+    });
+    const stale = async () => (await film()).shots.map((s) => s.card_stale);
+    answer = reply('Cut');
+    await draft();
+    expect(asked()).not.toContain('unbroken camera take');
+    expect(await stale()).toEqual([null, null, null, null, null]);
+
+    // S2-C1, C2 and C3 become one take. Every card in it is behind; the one after the cut isn't.
+    const [, , b, last] = (await film()).shots as [Shot, Shot, Shot, Shot];
+    await put(b, { start: true });
+    await put(last, { start: true });
+    const [, sa, sb, sc, sd] = await stale();
+    expect(sa).toContain('one take with S2-C2');
+    expect(sb).toContain('one take with S2-C1 and S2-C3');
+    expect(sc).toContain('one take with S2-C2');
+    expect(sd).toBeNull();
+    const checks = (await inject('GET', `/shots/${b.id}/preflight`)).json();
+    expect(checks.warnings.map((w: { code: string }) => w.code)).toContain('CARD_JOIN');
+
+    // Only the shot asked for changes, whatever the model sends, and it sees both sides.
+    answer = reply('Fit');
+    const one = await inject('POST', `/projects/${pid}/draft-cards`, { part: 'Gran', fit: [b.id] });
+    expect(one.json()).toMatchObject({ shots: ['S2-C2'], scene: false });
+    expect(asked()).toContain('S2-C1, S2-C2 and S2-C3 play as one unbroken camera take');
+    expect(asked()).toContain('Write shot cards for: S2-C2.');
+    const now = (await film()).shots;
+    expect(now.map((s) => s.card?.job)).toEqual([undefined, 'Cut', 'Fit', 'Cut', 'Cut']);
+    expect((await stale())[2]).toBeNull();
+
+    // Drafting the scene again follows the joins too.
+    answer = reply('Again');
+    await draft(true);
+    expect(asked()).toContain('S2-C1, S2-C2 and S2-C3 play as one unbroken camera take');
+    expect(await stale()).toEqual([null, null, null, null, null]);
+
+    // A new ending reaches the shot made from it; acting, and a start it isn't made from, don't.
+    const [, a, , c] = (await film()).shots as [Shot, Shot, Shot, Shot];
+    await patch(c, { card: { ...c.card!, starts: 'Elsewhere' } });
+    const a2 = await patch(a, { card: { ...a.card!, hides: 'Fear' } });
+    expect((await stale())[2]).toBeNull();
+    await patch(a2, { card: { ...a2.card!, ends: 'Kai on his knees' } });
+    expect((await stale())[2]).toContain('how S2-C1 ends');
+    expect((await stale())[1]).toBeNull();
+
+    // The prompt writer gets the plan on both sides.
+    answer = { summary: 's', retention: 'r', description: 'd', soundscape: 's', music: 'N/A' };
+    await inject('POST', `/shots/${b.id}/write-prompt`, {});
+    for (const x of ['Kai on his knees', 'Elsewhere', 'those shots win'])
+      expect(asked()).toContain(x);
+
+    // Back to a cut: the card says so.
+    await put(b, { start: false });
+    expect((await stale())[2]).toContain('now starts on a cut');
+  });
 });

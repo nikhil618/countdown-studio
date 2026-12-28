@@ -17,6 +17,9 @@ const STALE_PROMPT = ['JOIN_PROMPT', 'CARD_PROMPT', 'BLOCKOUT_PROMPT'];
 /** Settled by changing which pictures are on the shot. */
 const PICTURES = ['JOIN_PLACE', 'PLACE_MISMATCH', 'CAST_MISSING'];
 
+/** Settled by having the shot card follow the shots it is one take with. */
+const CARD = 'CARD_JOIN';
+
 /** What was put aside with Not now, by shot, so opening another shot doesn't bring it back. */
 const later = new Map<string, string>();
 
@@ -50,12 +53,13 @@ export function ShotFixes({
         REWRITE_CODES.has(p.code) || ['REF_ORDER_MISMATCH', 'PROMPT_TOO_LONG'].includes(p.code),
     ),
     ...[...problems, ...(found?.warnings ?? [])].filter((p) =>
-      [...STALE_PROMPT, ...PICTURES].includes(p.code),
+      [...STALE_PROMPT, ...PICTURES, CARD].includes(p.code),
     ),
   ];
   const has = (code: string) => issues.some((p) => p.code === code);
   const written = !!joinPromptSections(shot.prompt_sections);
-  const rewrite = written && issues.some((p) => !PICTURES.includes(p.code));
+  const rewrite = written && issues.some((p) => ![...PICTURES, CARD].includes(p.code));
+  const refit = has(CARD);
 
   const wrong = new Set(has('PLACE_MISMATCH') ? wrongPlaces(shot).map((p) => p.asset_id) : []);
   const off = shot.refs.filter(
@@ -70,21 +74,25 @@ export function ShotFixes({
 
   const ask = `Write a new prompt for ${shot.code} from scratch, with no notes for the writer. Keep its pictures as they are.`;
   const swap = useMutation({
-    mutationFn: () =>
-      api.setMaterials(shot.id, {
-        expected_revision: shot.revision,
-        refs: [
-          ...shot.refs
-            .filter((r) => !off.includes(r))
-            .map((r) => ({ asset_id: r.asset_id, role: r.role })),
-          ...add.map((a) => ({ asset_id: a.asset_id, role: 'picture' as const })),
-        ],
-      }),
+    mutationFn: async () => {
+      if (swaps)
+        await api.setMaterials(shot.id, {
+          expected_revision: shot.revision,
+          refs: [
+            ...shot.refs
+              .filter((r) => !off.includes(r))
+              .map((r) => ({ asset_id: r.asset_id, role: r.role })),
+            ...add.map((a) => ({ asset_id: a.asset_id, role: 'picture' as const })),
+          ],
+        });
+      // The prompt is written from the card, so the card comes first.
+      if (refit) await api.draftCards(shot.project_id, { part: shot.part, fit: [shot.id] });
+    },
     onSuccess: () => {
       if (written) onSend(ask);
     },
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['preflight', shot.id] });
+      void qc.invalidateQueries({ queryKey: ['preflight'] });
       void qc.invalidateQueries({ queryKey: ['render'] });
       return qc.invalidateQueries({ queryKey: ['project', shot.project_id] });
     },
@@ -92,7 +100,7 @@ export function ShotFixes({
 
   const swaps = off.length + add.length > 0;
   const now = issues.map((p) => p.message).join('\n');
-  const shown = (swaps || rewrite) && hidden !== now;
+  const shown = (swaps || rewrite || refit) && hidden !== now;
   const tell = useRef(onShown);
   useEffect(() => {
     tell.current = onShown;
@@ -104,6 +112,7 @@ export function ShotFixes({
   const changes = [
     off.length && `take ${nameList(off.map((r) => r.name))} off`,
     add.length && `add ${names}`,
+    refit && 'update the card',
     written && 'write the prompt again',
   ].filter((x) => !!x) as string[];
   const label = nameList(changes);
@@ -127,7 +136,7 @@ export function ShotFixes({
           type="button"
           className={btnQuiet}
           disabled={swap.isPending}
-          onClick={() => (swaps ? swap.mutate() : onSend(ask))}
+          onClick={() => (swaps || refit ? swap.mutate() : onSend(ask))}
         >
           {label.charAt(0).toUpperCase() + label.slice(1)}
         </button>
@@ -153,6 +162,11 @@ export function ShotFixes({
           Not now
         </button>
       </div>
+      {swap.isPending && refit && (
+        <span role="status" className="text-[13px] text-muted">
+          Updating the card. This can take a minute.
+        </span>
+      )}
       <ErrorText error={swap.error} />
     </section>
   );
