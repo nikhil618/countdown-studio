@@ -156,7 +156,10 @@ export class Set3D {
     this.scene.background = null;
     this.scene.overrideMaterial = this.depth;
     renderer.setClearColor(0x000000, 1);
+    // Depth shows no shadows, and drawing them again is a good part of the work.
+    renderer.shadowMap.autoUpdate = false;
     renderer.render(this.scene, this.camera);
+    renderer.shadowMap.autoUpdate = true;
     this.scene.overrideMaterial = null;
     this.scene.background = background;
   }
