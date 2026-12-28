@@ -451,6 +451,7 @@ export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
         // A new description can move the action or the camera, so the shot is planned again.
         ...(body.description !== undefined &&
           body.description !== r.description && { staging: null }),
+        ...(body.staging !== undefined && { staging: body.staging }),
         ...(body.duration_s !== undefined && { durationS: body.duration_s }),
         ...(body.status !== undefined && { status: body.status }),
         ...(body.prompt_sections !== undefined && { promptSections: body.prompt_sections }),

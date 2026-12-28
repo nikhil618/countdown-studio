@@ -77,6 +77,39 @@ describe('projects', () => {
 });
 
 describe('shots', () => {
+  it('saves where the action and the camera are, and clears it with a new description', async () => {
+    const d = await newProject();
+    const made = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${d.project.id}/shots`,
+      payload: { request_id: 'r1', shots: [{ part: 'The grab', title: 'The stalk' }] },
+    });
+    const { id } = made.json().shots[0];
+    let revision = 1;
+    const patch = async (body: object) => {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/api/shots/${id}`,
+        payload: { expected_revision: revision, ...body },
+      });
+      if (res.statusCode === 200) revision = Shot.parse(res.json()).revision;
+      return res;
+    };
+    const staging = {
+      action_in: 'on the street',
+      camera_in: 'in the sewer, looking up',
+      camera_sees: 'the grate from below',
+      places: null,
+    };
+    expect((await patch({ staging })).json().staging).toEqual(staging);
+    expect((await patch({ title: 'The wait' })).json().staging).toEqual(staging);
+    expect((await patch({ description: 'Kai waits.' })).json().staging).toBeNull();
+    // Both at once: the new plan belongs to the new description.
+    expect((await patch({ description: 'Kai runs.', staging })).json().staging).toEqual(staging);
+    expect((await patch({ staging: null })).json().staging).toBeNull();
+    expect((await patch({ staging: { action_in: 'x' } })).statusCode).toBe(422);
+  });
+
   it('creates shots idempotently, codes them by part, reorders and deletes', async () => {
     const d = await newProject();
     const body = {

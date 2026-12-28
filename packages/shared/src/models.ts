@@ -366,6 +366,8 @@ export const PatchShotBody = z.object({
   prompt_sections: PromptSections.nullable().optional(),
   /** null clears the shot card. */
   card: ShotCard.nullable().optional(),
+  /** Where the action and the camera are; null clears it. Left out, a new description clears it. */
+  staging: ShotStaging.nullable().optional(),
   /** New 0-based position in the project's shot order. */
   position: z.number().int().min(0).optional(),
 });
