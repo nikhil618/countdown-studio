@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   LLM_SECTIONS,
   REWRITE_CODES,
+  SCENE_CARD_FIELDS,
   SHOT_CARD_FIELDS,
   assetNamed,
   cardText,
@@ -20,15 +21,17 @@ import {
 import type { Db } from '../db/index.js';
 import { HttpError } from '../lib/http.js';
 import { getProject, projectAssetList } from '../store/projects.js';
-import { createShots, getShot, setMaterials, shotDtos } from '../store/shots.js';
+import { createShots, getShot, patchShot, setMaterials, shotDtos } from '../store/shots.js';
 import { stageShots } from '../store/batches.js';
 import { systemPrompt } from '../store/prompts.js';
 import { projectPlaces } from '../store/places.js';
 import { joinedSides, setJoin, unpromptedJoins } from '../store/joins.js';
 import { castWithoutPicture } from '../store/cast.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
-import { callModel, textOf, type CallContext } from './call.js';
-import { cardBrief } from './cards.js';
+import { sceneCard } from '../store/cards.js';
+import { openSuggestions, shotsReady } from '../store/ready.js';
+import { callModel, describeLlmError, textOf, type CallContext } from './call.js';
+import { cardBrief, draftCards } from './cards.js';
 import { cutBrief } from './cutbrief.js';
 import { guideBrief } from '../store/blockouts.js';
 import { joinBrief } from './joinbrief.js';
@@ -46,6 +49,8 @@ export type ToolEnv = {
   onlyShotId?: string | null;
   /** Already asked for in this turn, so the filmmaker has a build button for each. */
   asked?: AssetNeed[];
+  /** Shots added in this turn. They are the Director's own, so it may still change their length. */
+  added?: Set<string>;
   call: Omit<CallContext, 'purpose' | 'promptVersion' | 'onText'>;
   kick: () => void;
   onProposal: (p: ReturnType<typeof createProposal>) => void;
@@ -54,7 +59,7 @@ export type ToolEnv = {
 
 export class ToolError extends Error {}
 
-type ToolOut = { result: string; label: string; needs?: AssetNeed[] };
+type ToolOut = { result: string; label: string; needs?: AssetNeed[]; checked?: string[] };
 
 type ToolDef<S extends z.ZodType> = {
   name: string;
@@ -343,6 +348,104 @@ function changeable(env: ToolEnv, code: string): Shot {
   return s;
 }
 
+/** Prompts written at the same time when a whole scene is asked for. */
+const WRITERS = 3;
+
+/** What plan_shot is told about a shot. */
+const PLAN = {
+  action_in: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .describe('The place the characters are in, like "on the street, above the grate"'),
+  camera_in: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .describe('Where the camera is and where it points, like "in the sewer, looking up"'),
+  camera_sees: z
+    .string()
+    .trim()
+    .min(1)
+    .max(600)
+    .describe(
+      'Only the surroundings in front of the lens, without the characters. A camera in a sewer looking up sees "the grate from below, with the night sky and a street lamp above", not the tunnel walls or water around it',
+    ),
+  place_name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .describe('A short name for a place showing that view, like "Street Grate From Below"'),
+};
+
+/** What a check can find that a new prompt settles. */
+const REWRITE = new Set([...REWRITE_CODES, 'JOIN_PROMPT', 'CARD_PROMPT', 'BLOCKOUT_PROMPT']);
+
+/**
+ * Gives a planned shot the pictures it needs: the place that fits, the named characters and props,
+ * and everyone its card has in the frame. Says what was done, for the Director.
+ */
+function addPictures(env: ToolEnv, s: Shot, pictures: string[], voices: string[]): string {
+  const { db, projectId } = env;
+  const places = projectPlaces(db, projectId);
+  const isPlace = (id: string) => places.some((p) => p.asset_id === id);
+  const named = resolveRefs(db, projectId, pictures, voices).filter((r) => !isPlace(r.asset_id));
+  const cast = resolveRefs(db, projectId, castWithoutPicture(db, s), []);
+  const { after, before } = joinedSides(db, s);
+  const joined = !!after || !!before;
+  const fits = s.staging?.places?.filter((p) => p.fits) ?? [];
+  // Frames shared with another shot show the place already.
+  const place =
+    !joined &&
+    fits.length &&
+    !s.refs.some((r) => r.kind === 'scene' && fits.some((p) => p.asset_id === r.asset_id))
+      ? [{ asset_id: fits[0]!.asset_id, role: 'picture' as const }]
+      : [];
+  const wrong = new Set(wrongPlaces(s).map((p) => p.asset_id));
+  const kept = s.refs.filter((r) => !wrong.has(r.asset_id));
+  const more = [...named, ...cast, ...place].filter(
+    (r, n, all) =>
+      !s.refs.some((x) => x.asset_id === r.asset_id) &&
+      all.findIndex((x) => x.asset_id === r.asset_id) === n,
+  );
+  const view = joined
+    ? ' It needs no place picture, because the frames it shares show the place.'
+    : ` ${placeAdvice(s)}`;
+  if (!more.length && !wrong.size) return `${s.code}: planned, and it has its pictures.${view}`;
+  const refs = [...kept, ...more].map((r) => ({ asset_id: r.asset_id, role: r.role }));
+  const pics = refs.filter((r) => r.role === 'picture');
+  const heard = refs.filter((r) => r.role === 'voice');
+  if (pics.length > 9 || heard.length > 3)
+    throw new ToolError(
+      `It would have ${pics.length} pictures and ${heard.length} voices. H3 takes 9 and 3. Suggest fewer with set_refs.`,
+    );
+  if (heard.length && !pics.length) throw new ToolError('A voice needs at least one picture ref.');
+  const next = withRefs(env, s, refs);
+  const { pictures: p, voices: v } = refNames(next);
+  const list = [...p, ...v].join(', ');
+  const speak = voiceAdvice(env, next, `${s.description}\n${s.card?.action ?? ''}`);
+  // Only filling in what a shot lacks before its first prompt changes nothing of the filmmaker's.
+  if (!wrong.size && !joinPromptSections(s.prompt_sections)) {
+    setMaterials(db, s.id, { expected_revision: s.revision, refs });
+    env.onShotsChanged();
+    return `${s.code}: planned. Its pictures and voices are now ${list}.${view}${speak}`;
+  }
+  propose(env, {
+    shotId: s.id,
+    kind: 'set_refs',
+    reason: wrong.size
+      ? 'Takes off a place its camera does not see'
+      : 'Adds what the shot card has in the frame',
+    before: refNames(s),
+    after: { pictures: p, voices: v, refs },
+    baseRevision: s.revision,
+  });
+  return `${s.code}: planned. Suggested these refs, which wait for the filmmaker: ${list}.${view}${speak}`;
+}
+
 // ---------- Tools ----------
 
 const SPEAKERS =
@@ -448,6 +551,7 @@ export const TOOLS = [
         if (more.length)
           setMaterials(env.db, s.id, { expected_revision: s.revision, refs: [...have, ...more] });
       });
+      for (const x of shots) env.added?.add(x.id);
       env.onShotsChanged();
       const added = shotDtos(env.db, env.projectId).filter((s) => shots.some((x) => x.id === s.id));
       const codes = added.map((s) => s.code);
@@ -527,32 +631,7 @@ export const TOOLS = [
       'Call this for a shot before set_refs or write_prompt, and again if its description changes. The action and the camera can be in different places: someone can walk on a street while the camera looks up from the sewer below. Saves the plan and tells you which place picture shows what the camera sees, or that a new one has to be built.',
     input: z.object({
       shot: ShotCode,
-      action_in: z
-        .string()
-        .trim()
-        .min(1)
-        .max(300)
-        .describe('The place the characters are in, like "on the street, above the grate"'),
-      camera_in: z
-        .string()
-        .trim()
-        .min(1)
-        .max(300)
-        .describe('Where the camera is and where it points, like "in the sewer, looking up"'),
-      camera_sees: z
-        .string()
-        .trim()
-        .min(1)
-        .max(600)
-        .describe(
-          'Only the surroundings in front of the lens, without the characters. A camera in a sewer looking up sees "the grate from below, with the night sky and a street lamp above", not the tunnel walls or water around it',
-        ),
-      place_name: z
-        .string()
-        .trim()
-        .min(1)
-        .max(200)
-        .describe('A short name for a place showing that view, like "Street Grate From Below"'),
+      ...PLAN,
     }),
     run: async (env, i) => {
       const s = changeable(env, i.shot);
@@ -791,6 +870,235 @@ export const TOOLS = [
       };
     },
   }),
+  tool({
+    name: 'draft_cards',
+    description:
+      "Second step of directing a scene, after its shots exist and before their pictures and prompts. Writes the scene card and a shot card for every shot of the scene that has none: who is where, the light, and each shot's one job, framing, steps, start, end and acting. Cards that are there are never changed. Returns the cards, the lines and events of the story no shot shows, and the lengths the action needs. In a shot's own chat it writes only that shot's card.",
+    input: z.object({
+      part: z
+        .string()
+        .max(200)
+        .default('')
+        .describe("The scene: the part its shots share. Leave out in a shot's own chat"),
+    }),
+    run: async (env, i) => {
+      const alone = env.onlyShotId ? getShot(env.db, env.onlyShotId) : undefined;
+      const all = shotDtos(env.db, env.projectId);
+      const name = i.part.trim().toLowerCase();
+      const part = alone ? alone.part : all.find((s) => s.part.toLowerCase() === name)?.part;
+      if (part === undefined)
+        throw new ToolError(
+          `No scene called ${i.part || '(nothing)'}. Scenes: ${[...new Set(all.map((s) => s.part))].filter(Boolean).join(', ') || 'none yet'}.`,
+        );
+      const { db, call } = env;
+      const out = await draftCards(
+        { db, llm: call.llm, turn: { turnId: env.turnId, signal: call.signal } },
+        env.projectId,
+        part,
+        false,
+        undefined,
+        alone?.id,
+      );
+      const lines: string[] = [];
+      for (const { shot, seconds } of out.lengths) {
+        const s = findShot(db, env.projectId, shot);
+        const from = `${s.duration_s} to ${seconds} seconds`;
+        if (env.added?.has(s.id)) {
+          patchShot(db, s.id, { expected_revision: s.revision, duration_s: seconds });
+          lines.push(`${shot} now runs ${seconds} seconds instead of ${s.duration_s}.`);
+        } else if (!joinPromptSections(s.prompt_sections)) {
+          propose(env, {
+            shotId: s.id,
+            kind: 'revise_shot',
+            reason: 'Its steps and lines need this long',
+            before: { duration_s: s.duration_s },
+            after: { duration_s: seconds },
+            baseRevision: s.revision,
+          });
+          lines.push(`Suggested ${from} for ${shot}. The filmmaker decides.`);
+        } else lines.push(`${shot} would play better at ${seconds} seconds than ${s.duration_s}.`);
+      }
+      env.onShotsChanged();
+      const now = shotDtos(db, env.projectId).filter((s) =>
+        alone ? s.id === alone.id : s.part === part,
+      );
+      const scene = sceneCard(db, env.projectId, part);
+      const n = out.shots.length;
+      return {
+        result: [
+          n || out.scene
+            ? `Wrote ${[out.scene && 'the scene card', n && `the cards of ${out.shots.join(', ')}`].filter(Boolean).join(' and ')}.`
+            : 'Every card was there already.',
+          ...lines,
+          ...(scene ? [`Scene card:\n${cardText(SCENE_CARD_FIELDS, scene)}`] : []),
+          ...now.flatMap((s) =>
+            s.card
+              ? [`${s.code} ${s.title}, ${s.duration_s}s:\n${cardText(SHOT_CARD_FIELDS, s.card)}`]
+              : [],
+          ),
+          out.left_out.length
+            ? `In the story, but in no shot:\n${out.left_out.map((x) => `- ${x}`).join('\n')}`
+            : 'Nothing of the story was reported missing.',
+        ].join('\n\n'),
+        label: n
+          ? `Drafted ${n} shot ${n === 1 ? 'card' : 'cards'}`
+          : out.scene
+            ? 'Drafted the scene card'
+            : 'The cards were there already',
+      };
+    },
+  }),
+  tool({
+    name: 'prepare_shots',
+    description:
+      "Third step of directing a scene: plans the camera and picks the pictures of several shots at once, from their cards. For each shot it does what plan_shot does, adds the place picture that shows what the camera sees, and adds everyone the shot card has in the frame. On a shot without a prompt, pictures that are only added go straight in. Taking a picture off, or changing a shot that has a prompt, is a suggestion the filmmaker accepts. Shots whose place doesn't exist yet come back with a build button.",
+    input: z.object({
+      shots: z
+        .array(
+          z.object({
+            shot: ShotCode,
+            ...PLAN,
+            pictures: Names.default([]).describe(
+              'Characters and props the shot shows, by asset name. Leave places out: they are picked for you',
+            ),
+            voices: Names.default([]).describe(SPEAKERS),
+          }),
+        )
+        .min(1)
+        .max(20),
+    }),
+    run: async (env, i) => {
+      const needs: AssetNeed[] = [];
+      const lines: string[] = [];
+      let ready = 0;
+      for (const { shot, pictures, voices, ...plan } of i.shots) {
+        env.call.signal?.throwIfAborted();
+        const r = await runTool(env, 'plan_shot', { shot, ...plan });
+        if (!r.ok) {
+          lines.push(`${shot}: ${r.result}`);
+          continue;
+        }
+        for (const n of r.needs ?? []) {
+          // Two shots with the same view wait for one place, not two.
+          const twin = needs.find((x) => x.name.toLowerCase() === n.name.toLowerCase());
+          if (twin) twin.shots.push(...n.shots);
+          else needs.push(n);
+        }
+        try {
+          lines.push(addPictures(env, findShot(env.db, env.projectId, shot), pictures, voices));
+          ready += 1;
+        } catch (e) {
+          if (!(e instanceof ToolError)) throw e;
+          lines.push(`${shot}: ${e.message}`);
+        }
+      }
+      return {
+        result: `${lines.join('\n')}${needs.length ? `\n\nThe filmmaker now sees a button to build ${nameList(needs.map((n) => n.name))}. Don't call request_assets for it, and leave the prompts of ${nameList([...new Set(needs.flatMap((n) => n.shots))])} until it is built.` : ''}`,
+        label: `Planned ${ready} ${ready === 1 ? 'shot' : 'shots'} and their pictures`,
+        ...(needs.length && { needs }),
+      };
+    },
+  }),
+  tool({
+    name: 'write_prompts',
+    description:
+      "Fourth step of directing a scene: writes the H3 prompts of several shots at once, from their cards, plans and pictures. The same as write_prompt for each, so first prompts wait for the filmmaker's yes. Shots that have a prompt, or one waiting for a yes, are passed over unless again is true. Shots waiting for a place or for another decision are left out and named.",
+    input: z.object({
+      shots: z.array(ShotCode).min(1).max(20),
+      again: z
+        .boolean()
+        .default(false)
+        .describe(
+          'Write new prompts for shots that have one: when check_shots says to, or the filmmaker asked',
+        ),
+    }),
+    run: async (env, i) => {
+      const lines = new Map<string, string>();
+      const todo: string[] = [];
+      for (const s of new Map(
+        i.shots.map((c) => [c, changeable(env, c)] as const).map(([, s]) => [s.id, s]),
+      ).values()) {
+        const open = openSuggestions(env.db, s);
+        const st = s.staging;
+        const beside = joinedSides(env.db, s);
+        const why = open.some((p) => p.kind !== 'set_prompt')
+          ? 'left out: a change you suggested to it is not decided yet.'
+          : !i.again && joinPromptSections(s.prompt_sections)
+            ? 'has a prompt already.'
+            : !i.again && open.length
+              ? 'has a first prompt waiting for the filmmaker.'
+              : st?.places &&
+                  !st.places.some((p) => p.fits) &&
+                  !beside.after &&
+                  !beside.before &&
+                  !s.refs.some((r) => r.kind === 'scene')
+                ? 'left out: the place its camera sees has to be built first.'
+                : '';
+        lines.set(s.code, why);
+        if (!why) todo.push(s.code);
+      }
+      let done = 0;
+      const next = [...todo];
+      const work = async () => {
+        for (let code = next.shift(); code; code = next.shift()) {
+          env.call.signal?.throwIfAborted();
+          try {
+            const r = await runTool(env, 'write_prompt', { shot: code });
+            if (r.ok) done += 1;
+            lines.set(code, r.result);
+          } catch (e) {
+            // One shot the model failed on doesn't lose the prompts of the others.
+            if (env.call.signal?.aborted) throw e;
+            lines.set(code, `failed: ${describeLlmError(e)}`);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: WRITERS }, work));
+      return {
+        result: [...lines].map(([code, said]) => `${code}: ${said}`).join('\n'),
+        label:
+          done > 0
+            ? `Wrote ${done} ${done === 1 ? 'prompt' : 'prompts'}`
+            : todo.length
+              ? 'Could not write the prompts'
+              : 'No prompt can be written yet',
+      };
+    },
+  }),
+  tool({
+    name: 'check_shots',
+    description:
+      'Last step of directing a scene: runs the checks a render runs and says where each shot stands. The filmmaker sees the list with the buttons to accept the prompts and stage what is ready, so end there and never stage by yourself.',
+    input: z.object({ shots: z.array(ShotCode).min(1).max(100) }),
+    run: async (env, i) => {
+      const ids = i.shots.map((c) => findShot(env.db, env.projectId, c).id);
+      const list = shotsReady(env.db, env.projectId, ids);
+      const says = {
+        fix: 'stopped by a check',
+        accept: 'waiting for the filmmaker to accept your suggestion',
+        ready: 'ready to render',
+        staged: 'staged or rendering already',
+        rendered: 'has a take already',
+      };
+      const ready = list.filter((s) => s.state === 'ready' || s.state === 'accept').length;
+      return {
+        result: list
+          .map((s) => {
+            const found = [...s.problems, ...s.warnings];
+            const again =
+              s.state !== 'staged' &&
+              s.state !== 'rendered' &&
+              found.some((p) => REWRITE.has(p.code))
+                ? ' write_prompts with again can fix this: try it once.'
+                : '';
+            return `${s.code}: ${says[s.state]}.${found.map((p) => ` ${p.message}`).join('')}${again}`;
+          })
+          .join('\n'),
+        label: `Checked ${list.length} ${list.length === 1 ? 'shot' : 'shots'}, ${ready} passed`,
+        checked: list.map((s) => s.shot_id),
+      };
+    },
+  }),
 ];
 
 const TOOL_PARAMS: Anthropic.Beta.Messages.BetaTool[] = TOOLS.map((t) => {
@@ -807,7 +1115,7 @@ const TOOL_PARAMS: Anthropic.Beta.Messages.BetaTool[] = TOOLS.map((t) => {
 /** Whole film has the story and the storyboard in its instructions already. */
 const NOT_IN = {
   film: ['read_story'],
-  shot: ['get_storyboard'],
+  shot: ['get_storyboard', 'prepare_shots', 'write_prompts', 'check_shots'],
 };
 const allowed = (name: string, oneShot: boolean) =>
   !NOT_IN[oneShot ? 'shot' : 'film'].includes(name);

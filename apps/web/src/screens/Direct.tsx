@@ -23,6 +23,7 @@ import {
 import { api, streamChat } from '../api';
 import { useCurrent } from '../state';
 import { ShotFixes } from '../components/ShotFixes';
+import { SceneReady } from '../components/SceneReady';
 import { CardsPanel } from '../components/CardsPanel';
 import { BlockoutPanel } from '../components/BlockoutPanel';
 import {
@@ -252,6 +253,13 @@ function Chat({
     } else el.scrollTop = el.scrollHeight;
   }, [history.data, live, turnAsked]);
 
+  /** For a card that loads after the chat has scrolled to its end. */
+  const toEnd = () => {
+    const el = scroller.current;
+    // A link to one message stays on that message.
+    if (el && !turnAsked) el.scrollTop = el.scrollHeight;
+  };
+
   // Starting fresh folds away everything before it; a link to one of those turns opens them.
   const turns = history.data?.turns ?? [];
   const freshAt = turns.findIndex((t) => t.turn_id === history.data?.fresh_after);
@@ -278,6 +286,8 @@ function Chat({
     !promptOpen &&
     !current.some((t) => t.proposals.some((p) => p.kind === 'set_prompt'));
 
+  /** The newest scene check in this chat; an older one would say the same again. */
+  const checked = visible.findLast((t) => t.steps.some((s) => s.checked));
   /** Shots with a prompt from the Director still waiting for a yes or no. */
   const awaiting = new Set(
     [...visible.flatMap((t) => t.proposals), ...liveProposals]
@@ -356,9 +366,13 @@ function Chat({
   /** Storyboards are made in their own chat, for a shot that has its pictures. */
   const canBoard = experimental && !film && !!shot && !noRefs && shot.join?.kind !== 'continues';
   const chips = !shot
-    ? ['Break the story into shots']
+    ? ['Direct the first scene', 'Break the story into shots']
     : film
-      ? ['Plan the next shots', 'Check the storyboard for gaps']
+      ? [
+          ...(shot.part ? [`Direct the scene “${shot.part}”`] : []),
+          'Direct the next scene of the story',
+          'Check the storyboard for gaps',
+        ]
       : noRefs
         ? [`Find what ${shot.code} needs`]
         : !experimental || shot.join?.kind === 'continues'
@@ -509,6 +523,15 @@ function Chat({
               onOpen={film ? openShot : undefined}
               onSend={thinking || busyIn ? undefined : send}
             />
+            {t === checked && (
+              <SceneReady
+                detail={detail}
+                ids={t.steps.findLast((s) => s.checked)!.checked!}
+                onOpen={film ? openShot : undefined}
+                onSend={thinking || busyIn ? undefined : send}
+                onShown={toEnd}
+              />
+            )}
             {t.turn_id === history.data?.fresh_after && (
               <p
                 role="separator"
@@ -555,16 +578,7 @@ function Chat({
           </div>
         )}
         {!film && shot && !history.isPending && !thinking && !busyIn && (
-          <ShotFixes
-            detail={detail}
-            shot={shot}
-            onSend={send}
-            onShown={() => {
-              const el = scroller.current;
-              // A link to one message stays on that message.
-              if (el && !turnAsked) el.scrollTop = el.scrollHeight;
-            }}
-          />
+          <ShotFixes detail={detail} shot={shot} onSend={send} onShown={toEnd} />
         )}
         <ErrorText error={error ?? history.error} />
       </div>

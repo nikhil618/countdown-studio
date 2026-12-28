@@ -233,6 +233,8 @@ export const ChatStep = z.object({
   ok: z.boolean(),
   /** Set by request_assets: what to build before the shot can go on. */
   needs: z.array(AssetNeed).optional(),
+  /** Set by check_shots: the shots it looked at, by id, so the chat can show where they stand. */
+  checked: z.array(z.string()).optional(),
 });
 export type ChatStep = z.infer<typeof ChatStep>;
 

@@ -23,6 +23,7 @@ import {
   Batch,
   Costs,
   Preflight,
+  ShotReady,
   ShotRender,
   PreflightProblem,
   ProjectBatches,
@@ -313,6 +314,8 @@ export const api = {
   cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),
   redoJob: (id: string, body: RedoBody = {}) => call('POST', `/api/jobs/${id}/redo`, Job, body),
   preflight: (shotId: string) => call('GET', `/api/shots/${shotId}/preflight`, Preflight),
+  shotsReady: (projectId: string, ids: string[]) =>
+    call('GET', `/api/projects/${projectId}/ready?shots=${ids.join(',')}`, z.array(ShotReady)),
   setCut: (shotId: string, job_id: string | null) =>
     call('PUT', `/api/shots/${shotId}/cut`, Shot, { job_id }),
   batches: (projectId: string) => call('GET', `/api/projects/${projectId}/batch`, ProjectBatches),

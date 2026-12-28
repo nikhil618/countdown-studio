@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { shotsReady } from '../store/ready.js';
 import { z } from 'zod';
 import {
   DeleteTakesBody,
@@ -254,6 +255,11 @@ export async function renderRoutes(
   app.get('/shots/:id/preflight', async (req) => {
     const q = parse(z.object({ workflow_id: z.string().optional() }), req.query);
     return preflight(db, parse(Id, req.params).id, q);
+  });
+  /** Where some shots stand on the way to a render, for a scene directed in the chat. */
+  app.get('/projects/:id/ready', async (req) => {
+    const q = parse(z.object({ shots: z.string().min(1).max(20000) }), req.query);
+    return shotsReady(db, parse(Id, req.params).id, q.shots.split(','));
   });
   app.put('/shots/:id/cut', async (req) =>
     setCut(db, parse(Id, req.params).id, parse(CutBody, req.body).job_id),

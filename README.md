@@ -304,6 +304,27 @@ If a shot card puts a character in the frame whose picture isn't on the shot, th
 The checks before a render say when a card changed after the prompt was saved. The card writer's
 own prompt is on **Prompts**, as **Card writer**.
 
+### Direct a whole scene from the chat
+
+In **Whole film** on **Direct**, press **Direct the scene "..."**, **Direct the next scene of the
+story**, or say it in your own words. The Director works through the scene in one go:
+
+1. It adds the scene's shots, if there are none: one job each, with the length its steps and lines need.
+2. It drafts the missing cards. Lines and events of the story that no shot has are added as shots, or
+   named for you when the shots were yours.
+3. It plans each camera and adds the pictures: the place that shows what the camera sees, and
+   everyone the shot card has in the frame. A place that doesn't exist yet gets a build button.
+4. It writes the prompts, three at a time, and runs the same checks as a render.
+
+**Where the scene stands** then lists every shot under the reply. Read the prompts above it and
+accept them one by one or together, press **Go on with ...** for shots that waited for a build or a
+decision, and press **Stage** for the ones that are ready. Nothing renders until you send the batch
+from **Render**.
+
+Shots you had keep what they have: a new length, or a picture coming off, is a suggestion, and a shot
+with a prompt doesn't get another one unless you ask. In a shot's own chat, the Director drafts that
+shot's card before its first prompt if it has none.
+
 ### Block out a shot first
 
 Blockouts are experimental. Switch them on in **Settings**, **Experimental features**.

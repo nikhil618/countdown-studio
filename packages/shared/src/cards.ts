@@ -89,5 +89,7 @@ export const DraftCardsResult = z.object({
   scene: z.boolean(),
   /** What the story has in this scene that no shot shows. */
   left_out: z.array(z.string()),
+  /** Shots whose action and lines need a clearly different length, by code. */
+  lengths: z.array(z.object({ shot: z.string(), seconds: z.number() })).default([]),
 });
 export type DraftCardsResult = z.infer<typeof DraftCardsResult>;
