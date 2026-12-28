@@ -75,6 +75,11 @@ export const DraftCardsBody = z.object({
   part: z.string().trim().max(200),
   /** Write over the cards that are there. Left out, only the missing ones are written. */
   replace: z.boolean().default(false),
+  /**
+   * Rewrites only the cards of these shots, to fit the shots they are one take with. The scene
+   * card and every other shot's card stay.
+   */
+  fit: z.array(z.string()).min(1).max(100).optional(),
 });
 export type DraftCardsBody = z.input<typeof DraftCardsBody>;
 

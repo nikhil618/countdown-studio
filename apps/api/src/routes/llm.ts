@@ -274,7 +274,7 @@ export async function llmRoutes(
   /** Drafts a scene's cards with the model and saves the ones that are missing. */
   app.post('/projects/:id/draft-cards', async (req) => {
     const b = parse(DraftCardsBody, req.body);
-    return draftCards(deps, parse(ProjectId, req.params).id, b.part, b.replace);
+    return draftCards(deps, parse(ProjectId, req.params).id, b.part, b.replace, b.fit);
   });
 
   // ---------- Conversations ----------

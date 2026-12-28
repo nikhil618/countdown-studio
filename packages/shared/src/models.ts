@@ -308,6 +308,8 @@ export const Shot = z.object({
   staging: ShotStaging.nullable(),
   /** Its shot card: what it is for, how it is framed and played. */
   card: ShotCard.nullable(),
+  /** Why the card no longer fits the shots this one is a single take with; null when it does. */
+  card_stale: z.string().nullable(),
   refs: z.array(ShotRef),
   /** The take in the cut, if you chose one. */
   cut_job_id: z.string().nullable(),
@@ -389,3 +391,9 @@ export function wrongPlaces(shot: Pick<Shot, 'refs' | 'staging'>) {
     (p) => !p.fits && shot.refs.some((r) => r.asset_id === p.asset_id && r.version === p.version),
   );
 }
+
+/** The shots that the one at `i` plays as a single take with, on either side. */
+export const takeSides = <T extends Pick<Shot, 'join'>>(all: T[], i: number) => ({
+  prev: all[i]?.join ? all[i - 1] : undefined,
+  next: all[i + 1]?.join ? all[i + 1] : undefined,
+});

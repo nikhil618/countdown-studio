@@ -7,6 +7,7 @@ import {
   ShotCard,
   missingCast,
   nameList,
+  takeSides,
   type ProjectDetail,
   type Shot,
 } from '@studio/shared';
@@ -35,9 +36,9 @@ export function CardsPanel({ detail, shot }: { detail: ProjectDetail; shot: Shot
     onSuccess: () => setAgain(false),
     onSettled: refresh,
   });
-  const beside = detail.shots.filter(
-    (s) => s.id === shot.join?.prev_shot_id || s.join?.prev_shot_id === shot.id,
-  );
+  const at = detail.shots.findIndex((s) => s.id === shot.id);
+  const { prev, next } = takeSides(detail.shots, at);
+  const beside = [prev, next].filter((s) => !!s);
   const unseen = missingCast(shot, detail.assets, beside);
   const names = nameList(unseen.map((a) => a.name));
   const add = useMutation({
@@ -104,6 +105,9 @@ export function CardsPanel({ detail, shot }: { detail: ProjectDetail; shot: Shot
           </ul>
         </div>
       )}
+      {shot.card && (shot.card_stale || beside.length > 0) && (
+        <TakeFit key={`fit-${shot.id}`} detail={detail} shot={shot} onSaved={refresh} />
+      )}
       <Card
         key={shot.id}
         title={`Shot card, ${shot.code}`}
@@ -146,6 +150,84 @@ export function CardsPanel({ detail, shot }: { detail: ProjectDetail; shot: Shot
         </div>
       </details>
     </section>
+  );
+}
+
+/**
+ * How the shot card goes with the shots it is one take with: what they hand over, and a way to
+ * have the card follow when that changed. Shots on the other side of a cut don't show.
+ */
+function TakeFit({
+  detail,
+  shot,
+  onSaved,
+}: {
+  detail: ProjectDetail;
+  shot: Shot;
+  onSaved: () => Promise<unknown>;
+}) {
+  const all = detail.shots;
+  const at = all.findIndex((s) => s.id === shot.id);
+  const { prev, next } = takeSides(all, at);
+  let [from, to] = [at, at];
+  while (all[from]?.join) from--;
+  while (all[to + 1]?.join) to++;
+  const stale = all.slice(from, to + 1).filter((s) => s.part === shot.part && s.card_stale);
+  const fit = useMutation({
+    mutationFn: (ids: string[]) => api.draftCards(detail.project.id, { part: shot.part, fit: ids }),
+    onSettled: onSaved,
+  });
+  const handed = [
+    prev?.card?.ends.trim() && `${prev.code} ends with: ${prev.card.ends.trim()}`,
+    next?.card?.starts.trim() && `${next.code} starts with: ${next.card.starts.trim()}`,
+  ].filter((x): x is string => !!x);
+  const names = nameList([prev, next].flatMap((s) => (s ? [s.code] : [])));
+  const others = stale.some((s) => s.id !== shot.id);
+  return (
+    <div className="flex flex-col gap-1.5 text-sm">
+      {names && <span>One unbroken take with {names}.</span>}
+      {handed.map((x) => (
+        <span key={x} className="text-[13px] text-muted">
+          {x}
+        </span>
+      ))}
+      {shot.card_stale && (
+        <span role="status" className="text-warn">
+          {shot.card_stale}
+        </span>
+      )}
+      {fit.isPending ? (
+        <div role="status" className="flex w-[240px] flex-col gap-2 text-[13px] text-muted">
+          Updating {fit.variables.length === 1 ? 'the card' : `${fit.variables.length} cards`}
+          <Working />
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <button
+            type="button"
+            className={shot.card_stale ? btnQuiet : btnLink}
+            onClick={() => fit.mutate([shot.id])}
+          >
+            {names ? `Update this card to fit ${names}` : 'Update this card'}
+          </button>
+          {others && stale.length > 1 && (
+            <button
+              type="button"
+              className={btnQuiet}
+              onClick={() => fit.mutate(stale.map((s) => s.id))}
+            >
+              Update {nameList(stale.map((s) => s.code))} together
+            </button>
+          )}
+        </div>
+      )}
+      {fit.data && !fit.data.shots.length && (
+        <span role="status" className="text-warn">
+          No card was changed. It may have been edited while the new one was written.
+        </span>
+      )}
+      <ErrorText error={fit.error} />
+    </div>
   );
 }
 

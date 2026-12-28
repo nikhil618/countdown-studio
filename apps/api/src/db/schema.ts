@@ -22,6 +22,7 @@ import {
   index,
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
+import type { CardFit } from '../store/cardfit.js';
 
 export const projects = sqliteTable('projects', {
   id: text('id').primaryKey(),
@@ -80,6 +81,8 @@ export const shots = sqliteTable(
     card: text('card', { mode: 'json' }).$type<ShotCard | null>(),
     /** Stands for the cards as they were when the prompt was saved. */
     promptCards: text('prompt_cards'),
+    /** The joins and neighbours the shot card was written for; null when it isn't known. */
+    cardFit: text('card_fit', { mode: 'json' }).$type<CardFit | null>(),
     revision: integer('revision').notNull().default(1),
     /** The take used in the cut (a job id; the database clears it if the job goes). */
     cutJobId: text('cut_job_id'),

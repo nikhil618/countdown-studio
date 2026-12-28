@@ -337,13 +337,14 @@ describe('backups', () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'upgrade-'));
     const file = path.join(dir, 'studio.db');
     const db = openDb(file);
-    // Undo the newest migration, as if the database came from the release before it.
+    // Undo the newest migrations, as if the database came from an earlier release.
     db.$client.exec(`
       INSERT INTO blobs VALUES ('${'a'.repeat(64)}', 'image/png', 1, 'then');
       INSERT INTO assets (id, kind, name, created_at, updated_at)
         VALUES ('ast_1', 'character', 'Kai', 'then', 'then');
       INSERT INTO asset_versions (asset_id, version, sha256, filename, created_at)
         VALUES ('ast_1', 1, '${'a'.repeat(64)}', 'kai.png', 'then');
+      ALTER TABLE shots DROP COLUMN card_fit;
       ALTER TABLE assets DROP COLUMN voice_id;
       ALTER TABLE assets ADD COLUMN exact_words TEXT NOT NULL DEFAULT '';
       UPDATE assets SET exact_words = 'Kai, a grey hoodie';

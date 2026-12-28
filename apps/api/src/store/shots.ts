@@ -33,6 +33,7 @@ import {
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { isAnswering } from '../llm/director.js';
+import { cardFit, cardStale, type CardFit } from './cardfit.js';
 import { cardsMark, saveSceneCard, sceneCard } from './cards.js';
 import { codesFor } from './codes.js';
 import { deleteConversation, boardKey, directorKey } from './conversations.js';
@@ -80,7 +81,7 @@ export function shotDtos(db: Db, projectId: string): Shot[] {
   const frameShape = frameShapeOf(db, projectId);
   const joins = shotJoins(db, rows, codes);
   const speakers = speakersIn(db, projectId);
-  return rows.map((r) =>
+  const out = rows.map((r) =>
     toDto(
       r,
       codes.get(r.id)!,
@@ -90,6 +91,7 @@ export function shotDtos(db: Db, projectId: string): Shot[] {
       joins.get(r.id) ?? null,
     ),
   );
+  return out.map((s, i) => ({ ...s, card_stale: cardStale(out, i, rows[i]!.cardFit ?? null) }));
 }
 
 type Version = typeof assetVersions.$inferSelect;
@@ -215,6 +217,7 @@ function toDto(
     prompt_sections: fitPrompt(r, frameShape, refs, speakers).sections,
     staging: r.staging ?? null,
     card: r.card ?? null,
+    card_stale: null,
     refs: refs.map((x) => {
       const of = x.ref.role === 'voice' && speakerOf(x.asset.id, speakers, refs);
       return {
@@ -424,6 +427,18 @@ export function cardsChanged(db: Db, id: string): boolean {
   return !!r.promptSections && !!mark && mark !== r.promptCards;
 }
 
+/** Saves what a shot's card was written for: the joins as they are now, or null for not known. */
+export function markCardFit(db: Db, id: string, known = true) {
+  const all = shotDtos(db, shotRow(db, id).projectId);
+  const fit: CardFit | null = known
+    ? cardFit(
+        all,
+        all.findIndex((s) => s.id === id),
+      )
+    : null;
+  db.update(shots).set({ cardFit: fit }).where(eq(shots.id, id)).run();
+}
+
 export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
   db.transaction((tx) => {
     const r = shotRow(tx as unknown as Db, id);
@@ -460,6 +475,13 @@ export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
       order.splice(Math.min(body.position, order.length), 0, id);
       writeOrder(tx as unknown as Db, order);
     }
+    // Words changed elsewhere on the card, like the acting, don't settle how it joins.
+    const card = body.card && cardOrNull(body.card as ShotCard);
+    if (
+      card &&
+      (!r.card || (['framing', 'starts', 'ends'] as const).some((k) => card[k] !== r.card![k]))
+    )
+      markCardFit(tx as unknown as Db, id);
     touch(tx as unknown as Db, r.projectId);
   });
   return getShot(db, id);

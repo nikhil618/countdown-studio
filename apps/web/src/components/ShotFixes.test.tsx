@@ -15,7 +15,7 @@ const shot = {
   ...{ id: 'shot_3', project_id: 'prj_1', code: 'S1-C3', part: 'The Grate', revision: 3 },
   ...{ prompt_sections: { action: 'The claw reaches up.' }, refs: [kai, grate] },
   ...{ position: 2, title: 'What took it', description: '', duration_s: 5, status: 'draft' },
-  ...{ staging: null, card: null, cut_job_id: null, hold_look: false },
+  ...{ staging: null, card: null, card_stale: null, cut_job_id: null, hold_look: false },
   ...{ join: { prev_shot_id: 'shot_2', kind: 'continues', note: '', state: 'ready' } },
   ...{ created_at: t, updated_at: t },
 } as unknown as Shot;
@@ -111,4 +111,21 @@ it('stays away for what no press can fix, and after Not now', async () => {
   // Something new brings it back.
   show({ problems: [OLD], warnings: [PLACE] }, other);
   expect(await screen.findByRole('region', { name: 'Fixes for S1-C3' })).toBeVisible();
+});
+
+it('updates the card before it asks for the prompt', async () => {
+  const { did } = show(
+    { warnings: [{ code: 'CARD_JOIN', message: 'The card was written before the join.' }] },
+    shot,
+    () => Response.json({ shots: ['S1-C3'], scene: false, left_out: [] }),
+  );
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Update the card and write the prompt again' }),
+  );
+  await waitFor(() => expect(did).toHaveLength(2));
+  expect(did[0]).toEqual([
+    'POST /api/projects/prj_1/draft-cards',
+    { part: 'The Grate', fit: ['shot_3'] },
+  ]);
+  expect(did[1]).toContain('Write a new prompt for S1-C3 from scratch');
 });

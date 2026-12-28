@@ -1292,7 +1292,9 @@ function ShotPane({
     JOIN_ISSUES.includes(p.code),
   );
   const blockoutIssues = [...(preflight?.problems ?? []), ...(preflight?.warnings ?? [])].filter(
-    (p) => p.code.startsWith('BLOCKOUT_') || ['CARD_PROMPT', 'CAST_MISSING'].includes(p.code),
+    (p) =>
+      p.code.startsWith('BLOCKOUT_') ||
+      ['CARD_PROMPT', 'CARD_JOIN', 'CAST_MISSING'].includes(p.code),
   );
   const checks: [boolean, string][] = [
     [shot.duration_s >= 4 && shot.duration_s <= 15, `${shot.duration_s} s, within H3’s 4 to 15`],

@@ -505,4 +505,6 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE assets DROP COLUMN exact_words;
   ALTER TABLE assets ADD COLUMN voice_id TEXT REFERENCES assets(id) ON DELETE SET NULL;
   `,
+  // Which joins and neighbours a shot card was written for.
+  `ALTER TABLE shots ADD COLUMN card_fit TEXT;`,
 ];

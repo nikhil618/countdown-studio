@@ -149,6 +149,11 @@ function describeShot(s: Shot) {
       ? `Plan: action in ${s.staging.action_in}; camera in ${s.staging.camera_in}; the camera sees ${s.staging.camera_sees}`
       : 'Plan: none yet, call plan_shot',
     ...(s.card ? [`Shot card, set by the filmmaker:\n${cardText(SHOT_CARD_FIELDS, s.card)}`] : []),
+    ...(s.card_stale
+      ? [
+          `${s.card_stale} The filmmaker updates it under Cards on Direct. Until then its framing, start and end may be wrong.`,
+        ]
+      : []),
     `Pictures: ${r.pictures.join(', ') || '(none)'}`,
     `Voices: ${r.voices.join(', ') || '(none)'}`,
     `Prompt: ${s.prompt_sections ? joinPromptSections(s.prompt_sections) : '(not written)'}`,
