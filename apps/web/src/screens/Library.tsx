@@ -4,12 +4,14 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
   AssetKind,
   type Asset,
+  type AssetUse,
   type CombineTagResult,
   type StoryboardSummary,
 } from '@studio/shared';
 import type { z } from 'zod';
 import { api } from '../api';
 import { useCurrent } from '../state';
+import { Modal } from '../components/ProjectDialogs';
 import { MakeMusicDialog } from '../components/MakeMusic';
 import {
   Chip,
@@ -40,9 +42,12 @@ const BOARDS_HELP =
   'Each shot’s storyboard. Open one to carry on its chat, draw its panels and merge them.';
 
 function usedLine(a: Asset) {
-  const n = a.used_by.length;
+  const n = a.used_by.filter((u) => !u.archived).length;
+  if (!n && a.used_by.length) return 'Only in archived projects';
   return n === 0 ? 'Not in any shot' : `In ${n} shot${n === 1 ? '' : 's'}`;
 }
+
+const projectNames = (uses: AssetUse[]) => [...new Set(uses.map((u) => u.project_name))].join(', ');
 
 export function LibraryScreen() {
   const qc = useQueryClient();
@@ -428,6 +433,7 @@ function AssetPanel(props: {
   const [words, setWords] = useState<string>();
   const [name, setName] = useState<string>();
   const [editing, setEditing] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const a = asset.data;
 
   const save = useMutation({
@@ -455,7 +461,8 @@ function AssetPanel(props: {
         {asset.error ? <ErrorText error={asset.error} /> : <Spinner label="Loading" />}
       </aside>
     );
-  const locked = a.used_by.length > 0;
+  const live = a.used_by.filter((u) => !u.archived);
+  const locked = live.length > 0;
   const changed = () => {
     setWords(undefined);
     onChanged();
@@ -581,16 +588,18 @@ function AssetPanel(props: {
       <div className="flex flex-col gap-3">
         <h3 className="m-0 text-[15px] font-semibold">
           {locked
-            ? `Used in ${a.used_by.length} shot${a.used_by.length === 1 ? '' : 's'}`
-            : 'Not used in any shot yet'}
+            ? `Used in ${live.length} shot${live.length === 1 ? '' : 's'}`
+            : a.used_by.length
+              ? 'Only used in archived projects'
+              : 'Not used in any shot yet'}
         </h3>
-        {locked && (
+        {a.used_by.length > 0 && (
           <div className="grid grid-cols-4 gap-2">
             {a.used_by.map((u) => (
               <span
                 key={u.shot_id}
-                title={u.project_name}
-                className="rounded-md border border-line px-2 py-1 text-center text-xs"
+                title={u.archived ? `${u.project_name}, archived` : u.project_name}
+                className={`rounded-md border border-line px-2 py-1 text-center text-xs ${u.archived ? 'text-muted opacity-60' : ''}`}
               >
                 {u.shot_code}
               </span>
@@ -618,14 +627,15 @@ function AssetPanel(props: {
         <button
           type="button"
           className={btnQuiet}
-          disabled={locked || remove.isPending}
-          onClick={() => remove.mutate()}
+          disabled={locked}
+          onClick={() => setRemoving(true)}
         >
-          Remove
+          Remove from library
         </button>
         {locked && (
           <span className="flex-[1_1_140px] text-[13px] text-muted">
-            Shots still use it, so it can’t be removed.
+            Shots in {projectNames(live)} still use it. Done with that project?{' '}
+            <Link to="/">Archive it</Link>, then remove this.
           </span>
         )}
       </div>
@@ -663,8 +673,38 @@ function AssetPanel(props: {
         </p>
       )}
       {a.versions.length > 1 && <Versions a={a} onChanged={changed} />}
-      <ErrorText error={save.error ?? replace.error ?? pin.error ?? remove.error} />
+      <ErrorText error={save.error ?? replace.error ?? pin.error} />
       {editing && <EditAssetDialog a={a} onClose={() => setEditing(false)} onSaved={changed} />}
+      {removing && (
+        <Modal title={`Remove ${a.name} from the library?`} onClose={() => setRemoving(false)}>
+          <p className="m-0 text-[15px]">
+            This deletes {a.name} for good
+            {a.versions.length > 1 && `, with all ${a.versions.length} versions`}. Finished takes
+            stay as they are.
+          </p>
+          {a.used_by.length > 0 && (
+            <p className="m-0 text-[15px] text-warn">
+              {a.used_by.length} shot{a.used_by.length === 1 ? '' : 's'} in{' '}
+              {projectNames(a.used_by)} (archived) will lose it. If you bring that project back,
+              those shots will need another reference.
+            </p>
+          )}
+          <ErrorText error={remove.error} />
+          <div className="flex flex-wrap justify-end gap-3">
+            <button type="button" className={btnQuiet} onClick={() => setRemoving(false)}>
+              Keep it
+            </button>
+            <button
+              type="button"
+              className={`${btnPrimary} bg-warn!`}
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              {remove.isPending ? 'Removing…' : 'Remove for good'}
+            </button>
+          </div>
+        </Modal>
+      )}
     </aside>
   );
 }

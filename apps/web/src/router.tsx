@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createRootRoute, createRoute, createRouter, Outlet } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { TopBar } from './components/TopBar';
@@ -54,13 +55,18 @@ export type RenderSearch = { view?: 'queue'; group?: JobGroup; type?: JobType };
 
 function Shell() {
   useLiveEvents();
-  const { projectId } = useCurrent();
+  const { projectId, setProject } = useCurrent();
   const p = useQuery({
     queryKey: ['project', projectId],
     queryFn: () => api.project(projectId!),
     enabled: !!projectId,
     retry: false,
   });
+  // One archived in another window is no longer the open one here either.
+  const archived = !!p.data?.project.archived_at;
+  useEffect(() => {
+    if (archived) setProject(undefined);
+  }, [archived, setProject]);
   return (
     <div className="flex min-h-screen flex-col">
       <TopBar project={p.data?.project.name} />

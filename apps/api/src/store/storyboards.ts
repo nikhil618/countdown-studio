@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { desc, eq, inArray, isNull } from 'drizzle-orm';
 import {
   ON_POD_STATUSES,
   isOldLayout,
@@ -245,19 +245,22 @@ export function allStoryboards(db: Db): StoryboardSummary[] {
     db
       .select({ id: projects.id, name: projects.name })
       .from(projects)
+      .where(isNull(projects.archivedAt))
       .all()
       .map((p) => [p.id, p.name]),
   );
   const newest = [...last].sort(([, a], [, b]) => b.localeCompare(a));
-  return newest.map(([shotId]) => {
+  return newest.flatMap(([shotId]) => {
     const shot = getShot(db, shotId);
+    const project_name = names.get(shot.project_id);
+    if (project_name === undefined) return [];
     const mine = storyboardRows(db, shotId);
     const used = inUse(db, shotId)?.row;
     // A newer one being worked on is what the filmmaker is looking for.
     const show = mine[0];
     return {
       ...{ shot_id: shotId, shot_code: shot.code, shot_title: shot.title },
-      ...{ project_id: shot.project_id, project_name: names.get(shot.project_id) ?? '' },
+      ...{ project_id: shot.project_id, project_name },
       versions: mine.length,
       storyboard: show ? toDto(db, show, shot) : null,
       in_use: !!show && show.id === used?.id,

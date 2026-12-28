@@ -37,7 +37,10 @@ export const AssetUse = z.object({
   project_name: z.string(),
   shot_id: z.string(),
   shot_code: z.string(),
+  /** The project is archived, so this doesn't keep the asset from being removed. */
+  archived: z.boolean().default(false),
 });
+export type AssetUse = z.infer<typeof AssetUse>;
 
 export const Asset = z.object({
   id: z.string(),
@@ -211,6 +214,8 @@ export const Project = z.object({
   revision: z.number().int(),
   created_at: z.string(),
   updated_at: z.string(),
+  /** When it was put away; null for a project in use. */
+  archived_at: z.string().nullable().default(null),
   counts: z.object({ shots: z.number().int(), rendered: z.number().int() }),
 });
 export type Project = z.infer<typeof Project>;
@@ -233,6 +238,8 @@ export const PatchProjectBody = z.object({
   frame_shape: FrameShape.optional(),
 });
 export type PatchProjectBody = z.infer<typeof PatchProjectBody>;
+
+export const ArchiveProjectBody = z.object({ archived: z.boolean() });
 
 export const DeleteProjectBody = z.object({ confirmation: z.string() });
 

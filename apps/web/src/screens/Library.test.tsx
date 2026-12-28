@@ -76,13 +76,58 @@ describe('Library screen', () => {
     open('/library');
     expect(await screen.findByRole('button', { name: /^Kai.*In 1 shot/ })).toBeInTheDocument();
     expect(await screen.findByText('S1-C2')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeDisabled();
-    expect(screen.getByText('Shots still use it, so it can’t be removed.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove from library' })).toBeDisabled();
+    expect(screen.getByText(/^Shots in The Countdown still use it/)).toBeInTheDocument();
     expect(screen.getByDisplayValue('Kai, a lanky teen')).toBeInTheDocument();
   });
 });
 
+describe('Removing an asset', () => {
+  it('asks first, and names the archived project that loses it', async () => {
+    const old = { ...kai, used_by: [{ ...kai.used_by[0], archived: true }] };
+    serve({
+      '/api/library': [old],
+      '/api/library/character/ast_1': { ...old, versions: [version] },
+    });
+    open('/library');
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove from library' }));
+    const dialog = screen.getByRole('dialog', { name: 'Remove Kai from the library?' });
+    expect(within(dialog).getByText(/1 shot in The Countdown \(archived\)/)).toBeInTheDocument();
+    const deletes = () =>
+      vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'DELETE').length;
+    expect(deletes()).toBe(0);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove for good' }));
+    await waitFor(() => expect(deletes()).toBe(1));
+  });
+});
+
 describe('Projects screen', () => {
+  it('keeps archived projects apart, and brings one back', async () => {
+    const project = (id: string, name: string, archived_at: string | null) => ({
+      ...{ id, name, archived_at, story: '', direction: '', frame_shape: '16:9', revision: 1 },
+      ...{ created_at: 't', updated_at: 't', counts: { shots: 0, rendered: 0 } },
+    });
+    const old = project('prj_old', 'Old one', 't');
+    const now = project('prj_new', 'New one', null);
+    const detail = (p: object) => ({ project: p, parts: [], shots: [], assets: [] });
+    serve({
+      '/api/projects': [old, now],
+      '/api/projects/prj_new': detail(now),
+      '/api/projects/prj_old/archived': detail({ ...old, archived_at: null }),
+    });
+    open('/');
+    // The newest one is archived, so the next one is the one to continue.
+    expect(await screen.findByRole('heading', { name: 'New one' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Archived projects (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Bring back Old one' }));
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/projects/prj_old/archived',
+        expect.objectContaining({ method: 'PUT', body: JSON.stringify({ archived: false }) }),
+      ),
+    );
+  });
+
   it('invites a first project when there are none', async () => {
     serve({
       '/api/health': {

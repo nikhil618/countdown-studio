@@ -87,7 +87,7 @@ function PodsView() {
   const { projectId: chosen } = useCurrent();
   // Like Projects, fall back to the newest project when none was opened.
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: !chosen });
-  const projectId = chosen ?? projects.data?.[0]?.id;
+  const projectId = chosen ?? projects.data?.find((p) => !p.archived_at)?.id;
   const pods = useQuery({ queryKey: ['pods'], queryFn: api.pods, refetchInterval: 3000 });
   const active = useQuery({
     queryKey: ['jobs', 'active'],

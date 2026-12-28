@@ -31,7 +31,10 @@ const picturesOf = (v: AssetVersion): Picture[] =>
 function useProjectTicks(a: AssetDetail) {
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const [left, setLeft] = useState<string[]>([]);
-  const ids = a.projects.map((p) => p.project_id);
+  // Archived projects stay as they were.
+  const ids = a.projects
+    .map((p) => p.project_id)
+    .filter((id) => !projects.data?.find((p) => p.id === id)?.archived_at);
   return {
     chosen: ids.filter((id) => !left.includes(id)),
     ticks: ids.length > 0 && (

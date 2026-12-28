@@ -507,4 +507,6 @@ export const MIGRATIONS: string[] = [
   `,
   // Which joins and neighbours a shot card was written for.
   `ALTER TABLE shots ADD COLUMN card_fit TEXT;`,
+  // Projects that were put away.
+  `ALTER TABLE projects ADD COLUMN archived_at TEXT;`,
 ];

@@ -204,6 +204,9 @@ export const api = {
   createProject: (body: CreateProjectBody) => call('POST', '/api/projects', ProjectDetail, body),
   patchProject: (id: string, body: PatchProjectBody) =>
     call('PATCH', `/api/projects/${id}`, ProjectDetail, body),
+  /** Puts a project away, or brings it back. */
+  archiveProject: (id: string, archived: boolean) =>
+    call('PUT', `/api/projects/${id}/archived`, ProjectDetail, { archived }),
   deleteProject: (id: string, confirmation: string) =>
     call('DELETE', `/api/projects/${id}`, null, { confirmation }),
   pinAsset: (projectId: string, assetId: string, version?: number) =>

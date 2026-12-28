@@ -22,6 +22,7 @@ import {
 } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
+import { stoppedBatchIds } from './batches.js';
 import { sceneCardsOf } from './cards.js';
 import { partsOf } from './codes.js';
 import { bringVoices, fileUrl } from './library.js';
@@ -54,6 +55,7 @@ function projectDtos(db: Db, rows: ProjectRow[]): Project[] {
       revision: r.revision,
       created_at: r.createdAt,
       updated_at: r.updatedAt,
+      archived_at: r.archivedAt,
       counts: { shots: c?.total ?? 0, rendered: c?.rendered ?? 0 },
     };
   });
@@ -163,6 +165,36 @@ export function patchProject(db: Db, id: string, body: PatchProjectBody): Projec
       revision: cur.revision + 1,
       updatedAt: now(),
     })
+    .where(eq(projects.id, id))
+    .run();
+  return getProject(db, id);
+}
+
+/**
+ * Puts a project away, or brings it back. Nothing in it is deleted, but it no longer keeps library
+ * assets from being removed. Refused while its renders are on a pod or about to go to one.
+ */
+export function archiveProject(db: Db, id: string, archived: boolean): ProjectDetail {
+  const cur = row(db, id);
+  if (archived === !!cur.archivedAt) return getProject(db, id);
+  if (archived) {
+    const stopped = stoppedBatchIds(db);
+    const going = db
+      .select({ id: jobs.id, status: jobs.status, batchId: jobs.batchId })
+      .from(jobs)
+      .where(and(eq(jobs.projectId, id), inArray(jobs.status, ['queued', ...ON_POD_STATUSES])))
+      .all()
+      .filter((j) => j.status !== 'queued' || !j.batchId || !stopped.has(j.batchId));
+    if (going.length)
+      throw conflict({
+        code: 'PROJECT_RENDERING',
+        message: `${going.length} render${going.length === 1 ? ' is' : 's are'} still waiting or on a pod. Let ${going.length === 1 ? 'it' : 'them'} finish or stop ${going.length === 1 ? 'it' : 'them'}, then archive.`,
+        job_ids: going.map((j) => j.id),
+      });
+  }
+  const t = now();
+  db.update(projects)
+    .set({ archivedAt: archived ? t : null, updatedAt: t })
     .where(eq(projects.id, id))
     .run();
   return getProject(db, id);
