@@ -7,6 +7,7 @@ import fastifyMultipart from '@fastify/multipart';
 import type { Config } from './config.js';
 import { backupDir, openDb, type Db } from './db/index.js';
 import { BackupService } from './lib/backups.js';
+import { buildMark } from './lib/build.js';
 import { LogStream, REDACT } from './lib/logs.js';
 import { getSystemSettings, recordProblem } from './store/system.js';
 import { picturesOf } from './store/library.js';
@@ -145,12 +146,15 @@ export async function buildApp(
     limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 20 },
   });
 
+  const webDist = config.webDist ?? path.resolve(import.meta.dirname, '../../web/dist');
+  const build = buildMark(webDist);
   await app.register(
     async (api) => {
       api.get('/health', async (): Promise<HealthResponse> => ({
         ok: true,
         service: 'countdown-studio',
         version: VERSION,
+        build,
         uptime_s: process.uptime(),
         pods: podCounts(db),
       }));
@@ -171,7 +175,6 @@ export async function buildApp(
   );
 
   // Serve the built web app at `/`, with client-side routes falling back to index.html.
-  const webDist = config.webDist ?? path.resolve(import.meta.dirname, '../../web/dist');
   if (existsSync(path.join(webDist, 'index.html'))) {
     await app.register(fastifyStatic, { root: webDist, wildcard: false });
     app.setNotFoundHandler((req, reply) => {

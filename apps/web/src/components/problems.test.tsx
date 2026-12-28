@@ -7,12 +7,15 @@ import {
   createRootRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { ProblemsButton, Toasts, toastProblem, useToasts } from './problems';
+import { api } from '../api';
+import { useUpdate } from '../update';
+import { ProblemsButton, Toasts, UpdateBanner, toastProblem, useToasts } from './problems';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   useToasts.setState({ toasts: [] });
+  useUpdate.setState({ build: undefined, updated: false });
 });
 
 const problem = {
@@ -112,5 +115,45 @@ describe('problems', () => {
     await waitFor(() =>
       expect(screen.queryByText('Render ran too long, S1-C2')).not.toBeInTheDocument(),
     );
+  });
+});
+
+describe('an update while the page is open', () => {
+  /** A studio at `build`, whose prompts this page can't read. */
+  function studio() {
+    const at = { build: 'a', reports: 0 };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/issues/page') at.reports++;
+        if (url === '/api/health')
+          return Response.json({
+            ...{ ok: true, service: 'countdown-studio', version: '0', build: at.build },
+            ...{ uptime_s: 1, pods: { total: 0, working: 0 } },
+          });
+        return Response.json([{ purpose: 'from_the_future' }]);
+      }),
+    );
+    return at;
+  }
+
+  it('asks for a reload, and does not call the answer it can’t read a bug', async () => {
+    const at = studio();
+    mount(UpdateBanner);
+    await api.health();
+    await api.health();
+    expect(useUpdate.getState().updated).toBe(false);
+    at.build = 'b';
+    await act(() => expect(api.prompts()).rejects.toThrow());
+    expect(await screen.findByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(at.reports).toBe(0);
+  });
+
+  it('still reports an answer it can’t read when nothing was updated', async () => {
+    const at = studio();
+    await api.health();
+    await expect(api.prompts()).rejects.toThrow();
+    await waitFor(() => expect(at.reports).toBe(1));
+    expect(useUpdate.getState().updated).toBe(false);
   });
 });

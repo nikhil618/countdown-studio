@@ -21,7 +21,7 @@ import { BuildKind, JobGroup, JobType, PromptPurpose } from '@studio/shared';
 import { api } from './api';
 import { useCurrent } from './state';
 import { useLiveEvents } from './components/events';
-import { CrashScreen, OfflineBanner, Toasts } from './components/problems';
+import { CrashScreen, OfflineBanner, Toasts, UpdateBanner } from './components/problems';
 
 export type BuildSearch = {
   kind?: BuildKind;
@@ -65,6 +65,7 @@ function Shell() {
     <div className="flex min-h-screen flex-col">
       <TopBar project={p.data?.project.name} />
       <OfflineBanner />
+      <UpdateBanner />
       <Outlet />
       <Toasts />
       <ImageZoom />

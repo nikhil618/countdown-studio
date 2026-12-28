@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { HealthResponse } from '@studio/shared';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
+import { buildMark } from '../src/lib/build.js';
 import { loadConfig } from '../src/config.js';
 
 let app: FastifyInstance | undefined;
@@ -23,7 +24,20 @@ describe('GET /api/health', () => {
   it('returns a valid health body', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/api/health' });
     expect(res.statusCode).toBe(200);
-    expect(HealthResponse.parse(res.json()).ok).toBe(true);
+    expect(HealthResponse.parse(res.json())).toMatchObject({ ok: true, build: expect.any(String) });
+  });
+
+  it('marks the build, so open pages can tell it was updated', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'build-'));
+    const self = path.join(dir, 'server.js');
+    await writeFile(self, 'one');
+    const first = buildMark(dir, self);
+    expect(buildMark(dir, self)).toBe(first);
+    await writeFile(path.join(dir, 'index.html'), 'new pages');
+    const second = buildMark(dir, self);
+    expect(second).not.toBe(first);
+    await writeFile(self, 'two');
+    expect(buildMark(dir, self)).not.toBe(second);
   });
 
   it('returns a JSON 404 for unknown API routes', async () => {

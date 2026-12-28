@@ -262,6 +262,10 @@ function Chat({
   // The turn being answered is saved as it goes, so it is in the history too. Shown only once, at
   // the end, or accepting a card halfway would leave a second copy of it.
   const saved = live && turns.find((t) => t.turn_id === live.turnId);
+  // A card decided on while the Director is still going is only marked so in the history.
+  const liveProposals = (live?.proposals ?? []).map(
+    (p) => (saved && saved.proposals.find((x) => x.id === p.id && x.status !== 'pending')) || p,
+  );
   const visible = (earlierOpen ? turns : current).filter((t) => t !== saved);
   const [promptOpen, setPromptOpen] = useState(() => promptOpened.has(draftKey));
   const openPrompt = () => {
@@ -276,7 +280,7 @@ function Chat({
 
   /** Shots with a prompt from the Director still waiting for a yes or no. */
   const awaiting = new Set(
-    [...visible.flatMap((t) => t.proposals), ...(live?.proposals ?? [])]
+    [...visible.flatMap((t) => t.proposals), ...liveProposals]
       .filter((p) => p.kind === 'set_prompt' && p.status === 'pending')
       .map((p) => p.shot_id),
   );
@@ -529,7 +533,7 @@ function Chat({
               shot_id: own ?? null,
               reply: live.reply,
               steps: live.steps,
-              proposals: live.proposals,
+              proposals: liveProposals,
               note: null,
               created_at: '',
               compacted: false,
@@ -888,10 +892,11 @@ function ProposalCard({
   const suggested = (p.after.prompt_sections ?? {}) as Record<string, string>;
   /** The filmmaker's version of a suggested prompt, while they edit it. */
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  /** Resolves once the chat shows the change, so the buttons can't be pressed again before. */
   const refresh = () => {
-    void qc.invalidateQueries({ queryKey: ['chat', pid] });
     void qc.invalidateQueries({ queryKey: ['project', pid] });
     void qc.invalidateQueries({ queryKey: ['shot', p.shot_id] });
+    return qc.invalidateQueries({ queryKey: ['chat', pid] });
   };
   const decide = useMutation({
     mutationFn: (accept: boolean) =>

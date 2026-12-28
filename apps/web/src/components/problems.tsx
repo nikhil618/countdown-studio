@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import type { Problem, ProblemKind } from '@studio/shared';
 import { api } from '../api';
 import { reportPageError } from '../report';
+import { useUpdate } from '../update';
 import { ErrorText, btnLink, btnPrimary, btnQuiet } from './ui';
 
 export const PROBLEM_LABEL: Record<ProblemKind, string> = {
@@ -311,6 +312,25 @@ function BellIcon() {
 
 // ---------- When the studio stops answering, or a screen breaks ----------
 
+/** A strip under the top bar once the studio was updated under this page. */
+export function UpdateBanner() {
+  if (!useUpdate((s) => s.updated)) return null;
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-3 border-b border-accent/40 bg-accent/10 px-6 py-2 text-sm"
+    >
+      <span>
+        The studio was updated. Save anything you’re typing, then reload this page. Until then, some
+        screens may not load.
+      </span>
+      <button type="button" className={btnQuiet} onClick={() => location.reload()}>
+        Reload
+      </button>
+    </div>
+  );
+}
+
 /** A strip under the top bar while the studio's API doesn't answer. */
 export function OfflineBanner() {
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 15_000 });
@@ -328,14 +348,18 @@ export function CrashScreen({ error: raw, reset }: ErrorComponentProps) {
   const router = useRouter();
   const error = raw instanceof Error ? raw : new Error(String(raw));
   const [copied, setCopied] = useState(false);
-  useEffect(() => reportPageError(raw), [raw]);
+  const updated = useUpdate((s) => s.updated);
+  useEffect(() => {
+    if (!useUpdate.getState().updated) reportPageError(raw);
+  }, [raw]);
   const details = `${error.name}: ${error.message}\n${error.stack ?? ''}\nat ${typeof location !== 'undefined' ? location.pathname : ''}`;
   return (
     <main className="mx-auto box-border flex w-full max-w-[720px] flex-col gap-4 px-6 pt-12 pb-12">
       <h1 className="m-0 text-2xl font-medium tracking-tight">This screen hit a problem</h1>
       <p className="m-0 text-[15px] text-muted">
-        Nothing you saved is lost. Try again, or go to another screen. If it keeps happening, copy
-        the details and pass them on.
+        {updated
+          ? 'The studio was updated while this page was open. Nothing you saved is lost. Reload to go on.'
+          : 'Nothing you saved is lost. Try again, or go to another screen. If it keeps happening, copy the details and pass them on.'}
       </p>
       <p
         role="alert"
@@ -348,11 +372,12 @@ export function CrashScreen({ error: raw, reset }: ErrorComponentProps) {
           type="button"
           className={btnPrimary}
           onClick={() => {
+            if (updated) return location.reload();
             reset();
             void router.invalidate();
           }}
         >
-          Try again
+          {updated ? 'Reload' : 'Try again'}
         </button>
         <Link to="/" className={btnQuiet}>
           Go to projects

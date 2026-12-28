@@ -477,6 +477,10 @@ describe('Direct screen', () => {
     const line = (e: unknown) => `data: ${JSON.stringify(e)}\n\n`;
     let end = () => {};
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/accept')) {
+        const turn = running.turns[0]!;
+        turn.proposals = [{ ...proposal, status: 'accepted' }];
+      }
       if (!url.includes('/chat/stream')) return mocked(url, init);
       const body = new ReadableStream({
         start(c) {
@@ -493,12 +497,15 @@ describe('Direct screen', () => {
     const accept = await screen.findByRole('button', { name: 'Accept change' });
     // The history holds the same turn; it shows once, with what they asked.
     expect(screen.getAllByText('Make the threat visible')).toHaveLength(1);
-    const after = () => accept.compareDocumentPosition(thinking) & Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(after()).toBeTruthy();
+    const before = (el: Element) =>
+      el.compareDocumentPosition(thinking) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(before(accept)).toBeTruthy();
     fireEvent.click(accept);
-    await waitFor(() => expect(accept).toBeEnabled());
+    // Marked at once, with nothing left to press twice, though the Director is still going.
+    const accepted = await screen.findByText('Accepted');
+    expect(screen.queryByRole('button', { name: 'Accept change' })).toBeNull();
     expect(screen.getAllByText('Make the threat visible')).toHaveLength(1);
-    expect(after()).toBeTruthy();
+    expect(before(accepted)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(/^About S1-C1/), { target: { value: 'More rain' } });
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();

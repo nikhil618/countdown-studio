@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { reportPageError } from './report';
+import { noteBuild, useUpdate } from './update';
 import {
   JobDetails,
   BlockoutPlay,
@@ -120,6 +121,8 @@ export class ApiError extends Error {
   }
 }
 
+const HEALTH = '/api/health';
+
 async function call<T>(
   method: string,
   url: string,
@@ -145,8 +148,15 @@ async function call<T>(
   try {
     return schema.parse(data);
   } catch (e) {
-    // An answer the web app can't read is a studio bug, even when the screen copes with it.
-    reportPageError(new Error(`${method} ${url.split('?')[0]} came back in the wrong shape: ${e}`));
+    // An answer the web app can't read is a studio bug, even when the screen copes with it. Unless
+    // the studio was updated under this page; then the page only needs a reload.
+    const bad = new Error(`${method} ${url.split('?')[0]} came back in the wrong shape: ${e}`);
+    if (url === HEALTH) reportPageError(bad);
+    else
+      void api
+        .health()
+        .catch(() => undefined)
+        .then(() => useUpdate.getState().updated || reportPageError(bad));
     throw e;
   }
 }
@@ -163,7 +173,11 @@ const chatQuery = (shotId?: string) =>
   shotId ? `?${new URLSearchParams({ shot_id: shotId })}` : '';
 
 export const api = {
-  health: () => call('GET', '/api/health', HealthResponse),
+  health: async () => {
+    const h = await call('GET', HEALTH, HealthResponse);
+    noteBuild(h.build);
+    return h;
+  },
   system: () => call('GET', '/api/system', SystemInfo),
   systemSettings: () => call('GET', '/api/settings/system', SystemSettings),
   setSystemSettings: (body: PatchSystemSettings) =>

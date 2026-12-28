@@ -5,6 +5,8 @@ export const HealthResponse = z.object({
   ok: z.literal(true),
   service: z.literal('countdown-studio'),
   version: z.string(),
+  /** Changes when an update means open pages have to reload. */
+  build: z.string().optional(),
   uptime_s: z.number().nonnegative(),
   pods: z.object({
     total: z.number().int().nonnegative(),
