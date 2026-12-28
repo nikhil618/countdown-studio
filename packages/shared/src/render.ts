@@ -25,6 +25,8 @@ export const WorkflowCheck = z.object({
   sparse_attention: z.boolean().optional(),
   /** The H3 video VAE with the retrained decoder, by its name on the pod; null without it. */
   mt_vae: z.string().nullish(),
+  /** A default, or needed by a job that isn't finished. False: missing pieces don't matter now. */
+  in_use: z.boolean().optional(),
 });
 export type WorkflowCheck = z.infer<typeof WorkflowCheck>;
 

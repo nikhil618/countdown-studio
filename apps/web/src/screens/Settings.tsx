@@ -14,7 +14,7 @@ import {
   type WorkflowFamily,
 } from '@studio/shared';
 import { api } from '../api';
-import { AddPodForm, STATE, podMeta } from '../components/pods';
+import { AddPodForm, NotSetUp, STATE, podMeta } from '../components/pods';
 import { DiskSpace } from '../components/DiskSpace';
 import { useCurrent } from '../state';
 import {
@@ -613,6 +613,7 @@ function PodRow({
       </div>
       <ErrorText error={patch.error ?? check.error ?? remove.error} />
       <p className="m-0 text-[13px] text-muted">{podMeta(p)}</p>
+      <NotSetUp p={p} />
       {p.memory && p.memory.warnings.length > 0 && (
         <ul
           aria-label={`Settings that unload models on ${p.name}`}

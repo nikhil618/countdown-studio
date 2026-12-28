@@ -18,7 +18,7 @@ import type { Db } from '../db/index.js';
 import { jobs, podFiles, pods } from '../db/schema.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
-import { loadWorkflow, listWorkflowRows } from './workflows.js';
+import { listWorkflowRows, loadWorkflow, usedAmong, workflowsInUse } from './workflows.js';
 
 export type PodRow = typeof pods.$inferSelect;
 type JobRow = typeof jobs.$inferSelect;
@@ -67,7 +67,15 @@ function secretFor(r: PodRow): string | undefined {
   return r.passwordEnv ? readSecret(r.passwordEnv) : undefined;
 }
 
-function toDto(r: PodRow, active: number, files: number): Pod {
+function toDto(db: Db, r: PodRow, active: number, files: number): Pod {
+  const checks = r.checks as WorkflowCheck[] | null;
+  // Worked out when read, not when checked: changing a default changes it at once.
+  const used = checks?.length
+    ? usedAmong(
+        db,
+        checks.map((c) => c.workflow_id),
+      )
+    : undefined;
   return {
     id: r.id,
     name: r.name,
@@ -83,7 +91,7 @@ function toDto(r: PodRow, active: number, files: number): Pod {
     last_checked_at: r.lastCheckedAt ?? null,
     gpu: r.gpu ?? null,
     active_jobs: active,
-    checks: (r.checks as WorkflowCheck[] | null) ?? null,
+    checks: checks?.map((c) => ({ ...c, in_use: used!.has(c.workflow_id) })) ?? null,
     memory: (r.memory as PodMemory | null) ?? null,
     files_cached: files,
     down_since: r.downSince ?? null,
@@ -105,11 +113,11 @@ export function listPods(db: Db): Pod[] {
     .from(pods)
     .orderBy(pods.createdAt)
     .all()
-    .map((r) => toDto(r, counts.get(r.id) ?? 0, files.get(r.id) ?? 0));
+    .map((r) => toDto(db, r, counts.get(r.id) ?? 0, files.get(r.id) ?? 0));
 }
 
 export function getPod(db: Db, id: string): Pod {
-  return toDto(podRow(db, id), activeCounts(db).get(id) ?? 0, fileCounts(db).get(id) ?? 0);
+  return toDto(db, podRow(db, id), activeCounts(db).get(id) ?? 0, fileCounts(db).get(id) ?? 0);
 }
 
 function validateAuth(b: { auth: string; password_env: string; username: string }) {
@@ -316,8 +324,8 @@ export function podMemory(stats: {
 
 /**
  * Full check: is the pod up, and does it have the nodes and models each workflow needs?
- * Checks the latest version of every workflow, or only the ones given (kept alongside the
- * earlier results for other workflows).
+ * Checks the latest version of every workflow and any other version in use, or only the ones
+ * given (kept alongside the earlier results for other workflows).
  */
 export async function checkPod(db: Db, id: string, workflowIds?: string[]): Promise<Pod> {
   const state = await pingPod(db, id);
@@ -329,7 +337,12 @@ export async function checkPod(db: Db, id: string, workflowIds?: string[]): Prom
       .set({ memory: podMemory(stats) })
       .where(eq(pods.id, id))
       .run();
-    const ids = workflowIds ?? listWorkflowRows(db, { latestOnly: true }).map((w) => w.id);
+    const ids = workflowIds ?? [
+      ...new Set([
+        ...listWorkflowRows(db, { latestOnly: true }).map((w) => w.id),
+        ...workflowsInUse(db),
+      ]),
+    ];
     const checks = ids.map((wid) => {
       const w = loadWorkflow(db, wid);
       return checkWorkflowOnPod(info, {

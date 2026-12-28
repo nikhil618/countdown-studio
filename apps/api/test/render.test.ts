@@ -228,6 +228,7 @@ describe('pods', () => {
         studio_redo: false,
         sparse_attention: false,
         mt_vae: null,
+        in_use: true,
       },
     ]);
     const health = (await inject('GET', '/api/health')).json();
