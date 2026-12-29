@@ -26,7 +26,7 @@ import { stoppedBatchIds } from './batches.js';
 import { sceneCardsOf } from './cards.js';
 import { partsOf } from './codes.js';
 import { bringVoices, fileUrl } from './library.js';
-import { nameIn, shotDtos } from './shots.js';
+import { nameIn, otherPictures, shotDtos } from './shots.js';
 
 type ProjectRow = typeof projects.$inferSelect;
 
@@ -105,6 +105,10 @@ export function projectAssetList(db: Db, projectId: string): ProjectAsset[] {
       latest_version: r.asset.currentVersion,
       url: fileUrl(r.version.sha256),
       voice_id: r.asset.voiceId,
+      views: otherPictures(r.asset, r.version).map((v) => ({
+        name: v.name,
+        url: fileUrl(v.sha256),
+      })),
     }));
 }
 

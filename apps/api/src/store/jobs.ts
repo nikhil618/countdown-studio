@@ -559,6 +559,14 @@ export function preflight(
       message: `${refRows.length - shot.refs.length} reference${refRows.length - shot.refs.length === 1 ? ' is' : 's are'} not in the project any more. Bring the asset back in or take it off the shot.`,
     });
   }
+  for (const row of refRows) {
+    const ref = shot.refs.find((r) => r.asset_id === row.assetId);
+    if (row.picture && ref && !ref.picture)
+      warnings.push({
+        code: 'PICTURE_GONE',
+        message: `This shot was set to use the ${row.picture} picture of ${ref.name}, which the version in this project doesn't have. It sends the usual picture instead.`,
+      });
+  }
   const pictures = shot.refs.filter((r) => r.role === 'picture');
   const voices = shot.refs.filter((r) => r.role === 'voice');
   if (pictures.length > H3.maxPictures)

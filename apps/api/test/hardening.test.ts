@@ -354,6 +354,8 @@ describe('backups', () => {
       INSERT INTO shots (id, project_id, position, title, prompt_sections, created_at, updated_at)
         VALUES ('s_1', 'prj_1', 0, 'Fight', '{"description":"prfight2. They clash."}', 'then', 'then'),
                ('s_2', 'prj_1', 1, 'Calm', '{"description":"She waits."}', 'then', 'then');
+      ALTER TABLE shot_refs DROP COLUMN picture;
+      ALTER TABLE asset_builds DROP COLUMN view_name;
       ALTER TABLE asset_builds DROP COLUMN refs;
       ALTER TABLE projects DROP COLUMN pattern;
       ALTER TABLE shots DROP COLUMN style;

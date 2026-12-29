@@ -26,6 +26,7 @@ import { buildBusy, buildDto } from '../llm/builder.js';
 import { chatHistory, isRunning } from '../llm/director.js';
 import { boardChatBusy } from '../llm/storyboardchat.js';
 import { shotCodes } from './codes.js';
+import { buildTitle } from './jobmeta.js';
 import { projectAssetList } from './projects.js';
 import { deleteStoryboards, shotStoryboards, storyboardRows } from './storyboards.js';
 
@@ -61,7 +62,9 @@ export function buildState(
   const last = b.rounds.at(-1);
   const pickable = !b.look && !!last && last.options.some((o) => o.status === 'ready');
   const viewsToAccept = b.views.filter((v) => v.status === 'ready' && !v.accepted).length;
-  const allViews = b.views.length > 0 && b.views.every((v) => v.accepted);
+  // A picture added to a place or prop is only its look.
+  const allViews =
+    (b.views.length > 0 || (b.view_name !== null && !!b.look)) && b.views.every((v) => v.accepted);
   const readyToSave = !b.saved_asset_id && allViews;
 
   let status: Conversation['status'] = 'paused';
@@ -130,7 +133,7 @@ function buildConversations(db: Db, projectId: string): Conversation[] {
       key: buildKey(b.id),
       type: 'build',
       kind: b.kind,
-      title: b.name.trim() || `Unnamed ${b.kind}`,
+      title: buildTitle({ name: b.name, viewName: b.view_name }) || `Unnamed ${b.kind}`,
       project_id: b.project_id,
       build_id: b.id,
       shot_id: null,

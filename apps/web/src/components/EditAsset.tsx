@@ -18,7 +18,7 @@ const IMAGES = 'image/png,image/jpeg,image/webp,image/gif';
 const plain = (s: string) => s.trim().toLowerCase();
 const isSheet = (p: { name: string }) => plain(p.name) === plain(FULL_SHEET);
 
-type Picture = { key: string; name: string; sha256: string; url: string };
+type Picture = { key: string; name: string; sha256: string; url: string; words?: string };
 
 /** A version's pictures, cover first. */
 const picturesOf = (v: AssetVersion): Picture[] =>
@@ -98,7 +98,11 @@ export function EditAssetDialog({
     mutationFn: () =>
       api.editAsset(a.kind, a.id, {
         base_version: a.current_version,
-        pictures: ordered.map((p) => ({ name: p.name.trim(), sha256: p.sha256 })),
+        pictures: ordered.map((p) => ({
+          name: p.name.trim(),
+          sha256: p.sha256,
+          ...(p.words !== undefined && { words: p.words.trim() }),
+        })),
         exact_words: words,
         project_ids: chosen,
       }),
@@ -112,6 +116,8 @@ export function EditAssetDialog({
     ps.map((p) => `${p.name.trim()} ${p.sha256}`).join('\n');
   const was = picturesOf(a.latest);
   const newPictures = id(ordered) !== id(was);
+  const wordsOf = (ps: Picture[]) => ps.map((p) => p.words?.trim() ?? '').join('\n');
+  const newWords = words !== a.exact_words || wordsOf(ordered) !== wordsOf(was);
   const names = pictures.map((p) => plain(p.name));
   const problem = names.some((n) => !n)
     ? 'Give every picture a name.'
@@ -121,8 +127,8 @@ export function EditAssetDialog({
   const next = Math.max(...a.versions.map((v) => v.version)) + 1;
   const sheet = pictures.find(isSheet);
   const read = wordsPicture(ordered)!;
-  const change = (key: string, name: string) =>
-    setPictures((ps) => ps.map((p) => (p.key === key ? { ...p, name } : p)));
+  const change = (key: string, to: Partial<Picture>) =>
+    setPictures((ps) => ps.map((p) => (p.key === key ? { ...p, ...to } : p)));
   const pick = (replaces?: string) => (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -168,7 +174,7 @@ export function EditAssetDialog({
               className={`${input} min-h-9 px-2.5 text-sm`}
               value={p.name}
               maxLength={60}
-              onChange={(e) => change(p.key, e.target.value)}
+              onChange={(e) => change(p.key, { name: e.target.value })}
             />
             <label className="flex min-h-9 items-center gap-2.5 text-sm">
               <input
@@ -180,6 +186,16 @@ export function EditAssetDialog({
               />
               Cover
             </label>
+            {p.key !== cover && !isSheet(p) && (
+              <textarea
+                aria-label={`Exact words for shots that use ${p.name || 'this picture'}`}
+                className={`${field} min-h-16 px-2.5 py-2 text-[13px]`}
+                value={p.words ?? ''}
+                maxLength={10_000}
+                placeholder="Its own words, if the usual ones don’t fit it"
+                onChange={(e) => change(p.key, { words: e.target.value })}
+              />
+            )}
             <div className="flex flex-wrap gap-x-4">
               <label className="inline-flex min-h-9 cursor-pointer items-center text-sm text-accent has-focus-visible:outline-2 has-focus-visible:outline-accent">
                 Replace
@@ -217,9 +233,8 @@ export function EditAssetDialog({
           </label>
         )}
         <span className="flex-[1_1_240px] text-[13px] text-muted">
-          {sheet
-            ? `Shots send the full sheet.${pictures.length > 1 ? ' The other pictures are for you.' : ''}`
-            : 'Shots send the cover.'}
+          {sheet ? 'Shots send the full sheet' : 'Shots send the cover'}
+          {pictures.length > 1 ? ', unless you pick another picture for a shot on Direct.' : '.'}
         </span>
       </div>
       <ErrorText error={uploading.error} />
@@ -252,10 +267,7 @@ export function EditAssetDialog({
           type="button"
           className={btnPrimary}
           disabled={
-            !!problem ||
-            uploading.isPending ||
-            save.isPending ||
-            (!newPictures && words === a.exact_words)
+            !!problem || uploading.isPending || save.isPending || (!newPictures && !newWords)
           }
           onClick={() => save.mutate()}
         >

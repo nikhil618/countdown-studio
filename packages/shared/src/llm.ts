@@ -438,6 +438,8 @@ export const AssetBuild = z.object({
   /** Characters: the look field by field (from the accepted look, else the latest round). */
   description: z.string(),
   edit_asset_id: z.string().nullable(),
+  /** It makes one more picture of the edited asset, called this; null for any other build. */
+  view_name: z.string().nullable().default(null),
   refs: z.array(BuildRef.extend({ url: z.string() })).default([]),
   /** How many references the chosen workflow takes; null when no workflow is chosen. */
   ref_room: z.number().int().nullable().default(null),
@@ -494,6 +496,8 @@ export const CreateBuildBody = z.object({
   edit_asset_id: z.string().optional(),
   /** With edit_asset_id: start from its current picture (default) or from scratch. */
   edit_from_current: z.boolean().default(true),
+  /** With edit_asset_id: add one picture with this name instead of making a new version. */
+  view_name: z.string().trim().min(1).max(60).optional(),
 });
 export const BuildMessageBody = z.object({
   text: z.string().trim().min(1).max(20_000),
@@ -503,6 +507,7 @@ export const PatchBuildBody = z.object({
   /** Only before anything is said or made. */
   kind: BuildKind.optional(),
   name: z.string().trim().max(200).optional(),
+  view_name: z.string().trim().max(60).optional(),
   exact_words: z.string().max(10_000).optional(),
   hold_views: z.boolean().optional(),
   /** The whole list of reference pictures, in order. */

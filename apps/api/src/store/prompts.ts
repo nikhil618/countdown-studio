@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import {
+  refLabel,
   type PromptInfo,
   type PromptPreview,
   type PromptPurpose,
@@ -22,6 +23,7 @@ import {
   projects,
   promptActive,
   promptVersions,
+  type AssetPicture,
 } from '../db/schema.js';
 import { badRequest, notFound, now } from '../lib/http.js';
 import { getProject } from './projects.js';
@@ -434,6 +436,12 @@ const voiceIn = (all: ProjectAsset[], a: ProjectAsset) => {
 /** An asset's other names, so the story and the shots can use any of them. */
 const alsoCalled = (names: string[]) => (names.length ? `, also called ${names.join(', ')}` : '');
 
+/** Its added pictures, by the names set_refs takes. */
+const picturesIn = (a: ProjectAsset, added: AssetPicture[] = []) =>
+  added.length
+    ? ` [other pictures: ${added.map((v) => `${refLabel({ name: a.name, picture: v.name })}${v.words ? `: ${v.words}` : ''}`).join('; ')}]`
+    : '';
+
 /** Builds every variable a template can use from the project and shot. */
 export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
   const v: Record<string, string> = {};
@@ -442,7 +450,12 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
     const info = new Map(
       d.assets.length
         ? db
-            .select({ id: assets.id, words: assetVersions.exactWords, notes: assets.notes })
+            .select({
+              id: assets.id,
+              words: assetVersions.exactWords,
+              notes: assets.notes,
+              views: assetVersions.views,
+            })
             .from(projectAssets)
             .innerJoin(assets, eq(assets.id, projectAssets.assetId))
             .innerJoin(
@@ -457,6 +470,7 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
             .map((a) => [a.id, a])
         : [],
     );
+    const added = (id: string) => info.get(id)?.views.filter((v) => v.added || v.words);
     const seen = new Map(
       projectPlaces(db, ctx.projectId).map((p) => [`${p.asset_id}:${p.version}`, p.shows]),
     );
@@ -471,12 +485,15 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
           const i = info.get(a.asset_id);
           const about = cut(i?.notes ?? '', 240);
           const shows = seen.get(`${a.asset_id}:${a.version}`);
-          return `- ${a.name} (${a.kind}${alsoCalled(a.also)}${voiceIn(d.assets, a)})${i?.words ? `: ${i.words}` : ''}${about ? ` [${about}]` : ''}${shows ? ` [the picture shows: ${shows}]` : ''}`;
+          return `- ${a.name} (${a.kind}${alsoCalled(a.also)}${voiceIn(d.assets, a)})${i?.words ? `: ${i.words}` : ''}${about ? ` [${about}]` : ''}${shows ? ` [the picture shows: ${shows}]` : ''}${picturesIn(a, added(a.asset_id))}`;
         })
         .join('\n') || '(nothing brought in yet)';
     v['library.names'] =
       d.assets
-        .map((a) => `- ${a.name} (${a.kind}${alsoCalled(a.also)}${voiceIn(d.assets, a)})`)
+        .map(
+          (a) =>
+            `- ${a.name} (${a.kind}${alsoCalled(a.also)}${voiceIn(d.assets, a)})${picturesIn(a, added(a.asset_id))}`,
+        )
         .join('\n') || '(nothing brought in yet)';
     const at = d.shots.findIndex((s) => s.id === ctx.shotId);
     const beside = (s: (typeof d.shots)[number] | undefined, none: string) =>

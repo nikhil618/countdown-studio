@@ -2,10 +2,12 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import {
   joinPromptSections,
   samePrompt,
+  refLabel,
   type AcceptProposalBody,
   type Proposal,
   type ProposalKind,
   type Shot,
+  type ShotMaterialsBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { proposals } from '../db/schema.js';
@@ -111,10 +113,7 @@ function unchanged(r: Row, s: Shot): boolean {
   if (r.kind === 'set_refs') {
     const b = r.before as { pictures: string[]; voices: string[] };
     return (
-      same(
-        s.refs.filter((x) => x.role === 'picture').map((x) => x.name),
-        b.pictures,
-      ) &&
+      same(s.refs.filter((x) => x.role === 'picture').map(refLabel), b.pictures) &&
       same(
         s.refs.filter((x) => x.role === 'voice').map((x) => x.name),
         b.voices,
@@ -163,7 +162,7 @@ export function acceptProposal(
   else if (r.kind === 'set_refs')
     setMaterials(db, s.id, {
       expected_revision: s.revision,
-      refs: a.refs as { asset_id: string; role: 'picture' | 'voice' }[],
+      refs: a.refs as ShotMaterialsBody['refs'],
     });
   else
     patchShot(db, s.id, {

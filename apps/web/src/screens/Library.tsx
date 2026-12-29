@@ -29,6 +29,7 @@ import {
 import { Pic } from '../components/Pic';
 import { Spinner } from '../components/Spinner';
 import { CharacterVoice } from '../components/CharacterVoice';
+import { AddViewDialog } from '../components/AddView';
 import { EditAssetDialog, Versions } from '../components/EditAsset';
 import { WordsCheck, wordsPicture } from '../components/WordsCheck';
 import { useExperimental } from '../components/experimental';
@@ -433,6 +434,7 @@ function AssetPanel(props: {
   const [words, setWords] = useState<string>();
   const [name, setName] = useState<string>();
   const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(false);
   const a = asset.data;
 
@@ -461,6 +463,7 @@ function AssetPanel(props: {
         {asset.error ? <ErrorText error={asset.error} /> : <Spinner label="Loading" />}
       </aside>
     );
+  const unfinished = (made.data ?? []).filter((b) => b.view_name !== null && !b.saved_asset_id);
   const live = a.used_by.filter((u) => !u.archived);
   const locked = live.length > 0;
   const changed = () => {
@@ -510,9 +513,28 @@ function AssetPanel(props: {
         </span>
       </div>
       {!isAudio(a.kind) && (
-        <button type="button" className={`${btnQuiet} self-start`} onClick={() => setEditing(true)}>
-          Edit
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={btnQuiet} onClick={() => setEditing(true)}>
+            Edit
+          </button>
+          {(a.kind === 'character' || a.kind === 'prop' || a.kind === 'scene') && (
+            <button type="button" className={btnQuiet} onClick={() => setAdding(true)}>
+              Add a view
+            </button>
+          )}
+        </div>
+      )}
+      {unfinished.length > 0 && (
+        <ul aria-label="Views being made" className="m-0 flex list-none flex-col p-0 text-[13px]">
+          {unfinished.map((b) => (
+            <li key={b.id} className="flex min-h-9 items-center gap-3">
+              <span className="text-muted">{b.view_name || 'A view'} isn’t saved yet.</span>
+              <Link to="/library/build" search={{ build: b.id }}>
+                Open it
+              </Link>
+            </li>
+          ))}
+        </ul>
       )}
       {a.kind === 'music' && a.notes && (
         <p className="m-0 max-h-48 overflow-y-auto px-1 text-[13px] whitespace-pre-wrap text-muted">
@@ -675,6 +697,9 @@ function AssetPanel(props: {
       {a.versions.length > 1 && <Versions a={a} onChanged={changed} />}
       <ErrorText error={save.error ?? replace.error ?? pin.error} />
       {editing && <EditAssetDialog a={a} onClose={() => setEditing(false)} onSaved={changed} />}
+      {adding && (a.kind === 'character' || a.kind === 'prop' || a.kind === 'scene') && (
+        <AddViewDialog a={a} kind={a.kind} projectId={projectId} onClose={() => setAdding(false)} />
+      )}
       {removing && (
         <Modal title={`Remove ${a.name} from the library?`} onClose={() => setRemoving(false)}>
           <p className="m-0 text-[15px]">

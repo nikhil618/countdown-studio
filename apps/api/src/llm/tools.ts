@@ -17,9 +17,12 @@ import {
   studioSections,
   voiceWarning,
   wrongPlaces,
+  LOOK_NAME,
+  refLabel,
   type AssetNeed,
   type GuideCheck,
   type Shot,
+  type ShotMaterialsBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { HttpError } from '../lib/http.js';
@@ -99,7 +102,22 @@ function resolveRefs(db: Db, projectId: string, pictures: string[], voices: stri
       assets.filter((x) => (x.kind === 'voice') === voice),
       name,
     );
-  const find = (name: string, voice: boolean) => {
+  /** "Kai (Dry clothes)": one of an asset's other pictures. "Kai (Look)" is the usual one. */
+  const picked = (label: string) => {
+    const [, name, view] = /^(.+?)\s*\(([^()]+)\)$/.exec(label.trim()) ?? [];
+    const a = name && view ? named(name, false) : undefined;
+    if (!a) return undefined;
+    const same = (x: string) => x.trim().toLowerCase() === view!.trim().toLowerCase();
+    const v = a.views.find((x) => same(x.name));
+    if (!v && !same(LOOK_NAME))
+      throw new ToolError(
+        `${a.name} has no picture called ${view}. It has: ${a.views.map((x) => x.name).join(', ') || 'only the usual one'}.`,
+      );
+    return { asset_id: a.asset_id, role: 'picture' as const, picture: v?.name ?? '' };
+  };
+  const find = (name: string, voice: boolean): ShotMaterialsBody['refs'][number] => {
+    const other = voice || named(name, false) ? undefined : picked(name);
+    if (other) return other;
     // "June Mercer" as a voice means the voice she has.
     const own = voice ? named(name, false)?.voice_id : null;
     const a = named(name, voice) ?? (own && assets.find((x) => x.asset_id === own));
@@ -120,7 +138,7 @@ function resolveRefs(db: Db, projectId: string, pictures: string[], voices: stri
 }
 
 const refNames = (s: Shot) => ({
-  pictures: s.refs.filter((r) => r.role === 'picture').map((r) => r.name),
+  pictures: s.refs.filter((r) => r.role === 'picture').map(refLabel),
   voices: s.refs.filter((r) => r.role === 'voice').map((r) => r.name),
 });
 
@@ -144,7 +162,12 @@ const withRefs = (env: ToolEnv, s: Shot, refs: ReturnType<typeof resolveRefs>): 
     ...s,
     refs: refs.map((r) => {
       const a = all.find((x) => x.asset_id === r.asset_id)!;
-      return { ...r, name: a.name, kind: a.kind, version: a.version, url: a.url };
+      const picture = r.picture ?? s.refs.find((x) => x.asset_id === r.asset_id)?.picture;
+      return {
+        ...{ asset_id: r.asset_id, role: r.role, name: a.name, kind: a.kind },
+        ...{ version: a.version, url: a.url },
+        ...(picture && { picture }),
+      };
     }),
   };
 };
@@ -443,7 +466,11 @@ function addPictures(env: ToolEnv, s: Shot, pictures: string[], voices: string[]
     ? ' It needs no place picture, because the frames it shares show the place.'
     : ` ${placeAdvice(s)}`;
   if (!more.length && !wrong.size) return `${s.code}: planned, and it has its pictures.${view}`;
-  const refs = [...kept, ...more].map((r) => ({ asset_id: r.asset_id, role: r.role }));
+  const refs = [...kept, ...more].map((r) => ({
+    asset_id: r.asset_id,
+    role: r.role,
+    ...('picture' in r && r.picture && { picture: r.picture }),
+  }));
   const pics = refs.filter((r) => r.role === 'picture');
   const heard = refs.filter((r) => r.role === 'voice');
   if (pics.length > 9 || heard.length > 3)
@@ -712,7 +739,7 @@ export const TOOLS = [
   tool({
     name: 'set_refs',
     description:
-      'Suggests the Picture refs (up to 9, in load order) and voices (up to 3) for an existing shot, by asset name. The filmmaker accepts or keeps theirs. Needs plan_shot first. Use a place only if its picture shows what the camera sees.',
+      'Suggests the Picture refs (up to 9, in load order) and voices (up to 3) for an existing shot, by asset name. An asset with other pictures, such as the same person in other clothes, is named with the one this shot needs: "Kai (Dry clothes)"; "Kai (Look)" goes back to the usual one, and "Kai" keeps what the shot has. The filmmaker accepts or keeps theirs. Needs plan_shot first. Use a place only if its picture shows what the camera sees.',
     input: z.object({
       shot: ShotCode,
       pictures: Names,
@@ -727,10 +754,15 @@ export const TOOLS = [
       const s = changeable(env, i.shot);
       const refs = resolveRefs(env.db, env.projectId, i.pictures, i.voices);
       if (!s.staging) throw needsPlan(s);
+      const next = withRefs(env, s, refs);
       const places = projectPlaces(env.db, env.projectId).filter((x) =>
         refs.some((r) => r.asset_id === x.asset_id),
       );
-      for (const x of s.staging.places && !i.keep_place ? places : []) {
+      // Only a place's usual picture is compared with the shot.
+      const compared = places.filter(
+        (x) => !next.refs.find((r) => r.asset_id === x.asset_id)?.picture,
+      );
+      for (const x of s.staging.places && !i.keep_place ? compared : []) {
         const seen = s.staging.places?.find(
           (y) => y.asset_id === x.asset_id && y.version === x.version,
         );
@@ -745,10 +777,9 @@ export const TOOLS = [
         kind: 'set_refs',
         reason: i.reason,
         before: refNames(s),
-        after: { pictures: i.pictures, voices: i.voices, refs },
+        after: { pictures: refNames(next).pictures, voices: i.voices, refs },
         baseRevision: s.revision,
       });
-      const next = withRefs(env, s, refs);
       const unseen = nameList(castWithoutPicture(env.db, next));
       return {
         result: `Proposed ${p.id} for ${s.code}.${places.length ? '' : ` It has no place picture. ${placeAdvice(s)}`}${unseen ? ` The shot card has ${unseen} in the frame, but these refs leave ${unseen} out. Suggest them again with ${unseen}, or tell the filmmaker that the card and the refs disagree.` : ''}${voiceAdvice(env, next)}`,

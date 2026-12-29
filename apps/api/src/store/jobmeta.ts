@@ -20,6 +20,10 @@ export type BuildRef = {
 
 const PICTURE_JOB_KINDS = ['asset_look', 'asset_view', 'storyboard'];
 
+/** What a build is called: "Kai", or "Kai, Dry clothes" when it adds a picture to Kai. */
+export const buildTitle = (b: { name: string; viewName: string | null }) =>
+  [b.name.trim(), b.viewName?.trim()].filter(Boolean).join(', ');
+
 /** Every asset picture job, by id, with the build that asked for it. */
 export function buildRefs(db: Db): Map<string, BuildRef> {
   const rows = db
@@ -27,6 +31,7 @@ export function buildRefs(db: Db): Map<string, BuildRef> {
       id: assetBuilds.id,
       kind: assetBuilds.kind,
       name: assetBuilds.name,
+      viewName: assetBuilds.viewName,
       rounds: assetBuilds.rounds,
       look: assetBuilds.look,
       views: assetBuilds.views,
@@ -35,7 +40,7 @@ export function buildRefs(db: Db): Map<string, BuildRef> {
     .all();
   const out = new Map<string, BuildRef>();
   for (const b of rows) {
-    const base = { buildId: b.id, kind: b.kind as BuildRef['kind'], name: b.name };
+    const base = { buildId: b.id, kind: b.kind as BuildRef['kind'], name: buildTitle(b) };
     for (const r of b.rounds) for (const id of r.job_ids) out.set(id, base);
     if (b.look) out.set(b.look.job_id, base);
     for (const v of b.views) {

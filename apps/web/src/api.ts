@@ -524,6 +524,7 @@ export const api = {
     project_id?: string;
     edit_asset_id?: string;
     edit_from_current?: boolean;
+    view_name?: string;
   }) => call('POST', '/api/asset-builds', AssetBuild, body),
   patchBuild: (
     id: string,
@@ -531,6 +532,7 @@ export const api = {
       kind?: BuildKind;
       name?: string;
       exact_words?: string;
+      view_name?: string;
       hold_views?: boolean;
       refs?: BuildRef[];
     },

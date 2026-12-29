@@ -6,6 +6,7 @@ import type {
   PatchShotBody,
   Shot,
   ShotMaterialsBody,
+  ShotRef,
   ShotCard,
   ShotJoin,
   ShotStaging,
@@ -24,6 +25,7 @@ import type { Db } from '../db/index.js';
 import {
   assets,
   assetVersions,
+  type AssetPicture,
   idempotency,
   jobs,
   problems,
@@ -109,8 +111,36 @@ const fullSheet = (
       ? version
       : version.views.find((v) => v.name === FULL_SHEET);
 
-/** The one picture a shot sends for an asset: a character's full sheet, or else its look. */
-function shotPicture(asset: { kind: string }, version: Version) {
+/** The other pictures a shot can use instead of the usual one. */
+export const otherPictures = (
+  asset: { kind: string },
+  version: Pick<Version, 'cover' | 'sha256' | 'views'>,
+): AssetPicture[] => version.views.filter((v) => v !== fullSheet(asset, version));
+
+/** The picture picked for a shot, while the asset still has it. */
+const pickedPicture = (
+  asset: { kind: string },
+  version: Pick<Version, 'cover' | 'sha256' | 'views'>,
+  name: string,
+) => (name ? otherPictures(asset, version).find((v) => v.name === name) : undefined);
+
+/** The exact words that go with the picture a shot uses. */
+export const wordsFor = (version: Pick<Version, 'exactWords' | 'views'>, picture?: string) =>
+  (picture && version.views.find((v) => v.name === picture)?.words) || version.exactWords;
+
+/** The one picture a shot sends: the one picked, or a character's full sheet, or else its look. */
+function shotPicture(
+  asset: { kind: string },
+  version: Version,
+  name: string,
+): Pick<ShotRef, 'url' | 'picture' | 'sheet'> {
+  const picked = pickedPicture(asset, version, name);
+  if (picked)
+    return {
+      url: fileUrl(picked.sha256),
+      picture: picked.name,
+      ...(picked.sheet && { sheet: true }),
+    };
   const sheet = fullSheet(asset, version);
   return { url: fileUrl((sheet ?? version).sha256), ...(sheet && { sheet: true }) };
 }
@@ -155,12 +185,15 @@ const fitPrompt = (r: ShotRow, frameShape: string, refs: RefRow[], speakers: Spe
     frame_shape: frameShape,
     pictures: refs
       .filter((x) => x.ref.role === 'picture')
-      .map((x) => ({
-        name: nameIn(x.pin, x.asset),
-        kind: x.asset.kind,
-        exact_words: x.version.exactWords,
-        ...(fullSheet(x.asset, x.version) && { sheet: true }),
-      })),
+      .map((x) => {
+        const { sheet, picture } = shotPicture(x.asset, x.version, x.ref.picture);
+        return {
+          name: nameIn(x.pin, x.asset),
+          kind: x.asset.kind,
+          exact_words: wordsFor(x.version, picture),
+          ...(sheet && { sheet }),
+        };
+      }),
     voices: refs
       .filter((x) => x.ref.role === 'voice')
       .map((x) => ({
@@ -229,7 +262,7 @@ function toDto(
         name: nameIn(x.pin, x.asset),
         kind: x.asset.kind as AssetKind,
         version: x.version.version,
-        ...shotPicture(x.asset, x.version),
+        ...shotPicture(x.asset, x.version, x.ref.picture),
         ...(of && { voice_of: of }),
       };
     }),
@@ -390,7 +423,7 @@ function oneTake(
   });
   if (before) join(before, created.at(-1)!, 'led_into');
   const refs = db
-    .select({ assetId: shotRefs.assetId, role: shotRefs.role })
+    .select({ assetId: shotRefs.assetId, role: shotRefs.role, picture: shotRefs.picture })
     .from(shotRefs)
     .innerJoin(assets, eq(assets.id, shotRefs.assetId))
     .where(and(eq(shotRefs.shotId, beside.id), ne(assets.kind, 'scene')))
@@ -554,9 +587,16 @@ export function setMaterials(db: Db, id: string, body: ShotMaterialsBody): Shot 
     const ids = [...new Set(body.refs.map((x) => x.asset_id))];
     if (ids.length) {
       const pinned = tx
-        .select({ id: projectAssets.assetId, kind: assets.kind })
+        .select({ id: projectAssets.assetId, kind: assets.kind, version: assetVersions })
         .from(projectAssets)
         .innerJoin(assets, eq(assets.id, projectAssets.assetId))
+        .innerJoin(
+          assetVersions,
+          and(
+            eq(assetVersions.assetId, projectAssets.assetId),
+            eq(assetVersions.version, projectAssets.version),
+          ),
+        )
         .where(and(eq(projectAssets.projectId, r.projectId), inArray(projectAssets.assetId, ids)))
         .all();
       const missing = ids.filter((x) => !pinned.some((p) => p.id === x));
@@ -568,7 +608,14 @@ export function setMaterials(db: Db, id: string, body: ShotMaterialsBody): Shot 
         });
       }
       for (const ref of body.refs) {
-        const refKind = pinned.find((p) => p.id === ref.asset_id)!.kind;
+        const pin = pinned.find((p) => p.id === ref.asset_id)!;
+        const refKind = pin.kind;
+        if (ref.picture && !pickedPicture(pin, pin.version, ref.picture))
+          throw badRequest({
+            code: 'NO_PICTURE',
+            message: `The version this project uses has no picture called ${ref.picture}.`,
+            asset_id: ref.asset_id,
+          });
         if (refKind === 'music') {
           throw badRequest({
             code: 'NOT_A_SHOT_REF',
@@ -586,11 +633,18 @@ export function setMaterials(db: Db, id: string, body: ShotMaterialsBody): Shot 
         }
       }
     }
+    const was = tx.select().from(shotRefs).where(eq(shotRefs.shotId, id)).all();
     tx.delete(shotRefs).where(eq(shotRefs.shotId, id)).run();
     if (body.refs.length) {
       tx.insert(shotRefs)
         .values(
-          body.refs.map((x, i) => ({ shotId: id, position: i, assetId: x.asset_id, role: x.role })),
+          body.refs.map((x, i) => ({
+            shotId: id,
+            position: i,
+            assetId: x.asset_id,
+            role: x.role,
+            picture: x.picture ?? was.find((w) => w.assetId === x.asset_id)?.picture ?? '',
+          })),
         )
         .run();
     }

@@ -37,8 +37,9 @@ const kai = {
 function serve(routes: Record<string, unknown>) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => {
-      const path = url.split('?')[0]!;
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const own = `${init?.method} ${url}`;
+      const path = own in routes ? own : url.split('?')[0]!;
       return path in routes
         ? Response.json(routes[path])
         : Response.json({ detail: 'Not found' }, { status: 404 });
@@ -79,6 +80,49 @@ describe('Library screen', () => {
     expect(screen.getByRole('button', { name: 'Remove from library' })).toBeDisabled();
     expect(screen.getByText(/^Shots in The Countdown still use it/)).toBeInTheDocument();
     expect(screen.getByDisplayValue('Kai, a lanky teen')).toBeInTheDocument();
+  });
+});
+
+describe('Adding a view', () => {
+  it('names it, then opens the builder with what is different', async () => {
+    const build = {
+      ...{
+        id: 'build_1',
+        project_id: null,
+        kind: 'character',
+        name: 'Kai',
+        view_name: 'Dry clothes',
+      },
+      ...{ exact_words: 'Kai, a lanky teen', description: '', edit_asset_id: 'ast_1' },
+      ...{ chat: [], rounds: [], look: null, views: [], hold_views: true, views_changed: false },
+      ...{ edit_from_current: true, saved_asset_id: null, running: false },
+      ...{ created_at: 't', updated_at: 't' },
+    };
+    serve({
+      '/api/library': [kai],
+      '/api/library/character/ast_1': { ...kai, versions: [version] },
+      '/api/asset-builds': [],
+      'POST /api/asset-builds': build,
+      '/api/asset-builds/build_1': build,
+    });
+    open('/library');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a view' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add a view to Kai' });
+    const go = within(dialog).getByRole('button', { name: 'Open it in the builder' });
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Dry clothes' } });
+    expect(go).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('What is different'), {
+      target: { value: 'Same clothes, dry' },
+    });
+    fireEvent.click(go);
+    expect(await screen.findByRole('heading', { name: 'Kai, Dry clothes' })).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Same clothes, dry')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add it to Kai' })).toBeDisabled();
+    const sent = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
+    expect(JSON.parse(sent![1]!.body as string)).toMatchObject({
+      edit_asset_id: 'ast_1',
+      view_name: 'Dry clothes',
+    });
   });
 });
 

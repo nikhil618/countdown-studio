@@ -8,6 +8,7 @@ import {
 } from '@studio/shared';
 import { promptStyle } from './clipstyle.js';
 import { heldSeconds } from './joins.js';
+import { wordsFor } from './shots.js';
 import type { Db } from '../db/index.js';
 import { assetVersions, projectAssets, projects } from '../db/schema.js';
 
@@ -19,10 +20,10 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
     .where(eq(projects.id, shot.project_id))
     .get();
   const ids = shot.refs.map((r) => r.asset_id);
-  const words = new Map(
+  const versions = new Map(
     ids.length
       ? db
-          .select({ id: assetVersions.assetId, words: assetVersions.exactWords })
+          .select({ id: assetVersions.assetId, version: assetVersions })
           .from(projectAssets)
           .innerJoin(
             assetVersions,
@@ -35,7 +36,7 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
             and(eq(projectAssets.projectId, shot.project_id), inArray(projectAssets.assetId, ids)),
           )
           .all()
-          .map((a) => [a.id, a.words])
+          .map((a) => [a.id, a.version])
       : [],
   );
   return {
@@ -46,7 +47,7 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
       .map((r) => ({
         name: r.name,
         kind: r.kind,
-        exact_words: words.get(r.asset_id) ?? '',
+        exact_words: versions.has(r.asset_id) ? wordsFor(versions.get(r.asset_id)!, r.picture) : '',
         ...(r.sheet && { sheet: true }),
       })),
     voices: shot.refs
