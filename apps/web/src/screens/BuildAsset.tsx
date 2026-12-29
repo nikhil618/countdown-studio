@@ -56,7 +56,10 @@ export function chooseBuild(
   if (ask.name) {
     const want = ask.name.trim().toLowerCase();
     const same = open.find(
-      (x) => x.name.trim().toLowerCase() === want && (!ask.kind || x.kind === ask.kind),
+      (x) =>
+        x.view_name === null &&
+        x.name.trim().toLowerCase() === want &&
+        (!ask.kind || x.kind === ask.kind),
     );
     if (same) return { open: same };
   } else if (!ask.fresh && !ask.kind && open[0]) return { open: open[0] };
@@ -161,7 +164,10 @@ export function BuildAssetScreen() {
       // Redo from the Library: carry on an unfinished redo of the same kind, else start one.
       const fromCurrent = !ask.scratch;
       const same = open.find(
-        (x) => x.edit_asset_id === ask.edit && x.edit_from_current === fromCurrent,
+        (x) =>
+          x.view_name === null &&
+          x.edit_asset_id === ask.edit &&
+          x.edit_from_current === fromCurrent,
       );
       if (same) show(same.id);
       else
@@ -532,7 +538,7 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
           </span>
         </div>
       )}
-      <AddView b={b} set={set} />
+      {b.view_name === null && <AddView b={b} set={set} />}
       <ErrorText error={hold.error ?? note.error ?? remove.error ?? reset.error} />
     </section>
   );
@@ -563,7 +569,10 @@ function Builder({
   const debug = useQuery({ queryKey: ['llm'], queryFn: api.llmSettings }).data?.debug;
   const [round, setRound] = useState(Math.max(0, b.rounds.length - 1));
   const [pick, setPick] = useState<string | null>(null);
-  const [name, setName] = useState(b.name);
+  /** It adds one picture to a finished asset, and the name is that picture's. */
+  const adds = b.view_name !== null;
+  const wasNamed = b.view_name ?? b.name;
+  const [name, setName] = useState(wasNamed);
   const [words, setWords] = useState(b.exact_words);
   const [also, setAlso] = useState(true);
   const [picking, setPicking] = useState(false);
@@ -585,7 +594,8 @@ function Builder({
     onSuccess: set,
   });
   const patch = useMutation({
-    mutationFn: (body: { name?: string; exact_words?: string }) => api.patchBuild(b.id, body),
+    mutationFn: (body: { name?: string; view_name?: string; exact_words?: string }) =>
+      api.patchBuild(b.id, body),
     onSuccess: set,
   });
   const look = useMutation({
@@ -611,13 +621,18 @@ function Builder({
   });
   const save = useMutation({
     mutationFn: async () => {
-      if (name !== b.name || words !== b.exact_words)
-        await api.patchBuild(b.id, { name, exact_words: words });
-      return api.saveBuild(b.id, also, cover === LOOK_NAME ? undefined : cover);
+      if (name !== wasNamed || words !== b.exact_words)
+        await api.patchBuild(b.id, {
+          ...(adds ? { view_name: name } : { name }),
+          exact_words: words,
+        });
+      return api.saveBuild(b.id, also, adds || cover === LOOK_NAME ? undefined : cover);
     },
     onSuccess: (r) => {
       set(r.build);
       void qc.invalidateQueries({ queryKey: ['library'] });
+      void qc.invalidateQueries({ queryKey: ['asset'] });
+      void qc.invalidateQueries({ queryKey: ['builds-for'] });
       void qc.invalidateQueries({ queryKey: ['project'] });
     },
   });
@@ -645,7 +660,11 @@ function Builder({
   const named = !!name.trim();
   const saved = !!b.saved_asset_id;
   const step = allOk
-    ? 'All views accepted. Name it and save it.'
+    ? adds
+      ? saved
+        ? `Added to ${b.name}.`
+        : `Ready. Add it to ${b.name}.`
+      : 'All views accepted. Name it and save it.'
     : b.look
       ? 'Accept each view. The Director makes any of them again if you ask.'
       : making(b)
@@ -739,7 +758,9 @@ function Builder({
         className="flex min-w-0 flex-[999_1_560px] flex-col gap-4.5 px-6 pt-5 pb-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-          <h1 className="m-0 text-2xl font-medium tracking-tight">{name || `New ${what}`}</h1>
+          <h1 className="m-0 text-2xl font-medium tracking-tight">
+            {adds ? `${b.name}, ${name || 'new view'}` : name || `New ${what}`}
+          </h1>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -944,7 +965,7 @@ function Builder({
                 </>
               )}
             </div>
-            {!saved && <AddView b={b} set={set} />}
+            {!saved && !adds && <AddView b={b} set={set} />}
           </>
         )}
         <ErrorText
@@ -984,17 +1005,21 @@ function Builder({
         className="flex min-w-0 flex-[1_1_300px] flex-col gap-4.5 border-l border-line bg-[#1b1d2c] px-6 pt-5 pb-6"
       >
         <label className="flex flex-col gap-1.5 text-[13px] text-muted">
-          Name
+          {adds ? 'Name of this view' : 'Name'}
           <input
             className={input}
             value={name}
+            maxLength={adds ? 60 : 200}
+            disabled={adds && saved}
             onChange={(e) => setName(e.target.value)}
-            onBlur={() => name !== b.name && patch.mutate({ name })}
-            placeholder="What you call it in the script"
+            onBlur={() =>
+              name !== wasNamed && patch.mutate(adds ? { view_name: name.trim() } : { name })
+            }
+            placeholder={adds ? 'Dry clothes' : 'What you call it in the script'}
           />
         </label>
         <label className="flex flex-col gap-1.5 text-[13px] text-muted">
-          Exact words used in every prompt
+          {adds ? 'Exact words for shots that use this view' : 'Exact words used in every prompt'}
           <textarea
             rows={6}
             value={words}
@@ -1041,7 +1066,7 @@ function Builder({
             </div>
           ))}
         </div>
-        {b.project_id && (
+        {b.project_id && !adds && (
           <label className="flex min-h-11 cursor-pointer items-center gap-3">
             <input
               type="checkbox"
@@ -1052,7 +1077,7 @@ function Builder({
             Also add it to {projectName ?? 'this project'}
           </label>
         )}
-        {corrected.length > 0 && !saved && (
+        {corrected.length > 0 && !saved && !adds && (
           <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
             <legend className="p-0 pb-1.5 text-[13px] text-muted">
               {corrected.map((v) => v.name).join(' and ')} changed after you accepted the look.
@@ -1086,9 +1111,11 @@ function Builder({
           {saved ? (
             <>
               <p role="status" className="m-0">
-                {b.edit_asset_id
-                  ? `${name} has a new version. Finished takes keep the version they were made with.`
-                  : `${name} is in the library${also && b.project_id ? ` and in ${projectName}` : ''}.`}
+                {adds
+                  ? `${b.name} has the ${name} view now. To use it in a shot, open the shot on Direct and pick it under References.`
+                  : b.edit_asset_id
+                    ? `${name} has a new version. Finished takes keep the version they were made with.`
+                    : `${name} is in the library${also && b.project_id ? ` and in ${projectName}` : ''}.`}
               </p>
               <Link to="/library" className={btnPrimary}>
                 Open the library
@@ -1107,9 +1134,17 @@ function Builder({
                 disabled={!(allOk && named) || save.isPending}
                 onClick={() => save.mutate()}
               >
-                {b.edit_asset_id ? 'Save as a new version' : 'Save to the library'}
+                {adds
+                  ? `Add it to ${b.name}`
+                  : b.edit_asset_id
+                    ? 'Save as a new version'
+                    : 'Save to the library'}
               </button>
-              <p className="m-0 text-[13px] text-muted">Every project can use it from there.</p>
+              <p className="m-0 text-[13px] text-muted">
+                {adds
+                  ? `${b.name}’s other pictures stay as they are.`
+                  : 'Every project can use it from there.'}
+              </p>
             </>
           )}
           <ErrorText error={save.error ?? patch.error} />

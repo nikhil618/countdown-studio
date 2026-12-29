@@ -29,7 +29,17 @@ export const AssetVersion = z.object({
   /** Exact words used in every prompt with this version. */
   exact_words: z.string().default(''),
   /** Its other pictures. */
-  views: z.array(z.object({ name: z.string(), sha256: z.string(), url: z.string() })).default([]),
+  views: z
+    .array(
+      z.object({
+        name: z.string(),
+        sha256: z.string(),
+        url: z.string(),
+        /** Exact words for shots that use this picture; left out, they use the version's. */
+        words: z.string().optional(),
+      }),
+    )
+    .default([]),
 });
 export type AssetVersion = z.infer<typeof AssetVersion>;
 
@@ -107,6 +117,8 @@ export const EditAssetBody = z.object({
       z.object({
         name: z.string().trim().min(1).max(60),
         sha256: z.string().regex(/^[0-9a-f]{64}$/),
+        /** Its own words, for shots that use it. Left out, they stay; empty, it has none. */
+        words: z.string().max(10_000).optional(),
       }),
     )
     .min(1)
@@ -189,6 +201,8 @@ export const ProjectAsset = z.object({
   url: z.string(),
   /** A character's voice asset. */
   voice_id: z.string().nullable().default(null),
+  /** Its other pictures, any of which a shot can use instead of the usual one. */
+  views: z.array(z.object({ name: z.string(), url: z.string() })).default([]),
 });
 export type ProjectAsset = z.infer<typeof ProjectAsset>;
 
@@ -279,10 +293,16 @@ export const ShotRef = z.object({
   url: z.string(),
   /** The picture is a character's full sheet: every side and the face, in one picture. */
   sheet: z.boolean().optional(),
+  /** Which of the asset's other pictures the shot uses; left out for the usual one. */
+  picture: z.string().optional(),
   /** For a voice: the character it belongs to, as this project calls them. */
   voice_of: z.string().optional(),
 });
 export type ShotRef = z.infer<typeof ShotRef>;
+
+/** A reference as people and the Director name it: "Kai", or "Kai (Dry clothes)". */
+export const refLabel = (r: Pick<ShotRef, 'name' | 'picture'>) =>
+  r.picture ? `${r.name} (${r.picture})` : r.name;
 
 /** Where a shot's action is, where its camera stands and what the camera sees. */
 export const ShotStaging = z.object({
@@ -392,7 +412,16 @@ export type PatchShotBody = z.input<typeof PatchShotBody>;
 
 export const ShotMaterialsBody = z.object({
   expected_revision: z.number().int(),
-  refs: z.array(z.object({ asset_id: z.string(), role: z.enum(['picture', 'voice']) })).max(16),
+  refs: z
+    .array(
+      z.object({
+        asset_id: z.string(),
+        role: z.enum(['picture', 'voice']),
+        /** One of the asset's other pictures, or empty for the usual one. Left out, it stays. */
+        picture: z.string().max(200).optional(),
+      }),
+    )
+    .max(16),
 });
 export type ShotMaterialsBody = z.infer<typeof ShotMaterialsBody>;
 
@@ -407,7 +436,10 @@ export const DeleteTakesBody = z.object({
 /** The place pictures on a shot that don't show what its camera sees. */
 export function wrongPlaces(shot: Pick<Shot, 'refs' | 'staging'>) {
   return (shot.staging?.places ?? []).filter(
-    (p) => !p.fits && shot.refs.some((r) => r.asset_id === p.asset_id && r.version === p.version),
+    (p) =>
+      !p.fits &&
+      // Only the usual picture was compared; another one was picked for this shot by hand.
+      shot.refs.some((r) => r.asset_id === p.asset_id && r.version === p.version && !r.picture),
   );
 }
 

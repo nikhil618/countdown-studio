@@ -522,4 +522,9 @@ export const MIGRATIONS: string[] = [
   `,
   // Reference pictures of an asset build.
   `ALTER TABLE asset_builds ADD COLUMN refs TEXT NOT NULL DEFAULT '[]';`,
+  // Pictures added to a finished asset, and which picture a shot uses.
+  `
+  ALTER TABLE asset_builds ADD COLUMN view_name TEXT;
+  ALTER TABLE shot_refs ADD COLUMN picture TEXT NOT NULL DEFAULT '';
+  `,
 ];

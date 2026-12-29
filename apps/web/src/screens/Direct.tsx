@@ -6,6 +6,7 @@ import {
   STYLE_LABEL,
   ShotStyle,
   assetNamed,
+  refLabel,
   joinPromptSections,
   modelLabel,
   modelsFor,
@@ -18,6 +19,7 @@ import {
   type Attachment,
   type ChatTurn,
   type ProjectAsset,
+  type ShotMaterialsBody,
   type ProjectDetail,
   type Proposal,
   type Shot,
@@ -860,6 +862,37 @@ function NeedsCard({
   );
 }
 
+/** Which of an asset's pictures a shot uses, for an asset that has more than the usual one. */
+function PicturePicker({
+  asset,
+  picked = '',
+  disabled,
+  onPick,
+}: {
+  asset?: ProjectAsset;
+  picked?: string;
+  disabled: boolean;
+  onPick: (name: string) => void;
+}) {
+  if (!asset?.views.length) return null;
+  return (
+    <select
+      aria-label={`Which picture of ${asset.name}`}
+      className="min-h-9 w-full rounded-lg border border-[#75798c] bg-[#232532] px-2 text-[13px] text-ink disabled:opacity-70"
+      value={picked}
+      disabled={disabled}
+      onChange={(e) => onPick(e.target.value)}
+    >
+      <option value="">Usual picture</option>
+      {asset.views.map((v) => (
+        <option key={v.name} value={v.name}>
+          {v.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** One take, or a clip with cuts inside. Action also picks the action workflow. */
 function StylePicker({ shot }: { shot: Shot }) {
   const qc = useQueryClient();
@@ -1297,7 +1330,7 @@ function ShotPane({
     onSettled: refresh,
   });
   const refs = useMutation({
-    mutationFn: (next: { asset_id: string; role: 'picture' | 'voice' }[]) =>
+    mutationFn: (next: ShotMaterialsBody['refs']) =>
       api.setMaterials(shot.id, { expected_revision: shot.revision, refs: next }),
     onSettled: refresh,
   });
@@ -1390,6 +1423,16 @@ function ShotPane({
       : [...shot.refs, { asset_id, role }];
     refs.mutate(next.map((r) => ({ asset_id: r.asset_id, role: r.role })));
   };
+
+  /** Uses another of an asset's pictures in this shot; empty for the usual one. */
+  const pickPicture = (asset_id: string, picture: string) =>
+    refs.mutate(
+      shot.refs.map((r) => ({
+        asset_id: r.asset_id,
+        role: r.role,
+        ...(r.asset_id === asset_id && { picture }),
+      })),
+    );
 
   return (
     <div className="flex flex-1 flex-wrap gap-6 px-6 pt-5 pb-4">
@@ -1719,10 +1762,16 @@ function ShotPane({
                 <figure key={r.asset_id} className="m-0 flex flex-col gap-1">
                   <Pic src={r.url} alt="" className="aspect-video w-full rounded object-cover" />
                   <figcaption className="text-[13px]">
-                    {r.name}
+                    {refLabel(r)}
                     <br />
                     <span className="text-faint">Picture {n + 1}</span>
                   </figcaption>
+                  <PicturePicker
+                    asset={detail.assets.find((a) => a.asset_id === r.asset_id)}
+                    picked={r.picture}
+                    disabled={refs.isPending}
+                    onPick={(p) => pickPicture(r.asset_id, p)}
+                  />
                 </figure>
               ))}
             </div>

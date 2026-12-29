@@ -21,6 +21,7 @@ import {
   assetBuilds,
   assets,
   assetVersions,
+  type AssetPicture,
   blobs,
   jobs,
   projectAssets,
@@ -36,8 +37,11 @@ import { finishJob, queueImageJob } from '../store/jobs.js';
 import { waitingReasons } from '../store/jobmeta.js';
 import { jobPicture, pickOutput } from '../store/pictures.js';
 import {
+  addedViews,
+  addPicture,
   addVersion,
   bringVoices,
+  checkViewName,
   ensureBlob,
   getAsset,
   importAsset,
@@ -110,6 +114,7 @@ export function buildDto(db: Db, r: Row): AssetBuild {
     exact_words: r.exactWords,
     description: r.look?.description ?? r.rounds.at(-1)?.description ?? '',
     edit_asset_id: r.editAssetId,
+    view_name: r.viewName,
     refs: r.refs.map(({ sha256, name, asset_id, picture, keep }) => ({
       ...{ sha256, name, asset_id, picture, keep },
       url: `/api/files/${sha256}`,
@@ -175,6 +180,7 @@ export function createBuild(
     project_id?: string;
     edit_asset_id?: string;
     edit_from_current?: boolean;
+    view_name?: string;
   },
 ) {
   if (b.project_id && !db.select().from(projects).where(eq(projects.id, b.project_id)).get())
@@ -182,13 +188,17 @@ export function createBuild(
   let name = b.name;
   let words = '';
   let first = greeting(b.kind, name);
+  if (b.view_name && !b.edit_asset_id)
+    throw badRequest('Say which library asset the picture is for.');
   if (b.edit_asset_id) {
     const a = getAsset(db, b.edit_asset_id);
     if (a.kind !== b.kind) throw badRequest('That asset is a different kind.');
     name ||= a.name;
     words = a.exact_words;
-    first =
-      b.edit_from_current === false
+    if (b.view_name) checkViewName(a, b.view_name);
+    first = b.view_name
+      ? `This adds a picture called ${b.view_name} to ${a.name}. Say what is different in it. I’ll make ${OPTIONS} options from ${a.name}’s current picture, and everything ${a.name} has now stays.`
+      : b.edit_from_current === false
         ? `Let’s redo ${a.name} from scratch. Describe the new look and I’ll make ${OPTIONS} options; saving makes it a new version of ${a.name}.`
         : `This is ${a.name} as it is now. What should change? I’ll make ${OPTIONS} new options and keep the rest the same.`;
   }
@@ -202,7 +212,8 @@ export function createBuild(
       name,
       exactWords: words,
       editAssetId: b.edit_asset_id ?? null,
-      editFromCurrent: b.edit_from_current !== false,
+      viewName: b.view_name ?? null,
+      editFromCurrent: !!b.view_name || b.edit_from_current !== false,
       messages: [],
       log: [{ you: false, text: first }],
       rounds: [],
@@ -222,11 +233,18 @@ export function patchBuild(
     kind?: BuildKind;
     name?: string;
     exact_words?: string;
+    view_name?: string;
     hold_views?: boolean;
     refs?: BuildRef[];
   },
 ) {
   const r = row(db, id);
+  if (b.view_name !== undefined && b.view_name !== r.viewName) {
+    if (r.viewName === null) throw badRequest('This build does not add a picture.');
+    notSaved(r);
+    if (b.view_name && r.editAssetId) checkViewName(getAsset(db, r.editAssetId), b.view_name);
+    update(db, id, { viewName: b.view_name });
+  }
   if (b.refs) setRefs(db, id, b.refs);
   if (b.hold_views !== undefined && b.hold_views !== r.holdViews) {
     update(db, id, { holdViews: b.hold_views });
@@ -419,6 +437,13 @@ const refShown = (db: Db, x: Ref) => {
   return { sha256: f.sha256, name: x.name, mime: f.mime as Attachment['mime'], small: true };
 };
 
+/** The picture a build adds to, for the chat's model to look at. */
+const currentShown = (db: Db, r: Row) =>
+  (r.viewName === null ? [] : editRef(db, r)).map((f) => ({
+    ...{ sha256: f.sha256, name: r.name, small: true },
+    mime: f.mime as Attachment['mime'],
+  }));
+
 /** The first `<Picture N>` tag that is a reference: a redo's own picture comes before them. */
 const firstRef = (db: Db, r: Row) => editRef(db, r).length + 1;
 
@@ -443,7 +468,11 @@ function refsState(db: Db, r: Row): string {
 function pictureWords(db: Db, r: Row, refs: Ref[], how = ''): string {
   const out: string[] = [];
   const at = firstRef(db, r);
-  if (at > 1)
+  if (at > 1 && r.viewName !== null)
+    out.push(
+      `<Picture 1> shows the same ${r.kind} as the target image. It is partially preserved: its identity, shapes, materials and colours remain, while everything the description below says differently, including where the camera stands, is as described.`,
+    );
+  else if (at > 1)
     out.push(
       `<Picture 1> shows the ${r.kind} of the target image as it is now. It is partially preserved: everything the description below doesn't change remains exactly as in <Picture 1>.`,
     );
@@ -744,7 +773,7 @@ function sheetViews(db: Db, r: Row) {
 
 /** Views to offer as extras: the workflow makes them, and the build doesn't have them. */
 function moreViews(db: Db, r: Row): string[] {
-  if (r.savedAssetId) return [];
+  if (r.savedAssetId || r.viewName !== null) return [];
   return sheetViews(db, r)
     .map((v) => v.name)
     .filter((n) => !r.views.some((v) => v.name === n));
@@ -753,11 +782,13 @@ function moreViews(db: Db, r: Row): string[] {
 /**
  * The standard views of a build, with no jobs yet. A character gets only its full sheet, the one
  * picture shots send; a workflow that can't make one gives the sheets it has. Everything else has
- * one per BUILD_VIEWS entry.
+ * one per BUILD_VIEWS entry. A picture added to an asset is one picture: a character's as a full
+ * sheet when the workflow makes them, anything else's as the look itself.
  */
 function standardViews(db: Db, r: Row): ViewRow[] {
   const all = sheetViews(db, r);
   const full = all.filter((v) => v.name === FULL_SHEET);
+  if (r.viewName !== null) return full.map((v) => ({ ...v, job_id: '', accepted: false }));
   return sheetWorkflowFor(db, r)
     ? (full.length ? full : all).map((v) => ({ ...v, job_id: '', accepted: false }))
     : BUILD_VIEWS[r.kind as BuildKind].map((v) => ({
@@ -990,6 +1021,11 @@ export function addView(
       message: 'This build is saved. Redo the asset to change it.',
     });
   const name = b.name.trim();
+  if (r0.viewName !== null && name.toLowerCase() !== FULL_SHEET.toLowerCase())
+    throw conflict({
+      code: 'ONE_PICTURE',
+      message: 'This build adds one picture. Start another from the Library for the next one.',
+    });
   if (r0.views.some((v) => v.name.toLowerCase() === name.toLowerCase()))
     throw conflict({ code: 'VIEW_EXISTS', message: `There is already a ${name} view.` });
   if (!r0.look && !r0.views.length) {
@@ -1118,10 +1154,11 @@ export function acceptViews(db: Db, id: string, names: string[] | 'all') {
 export function saveBuild(db: Db, id: string, addToProject: boolean, coverView?: string) {
   const r = row(db, id);
   const dto = buildDto(db, r);
+  const adds = r.viewName !== null;
   const missing = [
     !dto.look && 'accept a look',
     dto.views.some((v) => !v.accepted) && 'accept every view (or remove it)',
-    !r.name.trim() && 'give it a name',
+    !(adds ? r.viewName : r.name)!.trim() && 'give it a name',
   ].filter(Boolean);
   if (missing.length) {
     throw conflict({ code: 'BUILD_NOT_READY', message: `First ${missing.join(', ')}.` });
@@ -1131,12 +1168,30 @@ export function saveBuild(db: Db, id: string, addToProject: boolean, coverView?:
     name: v.name,
     ...outputRef(db, v.job_id, v.name, v.output),
   }));
+  if (adds) {
+    if (!r.editAssetId)
+      throw conflict({
+        code: 'ASSET_GONE',
+        message: `${r.name} is not in the library any more, so the picture can’t be added to it.`,
+      });
+    const sheet = pictures.find((v) => v.name === FULL_SHEET);
+    const words = r.exactWords.trim();
+    const asset = addPicture(db, r.editAssetId, r.kind, {
+      name: r.viewName!.trim(),
+      sha256: (sheet ?? look).sha256,
+      ...(sheet && { sheet: true }),
+      ...(words && words !== getAsset(db, r.editAssetId).exact_words.trim() && { words }),
+      added: true,
+    });
+    update(db, id, { savedAssetId: asset.id });
+    return { build: getBuild(db, id), asset };
+  }
   const chosen = pictures.find((v) => v.name === coverView);
   if (coverView && !chosen) throw notFound('View');
   const main = chosen ?? look;
   const blob = db.select().from(blobs).where(eq(blobs.sha256, main.sha256)).get()!;
   const file = { sha256: main.sha256, filename: look.filename, mime: main.mime, bytes: blob.bytes };
-  const parts = {
+  const parts: { cover: string; exactWords: string; views: AssetPicture[] } = {
     cover: chosen?.name ?? '',
     exactWords: r.exactWords,
     views: [
@@ -1147,6 +1202,10 @@ export function saveBuild(db: Db, id: string, addToProject: boolean, coverView?:
   let assetId: string;
   let version: number;
   if (r.editAssetId) {
+    const names = [parts.cover, ...parts.views.map((v) => v.name)].map((n) => n.toLowerCase());
+    parts.views.push(
+      ...addedViews(db, r.editAssetId).filter((v) => !names.includes(v.name.toLowerCase())),
+    );
     const res = addVersion(db, r.editAssetId, r.kind, file, parts);
     assetId = res.asset.id;
     version = res.asset.current_version;
@@ -1388,6 +1447,12 @@ function runTool(
   throw new Error(`There is no tool ${tool}.`);
 }
 
+/** Tells the chat's model that it adds one picture to a finished asset, and what that one has. */
+function addsState(r: Row): string {
+  if (r.viewName === null) return '';
+  return `\n[This build adds one more picture, "${r.viewName}", to ${r.name}, which is finished and stays as it is. The picture model gets ${r.name}'s current picture as <Picture 1>${r.messages.length ? '' : ', shown here'}. Its exact words are: ${r.exactWords || '(none yet)'}. Make the same ${r.kind}, with only what the filmmaker asks for changed: "prompt" describes the whole of it as it should look now, with nothing left in it that the change removes. If the change makes the exact words wrong, call set_words with words for this picture alone. If the filmmaker said enough, call make_looks now.]`;
+}
+
 /** One message from the filmmaker; the builder may make pictures or set the words. */
 export async function builderMessage(
   deps: BuilderDeps,
@@ -1415,8 +1480,12 @@ export async function builderMessage(
         : '';
     const messages = withUserMessage(
       r0.messages as MessageParam[],
-      text + state + (r0.look ? '' : refsState(db, row(db, id))),
-      [...attachments, ...refs.filter((x) => !x.told).map((x) => refShown(db, x))],
+      text + state + (r0.look ? '' : addsState(r0) + refsState(db, row(db, id))),
+      [
+        ...attachments,
+        ...(r0.messages.length ? [] : currentShown(db, r0)),
+        ...refs.filter((x) => !x.told).map((x) => refShown(db, x)),
+      ],
     );
     const shown = attachments.map((a) => ({ ...a, url: `/api/files/${a.sha256}` }));
     update(db, id, {

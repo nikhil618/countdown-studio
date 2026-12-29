@@ -527,6 +527,15 @@ its front figure. The three **look (MiniMax H3 Image)** workflows take reference
 don't. **Redo** with the current picture uses the same slots, so with H3 Image it now starts from
 the picture and not only its words.
 
+**Add a view.** To give something finished one more picture, such as Kai in dry clothes, select it in
+the Library and press **Add a view**. Name it, say what is different, and press Send in the builder:
+the options are made from its current picture. Accept one (a character's is then made as a Full
+sheet too), check its exact words and press **Add it to Kai**. It joins the version Kai is on, so
+nothing else changes. To use it, open a shot on Direct and choose it under the picture in
+**References**; the shot then sends that picture with its own words. You can also ask the Director for
+"Kai (Dry clothes)". Any other picture of an asset can be chosen the same way, including one you
+upload with **Edit**, and Edit is where a picture's own words are changed. A redo keeps added views.
+
 Characters come with two built-in workflows, set as defaults when the studio starts:
 
 - **Character look (MiniMax H3 Image)** makes the four options from the builder's prompt as

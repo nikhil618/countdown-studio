@@ -56,7 +56,11 @@ export const storyboardJobIds = (db: Db, shotId: string) =>
 
 const mark = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const refsMark = (s: Shot) =>
-  mark(s.refs.filter((r) => r.role === 'picture').map((r) => [r.asset_id, r.version]));
+  mark(
+    s.refs
+      .filter((r) => r.role === 'picture')
+      .map((r) => [r.asset_id, r.version, ...(r.picture ? [r.picture] : [])]),
+  );
 
 /** Marks what a storyboard is drawn from: the shot's refs, then its words. */
 export const drawnFor = (s: Shot) =>

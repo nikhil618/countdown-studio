@@ -213,6 +213,18 @@ export const assets = sqliteTable('assets', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/**
+ * One of an asset's other pictures. `added` was made with Add a view, and `sheet` shows the
+ * character from every side. `words` are its own exact words, for shots that use it.
+ */
+export type AssetPicture = {
+  name: string;
+  sha256: string;
+  words?: string;
+  sheet?: boolean;
+  added?: boolean;
+};
+
 export const assetVersions = sqliteTable(
   'asset_versions',
   {
@@ -234,10 +246,7 @@ export const assetVersions = sqliteTable(
     /** The front figure cut out of a cover that shows several, for a redo to start from. */
     frontSha256: text('front_sha256'),
     /** Its other pictures: a character's full sheet, a place's reverse angle and so on. */
-    views: text('views', { mode: 'json' })
-      .notNull()
-      .default([])
-      .$type<{ name: string; sha256: string }[]>(),
+    views: text('views', { mode: 'json' }).notNull().default([]).$type<AssetPicture[]>(),
   },
   (t) => [
     primaryKey({ columns: [t.assetId, t.version] }),
@@ -272,6 +281,8 @@ export const shotRefs = sqliteTable(
       .notNull()
       .references(() => assets.id),
     role: text('role').notNull(),
+    /** Which of the asset's other pictures it sends; empty for the usual one. */
+    picture: text('picture').notNull().default(''),
   },
   (t) => [primaryKey({ columns: [t.shotId, t.position] }), index('shot_refs_asset').on(t.assetId)],
 );
@@ -564,6 +575,8 @@ export const assetBuilds = sqliteTable('asset_builds', {
   name: text('name').notNull().default(''),
   exactWords: text('exact_words').notNull().default(''),
   editAssetId: text('edit_asset_id').references(() => assets.id, { onDelete: 'set null' }),
+  /** Set when it makes one more picture of that asset, with this name. */
+  viewName: text('view_name'),
   /**
    * Pictures the options are made from. `front` is the front figure cut out of a sheet of several;
    * `told` means the chat's model has seen it.

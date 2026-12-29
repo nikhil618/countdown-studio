@@ -116,6 +116,7 @@ describe('Build page, opened with no build in the address', () => {
       kind,
       saved_asset_id: null,
       edit_asset_id: null,
+      view_name: null,
       refs: [],
       rounds: [],
       chat: said ? [{ you: true, text: 'hi' }] : [],

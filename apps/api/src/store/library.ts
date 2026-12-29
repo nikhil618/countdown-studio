@@ -1,5 +1,5 @@
 import { and, eq, inArray, desc, isNotNull, like, sql } from 'drizzle-orm';
-import { FULL_SHEET, LOOK_NAME } from '@studio/shared';
+import { FULL_SHEET, LOOK_NAME, MAX_ASSET_PICTURES } from '@studio/shared';
 import type {
   Asset,
   AssetDetail,
@@ -15,6 +15,7 @@ import {
   assets,
   assetVersions,
   blobs,
+  type AssetPicture,
   projectAssets,
   projects,
   shotRefs,
@@ -53,7 +54,10 @@ function versionDto(
     created_at: v.createdAt,
     cover: v.cover,
     exact_words: v.exactWords,
-    views: v.views.map((x) => ({ ...x, url: fileUrl(x.sha256) })),
+    views: v.views.map(({ name, sha256, words }) => ({
+      ...{ name, sha256, url: fileUrl(sha256) },
+      ...(words && { words }),
+    })),
   };
 }
 
@@ -348,6 +352,82 @@ const setWords = (db: Db, id: string, version: number, exactWords: string) =>
     .where(and(eq(assetVersions.assetId, id), eq(assetVersions.version, version)))
     .run();
 
+const setViews = (db: Db, id: string, version: number, views: AssetPicture[]) =>
+  db
+    .update(assetVersions)
+    .set({ views })
+    .where(and(eq(assetVersions.assetId, id), eq(assetVersions.version, version)))
+    .run();
+
+/** Shots that use a picture keep using it when it gets another name. */
+function followNames(
+  db: Db,
+  id: string,
+  projectIds: string[],
+  was: AssetPicture[],
+  is: AssetPicture[],
+) {
+  if (!projectIds.length) return;
+  const used = db
+    .select({ ref: shotRefs })
+    .from(shotRefs)
+    .innerJoin(shots, eq(shots.id, shotRefs.shotId))
+    .where(and(eq(shotRefs.assetId, id), inArray(shots.projectId, projectIds)))
+    .all();
+  for (const { ref } of used) {
+    if (!ref.picture || is.some((p) => p.name === ref.picture)) continue;
+    const sha = was.find((p) => p.name === ref.picture)?.sha256;
+    const to = is.find((p) => p.sha256 === sha)?.name;
+    if (to)
+      db.update(shotRefs)
+        .set({ picture: to })
+        .where(and(eq(shotRefs.shotId, ref.shotId), eq(shotRefs.position, ref.position)))
+        .run();
+  }
+}
+
+/** Refuses a name one of an asset's pictures has already, or one more picture than fits. */
+export function checkViewName(a: AssetDetail, name: string) {
+  const taken = [LOOK_NAME, FULL_SHEET, a.latest.cover, ...a.latest.views.map((v) => v.name)];
+  if (taken.some((n) => plain(n) === plain(name)))
+    throw conflict({
+      code: 'VIEW_EXISTS',
+      message: `${a.name} already has a picture called ${name}. Give this one another name.`,
+    });
+  if (a.latest.views.length + 1 >= MAX_ASSET_PICTURES)
+    throw conflict({
+      code: 'VIEWS_FULL',
+      message: `${a.name} has ${MAX_ASSET_PICTURES} pictures, the most it can have. Remove one with Edit first.`,
+    });
+}
+
+/**
+ * Adds a picture to an asset's current version. Nothing it had changes, so it stays the same
+ * version, and projects that use that version can use the picture straight away.
+ */
+export function addPicture(db: Db, id: string, kind: string, picture: AssetPicture): AssetDetail {
+  return db.transaction((tx) => {
+    const t = tx as unknown as Db;
+    const a = getAsset(t, id, kind);
+    checkViewName(a, picture.name);
+    setViews(t, id, a.current_version, [...ownViews(t, a), picture]);
+    tx.update(assets).set({ updatedAt: now() }).where(eq(assets.id, id)).run();
+    return getAsset(t, id);
+  });
+}
+
+/** The other pictures of an asset's current version, as stored. */
+const ownViews = (db: Db, a: AssetDetail) =>
+  db
+    .select({ views: assetVersions.views })
+    .from(assetVersions)
+    .where(and(eq(assetVersions.assetId, a.id), eq(assetVersions.version, a.current_version)))
+    .get()!.views;
+
+/** Pictures made or described for their own sake, which a new look doesn't replace. */
+export const addedViews = (db: Db, id: string) =>
+  ownViews(db, getAsset(db, id)).filter((v) => v.added || v.words);
+
 /** Brings the voices of these characters into every project that has the character. */
 export function bringVoices(db: Db, characterIds: string[]) {
   if (!characterIds.length) return;
@@ -393,10 +473,18 @@ export function editAsset(db: Db, id: string, kind: string, body: EditAssetBody)
       .where(and(eq(assetVersions.assetId, id), eq(assetVersions.version, row.currentVersion)))
       .get()!;
     // Shots look for the full sheet by its name, however it was typed.
-    const pictures = body.pictures.map((p) => ({
-      name: plain(p.name) === plain(FULL_SHEET) ? FULL_SHEET : p.name,
-      sha256: p.sha256,
-    }));
+    const pictures = body.pictures.map((p): AssetPicture => {
+      // What is known of a picture stays with it, whatever it is called now.
+      const old = cur.views.find((v) => v.sha256 === p.sha256);
+      const own = (p.words ?? old?.words)?.trim();
+      return {
+        name: plain(p.name) === plain(FULL_SHEET) ? FULL_SHEET : p.name,
+        sha256: p.sha256,
+        ...(own && { words: own }),
+        ...(old?.sheet && { sheet: true }),
+        ...(old?.added && { added: true }),
+      };
+    });
     if (new Set(pictures.map((p) => plain(p.name))).size < pictures.length)
       throw badRequest({ code: 'SAME_NAME', message: 'Give each picture its own name.' });
     const was = [{ name: cur.cover || LOOK_NAME, sha256: cur.sha256 }, ...cur.views];
@@ -427,8 +515,12 @@ export function editAsset(db: Db, id: string, kind: string, body: EditAssetBody)
           views,
         },
       ).asset.current_version;
-    } else setWords(t, id, version, body.exact_words);
+    } else {
+      setWords(t, id, version, body.exact_words);
+      setViews(t, id, version, pictures.slice(1));
+    }
     moveProjects(t, id, version, body.project_ids);
+    followNames(t, id, body.project_ids, cur.views, pictures);
     tx.update(assets).set({ updatedAt: now() }).where(eq(assets.id, id)).run();
     return getAsset(t, id);
   });
