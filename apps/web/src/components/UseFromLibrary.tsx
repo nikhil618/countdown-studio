@@ -29,6 +29,53 @@ export function closestFirst(assets: Asset[], name: string, about = ''): Asset[]
     .map((x) => x.a);
 }
 
+/** The library's pictures to pick one from. */
+export function AssetGrid({
+  label,
+  assets,
+  picked,
+  onPick,
+  sub,
+}: {
+  label: string;
+  assets: Asset[];
+  picked?: string;
+  onPick: (a: Asset) => void;
+  /** The small line under a name. */
+  sub: (a: Asset) => string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="grid max-h-[50vh] grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3 overflow-y-auto p-1"
+    >
+      {assets.map((a) => (
+        <label
+          key={a.id}
+          className={`flex cursor-pointer flex-col gap-1.5 rounded-lg p-1.5 text-sm has-focus-visible:outline-2 has-focus-visible:outline-accent ${picked === a.id ? 'bg-accent/15 shadow-[0_0_0_2px_#b5abfc]' : 'hover:bg-white/5'}`}
+        >
+          <input
+            type="radio"
+            name="library-asset"
+            className="sr-only"
+            checked={picked === a.id}
+            onChange={() => onPick(a)}
+          />
+          <Pic
+            src={a.latest.url}
+            alt=""
+            data-no-zoom
+            className="aspect-video w-full rounded bg-[#1b1d2c] object-contain"
+          />
+          <span className="[overflow-wrap:anywhere]">{a.name}</span>
+          <span className="text-[13px] text-muted">{sub(a)}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 /** Takes a picture the library already has instead of building one, under the name asked for. */
 export function UseFromLibrary({
   projectId,
@@ -88,40 +135,19 @@ export function UseFromLibrary({
         value={find}
         onChange={(e) => setFind(e.target.value)}
       />
-      <div
-        role="radiogroup"
-        aria-label={KIND_LABEL[kind]}
-        className="grid max-h-[50vh] grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3 overflow-y-auto p-1"
-      >
-        {shown.map((a) => (
-          <label
-            key={a.id}
-            className={`flex cursor-pointer flex-col gap-1.5 rounded-lg p-1.5 text-sm has-focus-visible:outline-2 has-focus-visible:outline-accent ${picked?.id === a.id ? 'bg-accent/15 shadow-[0_0_0_2px_#b5abfc]' : 'hover:bg-white/5'}`}
-          >
-            <input
-              type="radio"
-              name="library-asset"
-              className="sr-only"
-              checked={picked?.id === a.id}
-              onChange={() => setPicked(a)}
-            />
-            <Pic
-              src={a.latest.url}
-              alt=""
-              data-no-zoom
-              className="aspect-video w-full rounded bg-[#1b1d2c] object-contain"
-            />
-            <span className="[overflow-wrap:anywhere]">{a.name}</span>
-            <span className="text-[13px] text-muted">
-              {here(a)
-                ? 'Already in this project'
-                : a.latest.views.length
-                  ? `${a.latest.views.length} more ${a.latest.views.length === 1 ? 'view' : 'views'}`
-                  : KIND_ONE[kind]}
-            </span>
-          </label>
-        ))}
-      </div>
+      <AssetGrid
+        label={KIND_LABEL[kind]}
+        assets={shown}
+        picked={picked?.id}
+        onPick={setPicked}
+        sub={(a) =>
+          here(a)
+            ? 'Already in this project'
+            : a.latest.views.length
+              ? `${a.latest.views.length} more ${a.latest.views.length === 1 ? 'view' : 'views'}`
+              : KIND_ONE[kind]
+        }
+      />
       {library.isPending && <Spinner label="Loading the library" />}
       {library.isSuccess && !shown.length && (
         <p className="m-0 text-muted">

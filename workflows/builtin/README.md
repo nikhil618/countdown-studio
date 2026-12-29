@@ -26,6 +26,8 @@ becomes a new version of that workflow, and old renders keep pointing at the ver
   outputs for. `scene_views` and `prop_views` workflows take the accepted picture
   in slot 1 and make one view per run; the prompt says which view. Without one, views are
   made with the scene or prop workflow itself.
+  `character`, `scene` and `prop` workflows can take reference pictures: a redo's current picture
+  first, then the ones added in the builder, up to 3. The prompt calls them `<Picture 1>` and on.
 - `replaces` (optional) is the file name, without `.json`, of an older built-in, or a list of them.
   The first time the studio loads the new file, defaults set to an older one move to it, once.
 - `graph` is what ComfyUI saves with **Workflow → Export (API)**. The regular save file
