@@ -406,6 +406,23 @@ export const BuildPicture = z.object({
 });
 export type BuildPicture = z.infer<typeof BuildPicture>;
 
+/** Most reference pictures one build can have. */
+export const MAX_BUILD_REFS = 3;
+
+/** A picture every new option is made from, besides the words: a grown-up Kai for Kai as a child. */
+export const BuildRef = z.object({
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  /** The library asset's name, or the uploaded file's. */
+  name: z.string().trim().min(1).max(200),
+  /** The library asset it comes from; null for an uploaded picture. */
+  asset_id: z.string().nullable().default(null),
+  /** Which of the asset's pictures it is, such as Full sheet. */
+  picture: z.string().max(200).default(''),
+  /** What to use from it, in the filmmaker's words. */
+  keep: z.string().trim().max(500).default(''),
+});
+export type BuildRef = z.infer<typeof BuildRef>;
+
 export const AssetBuild = z.object({
   id: z.string(),
   project_id: z.string().nullable(),
@@ -415,6 +432,9 @@ export const AssetBuild = z.object({
   /** Characters: the look field by field (from the accepted look, else the latest round). */
   description: z.string(),
   edit_asset_id: z.string().nullable(),
+  refs: z.array(BuildRef.extend({ url: z.string() })).default([]),
+  /** How many references the chosen workflow takes; null when no workflow is chosen. */
+  ref_room: z.number().int().nullable().default(null),
   chat: z.array(
     z.object({
       you: z.boolean(),
@@ -479,6 +499,8 @@ export const PatchBuildBody = z.object({
   name: z.string().trim().max(200).optional(),
   exact_words: z.string().max(10_000).optional(),
   hold_views: z.boolean().optional(),
+  /** The whole list of reference pictures, in order. */
+  refs: z.array(BuildRef).max(MAX_BUILD_REFS).optional(),
 });
 export const AddViewBody = z.object({
   name: z.string().trim().min(1).max(60),

@@ -4,6 +4,7 @@ import type {
   Blockout,
   BlockoutScene,
   BlockoutStatus,
+  BuildRef,
   ClipCheck,
   ExportStatus,
   FrameShape,
@@ -560,6 +561,14 @@ export const assetBuilds = sqliteTable('asset_builds', {
   name: text('name').notNull().default(''),
   exactWords: text('exact_words').notNull().default(''),
   editAssetId: text('edit_asset_id').references(() => assets.id, { onDelete: 'set null' }),
+  /**
+   * Pictures the options are made from. `front` is the front figure cut out of a sheet of several;
+   * `told` means the chat's model has seen it.
+   */
+  refs: text('refs', { mode: 'json' })
+    .notNull()
+    .default([])
+    .$type<(BuildRef & { front?: string; told?: boolean })[]>(),
   /** Anthropic messages, exactly as sent and received. */
   messages: text('messages', { mode: 'json' }).notNull().$type<unknown[]>(),
   /** The chat as shown. */

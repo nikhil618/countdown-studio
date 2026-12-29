@@ -15,7 +15,29 @@
         "input": "seed"
       }
     ],
-    "output_node_id": "9"
+    "output_node_id": "9",
+    "pictures": [
+      {
+        "node_id": "21",
+        "input": "image",
+        "when_empty": "remove"
+      },
+      {
+        "node_id": "22",
+        "input": "image",
+        "when_empty": "remove"
+      },
+      {
+        "node_id": "23",
+        "input": "image",
+        "when_empty": "remove"
+      },
+      {
+        "node_id": "24",
+        "input": "image",
+        "when_empty": "remove"
+      }
+    ]
   },
   "graph": {
     "1": {
@@ -66,7 +88,11 @@
         "vae": ["3", 0],
         "prompt": ["4", 0],
         "width": 4096,
-        "height": 4096
+        "height": 4096,
+        "images.image_1": ["21", 0],
+        "images.image_2": ["22", 0],
+        "images.image_3": ["23", 0],
+        "images.image_4": ["24", 0]
       },
       "_meta": {
         "title": "Look: prompt and 4096x4096 canvas"
@@ -117,6 +143,42 @@
       },
       "_meta": {
         "title": "Save picture"
+      }
+    },
+    "21": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "reference_1.png"
+      },
+      "_meta": {
+        "title": "Reference picture (optional, <Picture 1>)"
+      }
+    },
+    "22": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "reference_2.png"
+      },
+      "_meta": {
+        "title": "Reference picture (optional, <Picture 2>)"
+      }
+    },
+    "23": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "reference_3.png"
+      },
+      "_meta": {
+        "title": "Reference picture (optional, <Picture 3>)"
+      }
+    },
+    "24": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "reference_4.png"
+      },
+      "_meta": {
+        "title": "Reference picture (optional, <Picture 4>)"
       }
     }
   }

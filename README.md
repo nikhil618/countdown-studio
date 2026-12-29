@@ -517,6 +517,16 @@ When the Director asks for something the library already has under another name,
 from the library** on its card or in the builder. The project then calls that asset by the new
 name; the library and other projects keep the old one.
 
+**Reference pictures.** To make something that matches what you already have, such as Kai as a
+child from the grown-up Kai, add up to three pictures under **Reference pictures** in the builder:
+**From the library**, or **Upload a picture**. Say what to use from each ("the same person, aged 8").
+You can also ask in the chat ("use Kai from the library"), or attach a picture there and say it is the
+reference. The Director and the picture model both see them, for every option made from then on. The
+views are made from the look you accept, not from the references. A sheet of several figures sends
+its front figure. The three **look (MiniMax H3 Image)** workflows take references; the Qwen ones
+don't. **Redo** with the current picture uses the same slots, so with H3 Image it now starts from
+the picture and not only its words.
+
 Characters come with two built-in workflows, set as defaults when the studio starts:
 
 - **Character look (MiniMax H3 Image)** makes the four options from the builder's prompt as

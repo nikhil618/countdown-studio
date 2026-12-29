@@ -111,3 +111,70 @@ it('asks which picture is the cover when a view was corrected after the look', a
   fireEvent.click(screen.getByRole('button', { name: 'Save to the library' }));
   await waitFor(() => expect(saved[2]).toEqual({ add_to_project: true }));
 });
+
+it('adds a library picture as a reference, and says what to use from it', async () => {
+  const sha = 'c'.repeat(64);
+  const version = {
+    version: 1,
+    sha256: 'a'.repeat(64),
+    filename: 'kai.png',
+    mime: 'image/png',
+    bytes: 1,
+    url: `/api/files/${'a'.repeat(64)}`,
+    created_at: t,
+    cover: '',
+    exact_words: '',
+    views: [{ name: 'Face', sha256: sha, url: `/api/files/${sha}` }],
+  };
+  const kai = {
+    id: 'asset_kai',
+    kind: 'character',
+    name: 'Kai',
+    notes: '',
+    exact_words: '',
+    current_version: 1,
+    latest: version,
+    created_at: t,
+    updated_at: t,
+    projects: [],
+    used_by: [],
+  };
+  let now = { ...build('build_young'), kind: 'character', name: 'Young Kai', refs: [] as object[] };
+  const patches: { refs: object[] }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = url.split('?')[0];
+      if (path === '/api/asset-builds/build_young') {
+        if (init?.method === 'PATCH') {
+          const body = JSON.parse(`${init.body}`) as { refs: { sha256: string }[] };
+          patches.push(body);
+          now = { ...now, refs: body.refs.map((r) => ({ ...r, url: `/api/files/${r.sha256}` })) };
+        }
+        return Response.json(now);
+      }
+      if (path === '/api/library') return Response.json([kai]);
+      return Response.json({ detail: 'Not found' }, { status: 404 });
+    }),
+  );
+  const router = createRouter({
+    routeTree: makeRouter().routeTree,
+    history: createMemoryHistory({ initialEntries: ['/library/build?build=build_young'] }),
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'From the library' }));
+  fireEvent.click(await screen.findByRole('radio', { name: /Kai/ }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Face' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use Kai' }));
+  const keep = await screen.findByRole('textbox', { name: 'What to use from Kai' });
+  const ref = { sha256: sha, name: 'Kai', asset_id: 'asset_kai', picture: 'Face' };
+  expect(patches[0]).toEqual({ refs: [{ ...ref, keep: '' }] });
+  fireEvent.blur(keep, { target: { value: 'the same person, aged 8' } });
+  await waitFor(() =>
+    expect(patches[1]).toEqual({ refs: [{ ...ref, keep: 'the same person, aged 8' }] }),
+  );
+});

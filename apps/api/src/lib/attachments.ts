@@ -8,7 +8,10 @@ import { smallPicture } from './smallpicture.js';
  * saved chat stays small. Right before a model call they become real image, document or text
  * blocks read from the blob store.
  */
-export type AttachmentBlock = { type: 'attachment' } & Attachment;
+export type AttachmentBlock = { type: 'attachment' } & Attachment & {
+    /** Always send a shrunken copy: a 16 megapixel library picture is over the size limits. */
+    small?: boolean;
+  };
 
 let store: BlobStore | null = null;
 export function setAttachmentStore(blobs: BlobStore) {
@@ -20,11 +23,12 @@ export const attachmentStore = () => store;
 /** Longest text file sent as is; longer ones are cut with a note. */
 const MAX_TEXT = 200_000;
 
-export const attachmentBlock = (a: Attachment): AttachmentBlock => ({
+export const attachmentBlock = (a: Attachment & { small?: boolean }): AttachmentBlock => ({
   type: 'attachment',
   sha256: a.sha256,
   name: a.name,
   mime: a.mime,
+  ...(a.small && { small: true }),
 });
 
 type Block = { type: string; [k: string]: unknown };
@@ -38,7 +42,7 @@ async function expandOne(a: AttachmentBlock, small: boolean): Promise<Block[]> {
     return [{ type: 'text', text: `[Attached ${a.name}, but the file is missing.]` }];
   }
   if (a.mime.startsWith('image/')) {
-    const copy = small ? await smallPicture(store.pathOf(a.sha256)) : null;
+    const copy = small || a.small ? await smallPicture(store.pathOf(a.sha256)) : null;
     return [
       { type: 'text', text: `Attached picture: ${a.name}` },
       {

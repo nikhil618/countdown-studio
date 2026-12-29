@@ -8,9 +8,12 @@ import {
   BUILD_VIEWS,
   FULL_SHEET,
   LOOK_NAME,
+  MAX_BUILD_REFS,
+  assetNamed,
   type AssetBuild,
   type Attachment,
   type BuildKind,
+  type BuildRef,
   type PromptPurpose,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
@@ -38,8 +41,10 @@ import {
   ensureBlob,
   getAsset,
   importAsset,
+  listAssets,
   patchAsset,
 } from '../store/library.js';
+import { projectAssetList } from '../store/projects.js';
 import { systemPrompt } from '../store/prompts.js';
 import { globalDefaults, loadWorkflow, projectDefaults } from '../store/workflows.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
@@ -48,6 +53,7 @@ import {
   toolSchema,
   withUserMessage,
   type MessageParam,
+  type ToolAnswer,
   type ToolParam,
 } from './toolchat.js';
 
@@ -55,7 +61,7 @@ type Row = typeof assetBuilds.$inferSelect;
 export type BuilderDeps = { db: Db; llm: ClientFactory; kick: () => void };
 
 const OPTIONS = 4;
-const MAX_STEPS = 4;
+const MAX_STEPS = 6;
 const busy = new Set<string>();
 /** Is the builder still answering in this build? */
 export const buildBusy = (id: string) => busy.has(id);
@@ -103,6 +109,11 @@ export function buildDto(db: Db, r: Row): AssetBuild {
     exact_words: r.exactWords,
     description: r.look?.description ?? r.rounds.at(-1)?.description ?? '',
     edit_asset_id: r.editAssetId,
+    refs: r.refs.map(({ sha256, name, asset_id, picture, keep }) => ({
+      ...{ sha256, name, asset_id, picture, keep },
+      url: `/api/files/${sha256}`,
+    })),
+    ref_room: refRoom(db, r),
     chat: r.log,
     rounds: r.rounds.map((x) => ({
       note: x.note,
@@ -206,9 +217,16 @@ export function createBuild(
 export function patchBuild(
   db: Db,
   id: string,
-  b: { kind?: BuildKind; name?: string; exact_words?: string; hold_views?: boolean },
+  b: {
+    kind?: BuildKind;
+    name?: string;
+    exact_words?: string;
+    hold_views?: boolean;
+    refs?: BuildRef[];
+  },
 ) {
   const r = row(db, id);
+  if (b.refs) setRefs(db, id, b.refs);
   if (b.hold_views !== undefined && b.hold_views !== r.holdViews) {
     update(db, id, { holdViews: b.hold_views });
     if (b.hold_views && r.rounds.length) holdViews(db, id);
@@ -232,6 +250,28 @@ export function patchBuild(
     ...(b.exact_words !== undefined && { exactWords: b.exact_words }),
   });
   return getBuild(db, id);
+}
+
+/** Saves the reference pictures, keeping what is already known of the ones that stay. */
+function setRefs(db: Db, id: string, refs: BuildRef[]) {
+  const r = row(db, id);
+  notSaved(r);
+  if (new Set(refs.map((x) => x.sha256)).size < refs.length)
+    throw badRequest({ code: 'SAME_PICTURE', message: 'That picture is already a reference.' });
+  for (const x of refs) {
+    const blob = db.select().from(blobs).where(eq(blobs.sha256, x.sha256)).get();
+    if (!blob?.mime.startsWith('image/'))
+      throw badRequest({
+        code: 'FILE_MISSING',
+        message: `The picture of ${x.name} is not stored any more. Add it again.`,
+      });
+  }
+  update(db, id, {
+    refs: refs.map((x) => {
+      const was = r.refs.find((y) => y.sha256 === x.sha256 && y.picture === x.picture);
+      return { ...x, ...(was?.front && { front: was.front }), ...(was?.told && { told: true }) };
+    }),
+  });
 }
 
 function defaultsFor(db: Db, r: Row) {
@@ -317,6 +357,119 @@ function editRef(db: Db, r: Row) {
   return [{ sha256, filename, mime: cur.mime }];
 }
 
+/** How many reference pictures the build's picture workflow has room for, besides a redo's own. */
+function refRoom(db: Db, r: Row): number | null {
+  const id = defaultsFor(db, r)[r.kind as BuildKind];
+  if (!id) return null;
+  const slots = loadWorkflow(db, id).mapping.pictures.length;
+  return Math.min(MAX_BUILD_REFS, Math.max(0, slots - editRef(db, r).length));
+}
+
+/** Cuts the front figure out of a sheet of several and stores it. Undefined if it can't be read. */
+async function frontFigure(db: Db, sha: string, share: number): Promise<string | undefined> {
+  const store = attachmentStore();
+  if (!store) return undefined;
+  const dir = await mkdtemp(path.join(tmpdir(), 'studio-front-'));
+  try {
+    const to = path.join(dir, 'front.png');
+    const crop = `crop=iw*${share}:ih:0:0`;
+    await ffmpeg(['-y', '-i', store.pathOf(sha), '-vf', crop, '-frames:v', '1', to], {
+      timeoutMs: 60_000,
+    });
+    const { sha256, bytes } = await store.put(createReadStream(to));
+    ensureBlob(db, { sha256, bytes, mime: 'image/png', filename: 'front.png' });
+    return sha256;
+  } catch {
+    return undefined;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Cuts the front figure out of references that are sheets, for the same reason as `cutFront`. */
+async function cutRefs(db: Db, id: string) {
+  for (const x of row(db, id).refs) {
+    const share = FRONT_SHARE[x.picture];
+    if (!share || x.front) continue;
+    const front = await frontFigure(db, x.sha256, share);
+    // Read again: the list may have changed while it was being cut.
+    if (front)
+      update(db, id, {
+        refs: row(db, id).refs.map((y) =>
+          y.sha256 === x.sha256 && y.picture === x.picture ? { ...y, front } : y,
+        ),
+      });
+  }
+}
+
+type Ref = Row['refs'][number];
+
+/** The file a reference sends. */
+function refFile(db: Db, x: Ref) {
+  if (x.front) return { sha256: x.front, filename: 'front.png', mime: 'image/png' };
+  const mime = db.select().from(blobs).where(eq(blobs.sha256, x.sha256)).get()?.mime;
+  const ext = mime?.split('/')[1] ?? 'png';
+  return { sha256: x.sha256, filename: `reference.${ext}`, mime: mime ?? 'image/png' };
+}
+
+/** The same picture, for the chat's model to look at. */
+const refShown = (db: Db, x: Ref) => {
+  const f = refFile(db, x);
+  return { sha256: f.sha256, name: x.name, mime: f.mime as Attachment['mime'], small: true };
+};
+
+/** The first `<Picture N>` tag that is a reference: a redo's own picture comes before them. */
+const firstRef = (db: Db, r: Row) => editRef(db, r).length + 1;
+
+/** Tells the chat's model which pictures the picture model gets, and by which tag. */
+function refsState(db: Db, r: Row): string {
+  if (!r.refs.length) return r.rounds.length ? '\n[No reference pictures.]' : '';
+  const at = firstRef(db, r);
+  const list = r.refs.map((x, i) => {
+    const what = x.asset_id
+      ? `${x.name}, from the library`
+      : `a picture the filmmaker added (${x.name})`;
+    return `<Picture ${at + i}> is ${what}${x.keep ? `. What the filmmaker wants from it: ${x.keep}` : ''}`;
+  });
+  return `\n[Reference pictures the picture model sees with the next options: ${list.join('; ')}. In make_looks, say in "references" what to take from each, by its tag, and keep the tags out of "prompt".]`;
+}
+
+/**
+ * What goes in front of a look's prompt when it is made from pictures: what each one is, and what
+ * the new picture takes from it. `how` is the chat model's own words; a picture it says nothing
+ * about gets the filmmaker's, or the usual ones.
+ */
+function pictureWords(db: Db, r: Row, refs: Ref[], how = ''): string {
+  const out: string[] = [];
+  const at = firstRef(db, r);
+  if (at > 1)
+    out.push(
+      `<Picture 1> shows the ${r.kind} of the target image as it is now. It is partially preserved: everything the description below doesn't change remains exactly as in <Picture 1>.`,
+    );
+  refs.forEach((x, i) => {
+    const tag = `<Picture ${at + i}>`;
+    const kind =
+      x.asset_id && db.select().from(assets).where(eq(assets.id, x.asset_id)).get()?.kind;
+    out.push(`${tag} is a reference picture${x.asset_id ? ` of ${x.name}` : ''}.`);
+    if (how.includes(tag)) return;
+    if (x.keep) out.push(`The target image takes this from ${tag}: ${x.keep.replace(/\.$/, '')}.`);
+    else if (r.kind === 'character' && (!kind || kind === 'character'))
+      out.push(
+        `${tag} is partially preserved: the shape of the eyes, nose, mouth and ears, the eye colour, the skin tone and the hair colour remain, while the age, body and clothes are the ones described below.`,
+      );
+    else
+      out.push(
+        `${tag} is partially preserved: its design, materials and colours remain wherever the description below doesn't say otherwise.`,
+      );
+  });
+  if (how.trim()) out.push(how.trim());
+  if (refs.length)
+    out.push(
+      'The target image is a new picture, not a copy of a reference: its pose, framing and backdrop are the ones described below.',
+    );
+  return out.join(' ');
+}
+
 /**
  * Cuts the front figure out of the picture a redo starts from, when that is a sheet of several.
  * Given the whole sheet, the picture model tends to draw another sheet.
@@ -324,37 +477,16 @@ function editRef(db: Db, r: Row) {
 async function cutFront(db: Db, r: Row) {
   const cur = r.editAssetId && r.editFromCurrent && currentVersion(db, r.editAssetId);
   const share = cur && FRONT_SHARE[cur.v.cover];
-  const store = attachmentStore();
-  if (!cur || !share || !store || cur.v.frontSha256) return;
-  const dir = await mkdtemp(path.join(tmpdir(), 'studio-front-'));
-  try {
-    const to = path.join(dir, 'front.png');
-    await ffmpeg(
-      [
-        '-y',
-        '-i',
-        store.pathOf(cur.v.sha256),
-        '-vf',
-        `crop=iw*${share}:ih:0:0`,
-        '-frames:v',
-        '1',
-        to,
-      ],
-      { timeoutMs: 60_000 },
-    );
-    const { sha256, bytes } = await store.put(createReadStream(to));
-    ensureBlob(db, { sha256, bytes, mime: 'image/png', filename: 'front.png' });
+  if (!cur || !share || cur.v.frontSha256) return;
+  // Without one (ffmpeg can't read the picture), the redo starts from it whole.
+  const front = await frontFigure(db, cur.v.sha256, share);
+  if (front)
     db.update(assetVersions)
-      .set({ frontSha256: sha256 })
+      .set({ frontSha256: front })
       .where(
         and(eq(assetVersions.assetId, cur.v.assetId), eq(assetVersions.version, cur.v.version)),
       )
       .run();
-  } catch {
-    // A picture ffmpeg can't read: the redo starts from it whole.
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
 }
 
 function makeLooks(
@@ -363,17 +495,28 @@ function makeLooks(
   prompt: string,
   note: string,
   description?: string,
+  how?: string,
 ) {
   const r = row(deps.db, id);
   const wf = workflowFor(deps.db, r);
-  const refs = editRef(deps.db, r);
+  const room = refRoom(deps.db, r) ?? 0;
+  if (r.refs.length > room) {
+    throw badRequest({
+      code: 'NO_REF_ROOM',
+      message: `${loadWorkflow(deps.db, wf).name} takes ${room || 'no'} reference picture${room === 1 ? '' : 's'}. Choose the MiniMax H3 Image ${r.kind} workflow in Settings, or remove ${room ? 'some' : 'them'}.`,
+    });
+  }
+  // A workflow with no picture slots makes a redo from the words alone.
+  const slots = loadWorkflow(deps.db, wf).mapping.pictures.length;
+  const pictures = [...editRef(deps.db, r), ...r.refs.map((x) => refFile(deps.db, x))];
+  const words = slots && pictures.length ? `${pictureWords(deps.db, r, r.refs, how)}\n\n` : '';
   const ids = Array.from({ length: OPTIONS }, () =>
     queueImageJob(deps.db, {
       workflowId: wf,
       kind: 'asset_look',
       projectId: r.projectId,
-      prompt,
-      pictures: refs,
+      prompt: words + prompt,
+      pictures,
     }),
   );
   const rounds = [
@@ -984,6 +1127,26 @@ const MakeLooks = z.object({
   description: CharacterDescription.optional().describe(
     'Characters only: the look field by field. The prompt must agree with it.',
   ),
+  references: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe(
+      'Only with reference pictures: what the new picture takes from each and what it changes, naming each by its <Picture N> tag',
+    ),
+});
+const UseReference = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .describe('The library asset’s name, or the file name of a picture attached to this chat'),
+  keep: z
+    .string()
+    .trim()
+    .max(500)
+    .default('')
+    .describe('What to use from it, e.g. "the same person, aged 8"'),
 });
 const SetWords = z.object({ words: z.string().min(1).max(2000) });
 const RemakeView = z.object({ view: z.string(), note: z.string().max(1000) });
@@ -1005,6 +1168,11 @@ const TOOLS: ToolParam[] = [
     input_schema: toolSchema(MakeLooks),
   },
   {
+    name: 'use_reference',
+    description: `Gives the picture model a picture to work from, besides the words: a library asset, or a picture the filmmaker attached here. Use it when the new asset must match something that already exists. Up to ${MAX_BUILD_REFS}. Call it before make_looks, and wait for its answer: it shows you the picture and gives its tag.`,
+    input_schema: toolSchema(UseReference),
+  },
+  {
     name: 'set_words',
     description:
       'Sets the exact words every shot prompt will repeat for this asset. Short, visual, specific. The filmmaker can edit them.',
@@ -1024,13 +1192,74 @@ const TOOLS: ToolParam[] = [
   },
 ];
 
+/** The picture a name stands for: one attached to the chat, else the library's. */
+function findRef(db: Db, r: Row, name: string): Omit<BuildRef, 'keep'> {
+  const want = name.toLowerCase();
+  const file = r.log
+    .flatMap((m) => m.attachments ?? [])
+    .findLast((a) => a.mime.startsWith('image/') && a.name.toLowerCase() === want);
+  if (file) return { sha256: file.sha256, name: file.name, asset_id: null, picture: '' };
+  const inProject = r.projectId && assetNamed(projectAssetList(db, r.projectId), name);
+  const library = listAssets(db, {}).filter((a) => a.latest.mime.startsWith('image/'));
+  const a =
+    library.find((x) => inProject && x.id === inProject.asset_id) ??
+    library.find((x) => x.name.trim().toLowerCase() === want);
+  if (!a) {
+    const names = library.slice(0, 60).map((x) => x.name);
+    throw badRequest({
+      code: 'NO_PICTURE',
+      message: `No attached picture or library asset is called ${name}. The library has: ${names.join(', ') || 'nothing yet'}.`,
+    });
+  }
+  return { sha256: a.latest.sha256, name: a.name, asset_id: a.id, picture: a.latest.cover };
+}
+
+async function useReference(db: Db, id: string, input: unknown): Promise<ToolAnswer> {
+  const i = UseReference.parse(input);
+  const r = row(db, id);
+  const found = findRef(db, r, i.name);
+  const had = r.refs.find((x) => x.sha256 === found.sha256);
+  if (!had && r.refs.length >= MAX_BUILD_REFS)
+    throw badRequest({
+      code: 'REFS_FULL',
+      message: `There are already ${MAX_BUILD_REFS} reference pictures. The filmmaker can remove one.`,
+    });
+  setRefs(
+    db,
+    id,
+    had
+      ? r.refs.map((x) => (x === had ? { ...x, keep: i.keep || x.keep } : x))
+      : [...r.refs, { ...found, keep: i.keep }],
+  );
+  await cutRefs(db, id);
+  const now = row(db, id);
+  const n = now.refs.findIndex((x) => x.sha256 === found.sha256);
+  const ref = now.refs[n]!;
+  update(db, id, { refs: now.refs.with(n, { ...ref, told: true }) });
+  return {
+    text: `Added. ${ref.name} is <Picture ${firstRef(db, now) + n}> for the picture model${ref.told ? '' : ', shown below'}.`,
+    show: ref.told ? [] : [refShown(db, ref)],
+  };
+}
+
 /** Runs one tool call and says what came of it, for the model. */
-function runTool(deps: BuilderDeps, id: string, tool: string, input: unknown): string {
+function runTool(
+  deps: BuilderDeps,
+  id: string,
+  tool: string,
+  input: unknown,
+): ToolAnswer | Promise<ToolAnswer> {
   const { db } = deps;
+  if (tool === 'use_reference') return useReference(db, id, input);
   if (tool === 'make_looks') {
     const i = MakeLooks.parse(input);
+    // The prompt is also used for the views, where <Picture 1> is the accepted look.
+    if (/<Picture \d+>/.test(i.prompt))
+      throw new Error(
+        'Keep the <Picture N> tags out of "prompt": describe the whole look there in words, and put what to take from each reference in "references".',
+      );
     const desc = i.description ? describeCharacter(i.description) : '';
-    const n = makeLooks(deps, id, i.prompt, i.note, desc || undefined);
+    const n = makeLooks(deps, id, i.prompt, i.note, desc || undefined, i.references);
     const cur = row(db, id);
     update(db, id, { log: [...cur.log, { you: false, text: '', round: n - 1 }] });
     return `Round ${n}: ${OPTIONS} options are being made. The filmmaker sees them when they're done.`;
@@ -1071,6 +1300,8 @@ export async function builderMessage(
   busy.add(id);
   try {
     await cutFront(db, r0);
+    await cutRefs(db, id);
+    const refs = row(db, id).refs;
     const kind = r0.kind as BuildKind;
     const views = buildDto(db, r0).views.map(
       (v) => `${v.name} ${v.accepted ? 'accepted' : v.status === 'held' ? 'on hold' : v.status}`,
@@ -1080,10 +1311,15 @@ export async function builderMessage(
       : r0.rounds.length
         ? `\n[${r0.rounds.length} rounds of options made so far${views.length ? `. Views on hold until a look is accepted: ${views.map((v) => v.replace(/ on hold$/, '')).join(', ')}` : ''}]`
         : '';
-    const messages = withUserMessage(r0.messages as MessageParam[], text + state, attachments);
+    const messages = withUserMessage(
+      r0.messages as MessageParam[],
+      text + state + (r0.look ? '' : refsState(db, row(db, id))),
+      [...attachments, ...refs.filter((x) => !x.told).map((x) => refShown(db, x))],
+    );
     const shown = attachments.map((a) => ({ ...a, url: `/api/files/${a.sha256}` }));
     update(db, id, {
       messages,
+      refs: refs.map((x) => ({ ...x, told: true })),
       log: [...r0.log, { you: true, text, ...(shown.length && { attachments: shown }) }],
     });
 

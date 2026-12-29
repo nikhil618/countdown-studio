@@ -94,6 +94,7 @@ import {
   Shot,
   StoryAnalysis,
   type BuildKind,
+  type BuildRef,
   type ChatEvent,
   type PatchShotBody,
   type SetSceneCardBody,
@@ -526,7 +527,13 @@ export const api = {
   }) => call('POST', '/api/asset-builds', AssetBuild, body),
   patchBuild: (
     id: string,
-    body: { kind?: BuildKind; name?: string; exact_words?: string; hold_views?: boolean },
+    body: {
+      kind?: BuildKind;
+      name?: string;
+      exact_words?: string;
+      hold_views?: boolean;
+      refs?: BuildRef[];
+    },
   ) => call('PATCH', `/api/asset-builds/${id}`, AssetBuild, body),
   addView: (id: string, body: { name: string; ask?: string; note?: string }) =>
     call('POST', `/api/asset-builds/${id}/views`, AssetBuild, body),

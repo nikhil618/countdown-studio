@@ -19,7 +19,7 @@ export const toolSchema = (s: z.ZodType) => {
 export function withUserMessage(
   messages: MessageParam[],
   text: string,
-  attachments: Attachment[],
+  attachments: (Attachment & { small?: boolean })[],
 ): MessageParam[] {
   // Attachment blocks become real pictures, PDFs or text right before the call.
   const add = [{ type: 'text', text }, ...attachments.map(attachmentBlock)] as unknown as Block[];
@@ -28,6 +28,9 @@ export function withUserMessage(
     ? messages.with(-1, { ...last, content: [...(last.content as Block[]), ...add] })
     : [...messages, { role: 'user', content: add }];
 }
+
+/** What a tool says back, with any pictures the model should see. */
+export type ToolAnswer = string | { text: string; show: (Attachment & { small?: boolean })[] };
 
 /** Calls the model until it stops using tools. A tool that throws is told to the model. */
 export async function toolChat(
@@ -39,7 +42,7 @@ export async function toolChat(
     maxSteps: number;
     /** After each answer and each round of tools; `reply` is what to show, if anything. */
     save: (messages: MessageParam[], reply?: string) => void;
-    run: (tool: string, input: unknown) => string | Promise<string>;
+    run: (tool: string, input: unknown) => ToolAnswer | Promise<ToolAnswer>;
   },
 ): Promise<void> {
   const messages = [...o.messages];
@@ -67,12 +70,16 @@ export async function toolChat(
     if (msg.stop_reason !== 'tool_use') return;
 
     const results: Block[] = [];
+    const show: Block[] = [];
     for (const b of content) {
       if (b.type !== 'tool_use') continue;
       let out: string;
       let isError = false;
       try {
-        out = await o.run(b.name, b.input);
+        const answer = await o.run(b.name, b.input);
+        out = typeof answer === 'string' ? answer : answer.text;
+        if (typeof answer !== 'string')
+          show.push(...(answer.show.map(attachmentBlock) as unknown as Block[]));
       } catch (e) {
         isError = true;
         out =
@@ -89,7 +96,7 @@ export async function toolChat(
         ...(isError && { is_error: true }),
       });
     }
-    messages.push({ role: 'user', content: results });
+    messages.push({ role: 'user', content: [...results, ...show] });
     o.save(messages);
   }
 }

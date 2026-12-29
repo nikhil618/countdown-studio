@@ -520,4 +520,6 @@ export const MIGRATIONS: string[] = [
     WHERE purpose = 'shot_video' AND live = 1 AND graph LIKE '%Combat%.safetensors%'
     ORDER BY created_at DESC LIMIT 1;
   `,
+  // Reference pictures of an asset build.
+  `ALTER TABLE asset_builds ADD COLUMN refs TEXT NOT NULL DEFAULT '[]';`,
 ];

@@ -17,6 +17,7 @@ import { Markdown } from '../components/Markdown';
 import { Thinking } from '../components/Thinking';
 import { BuildChat, type QueueRow } from '../components/BuildChat';
 import { SentAttachments } from '../components/Attachments';
+import { RefPictures } from '../components/RefPictures';
 import { UseFromLibrary } from '../components/UseFromLibrary';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 import { Pic } from '../components/Pic';
@@ -37,7 +38,11 @@ const RING = 'shadow-[0_0_0_2px_#161826,0_0_0_4px_#b5abfc]';
 
 /** A build nothing has been said or made in yet: a blank page to reuse instead of piling up. */
 const blankBuild = (x: AssetBuild) =>
-  !x.saved_asset_id && !x.edit_asset_id && !x.rounds.length && !x.chat.some((m) => m.you);
+  !x.saved_asset_id &&
+  !x.edit_asset_id &&
+  !x.rounds.length &&
+  !x.refs.length &&
+  !x.chat.some((m) => m.you);
 
 /**
  * Which build to show when the address names none: the unfinished build of the asked-for name,
@@ -759,6 +764,7 @@ function Builder({
         <p aria-live="polite" className="m-0 text-[#cfd3e5]">
           {step}
         </p>
+        {!b.look && !saved && <RefPictures b={b} set={set} about={initialDraft} />}
         {!b.rounds.length && (
           <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center gap-4 rounded-lg bg-[#1b1d2c] p-8">
             <p className="m-0 max-w-[420px] text-center text-[17px] text-[#cfd3e5]">

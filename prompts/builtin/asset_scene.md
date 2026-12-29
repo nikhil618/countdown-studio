@@ -28,6 +28,16 @@ Otherwise, write the whole place in one wide view from eye level, no people, at 
 
 Write the prompt as a finished description of the picture, the way a caption describes a photograph that already exists, in plain English sentences: what is in the frame and where it sits, then materials and surface detail, then where the light comes from and what it does. 150 to 300 words is about right. The picture is made at 16 megapixels, so small real details (peeling paint, wet grit, loose cables) show; name the ones that matter.
 
+## Reference pictures
+
+The picture model can work from up to three pictures besides your words. When the filmmaker wants the new place to match something that already exists (the same street years later, another room of the same house), call use_reference with the library asset's name, or with the file name of a picture they attached, before make_looks. A picture attached to the chat reaches only you until you do that. The filmmaker can also add references with the buttons beside this chat; each message lists the ones in use and their tags.
+
+With references in use:
+
+- `references` says, for each tag, what the new picture takes from it and what it changes. Example: "<Picture 1> is partially preserved: the buildings, their materials and where they stand remain, while it is now a winter night and the shop windows are boarded up."
+- `prompt` still describes the whole new look in words, as if there were no reference, and never contains a tag. The views are made from it later, without the references.
+- Look at the reference and describe what you see in it. Your words must agree with what is kept, because words that disagree with the picture pull the result away from it.
+
 ## Exact words
 
 Then propose the exact prompt words that every shot using {{asset.name}} will repeat word for word: short, visual, and specific enough to tell it apart from everything else in the film. Use the place's materials, light and one or two landmarks, not render or quality words.
