@@ -338,9 +338,13 @@ export type BuildKind = z.infer<typeof BuildKind>;
  * `ask` says, camera first, how this view differs from the accepted picture: an edit model
  * copies its reference picture unless told plainly where the camera goes. `angle` is the same
  * camera in the words the Qwen-Image-Edit 2511 Multiple-Angles LoRA was trained on, used
- * only when the views workflow loads that LoRA.
+ * only when the views workflow loads that LoRA. `written`: this side of the place is not in the
+ * accepted picture, so the chat model first writes what it shows; `ask` is used if it can't.
  */
-export const BUILD_VIEWS: Record<BuildKind, { name: string; ask: string; angle?: string }[]> = {
+export const BUILD_VIEWS: Record<
+  BuildKind,
+  { name: string; ask: string; angle?: string; written?: boolean }[]
+> = {
   character: [
     { name: 'Front', ask: 'full body, seen from the front' },
     { name: 'Side', ask: 'full body, seen from the side' },
@@ -371,13 +375,15 @@ export const BUILD_VIEWS: Record<BuildKind, { name: string; ask: string; angle?:
   scene: [
     {
       name: 'Reverse angle',
-      ask: 'rotate the camera 180 degrees and look back the other way, showing the opposite side of the place that the reference picture does not show',
+      ask: 'the camera now stands at the far end of the place and looks back toward the spot the reference picture was taken from, so what was on its left is on the right, what was far away is close, and the side of the place it did not show is the background',
       angle: 'back view eye-level shot wide shot',
+      written: true,
     },
     {
       name: 'From the left',
-      ask: 'rotate the camera 90 degrees to the left and look across the place from its left side',
+      ask: 'the camera now stands at the left side of the place and looks straight across it to the right-hand side, so what was on the left is behind the camera and the right-hand side is the background',
       angle: 'left side view eye-level shot wide shot',
+      written: true,
     },
     {
       name: 'From above',

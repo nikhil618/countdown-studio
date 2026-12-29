@@ -30,6 +30,7 @@ import { shotRenderRoutes } from './routes/shotrender.js';
 import { Stills } from './render/stills.js';
 import { llmRoutes } from './routes/llm.js';
 import { defaultClientFactory, type ClientFactory } from './llm/settings.js';
+import { releaseViews } from './llm/builder.js';
 import { setBuiltinPromptsDir } from './store/prompts.js';
 import { Dispatcher, type DispatcherOptions } from './render/dispatcher.js';
 import { ClipChecker } from './render/clipchecker.js';
@@ -74,6 +75,7 @@ export async function buildApp(
   const warm = (shas?: string[]) =>
     void previews.warm(picturesOf(db, shas).map((b) => ({ ...b, file: blobs.pathOf(b.sha256) })));
   const dispatcher = new Dispatcher(db, blobs, app.log, { onOutputs: warm, ...deps.dispatcher });
+  releaseViews(db);
   if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => dispatcher.start());
   // Pictures from before there were small copies get theirs while the studio runs.
   if (deps.dispatcher?.autostart !== false) app.addHook('onReady', async () => warm());

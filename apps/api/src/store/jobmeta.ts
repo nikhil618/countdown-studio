@@ -2,6 +2,7 @@ import { and, eq, inArray, notInArray, type SQL } from 'drizzle-orm';
 import type { JobType } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { assetBuilds, batches, jobs, pods, shots, workflows } from '../db/schema.js';
+import { VIEW_WORDS_PENDING } from './pictures.js';
 import { shotCodes } from './codes.js';
 import { nodesMissing, podFitsJob, podFitsWorkflow, podsWithRoom } from './pods.js';
 
@@ -122,6 +123,11 @@ export function waitingReasons(
   if (onHold.length) {
     const known = refs ?? buildRefs(db);
     for (const r of onHold) {
+      if (r.prompt) {
+        // A view of an approved place, on hold only while its words are written.
+        out.set(r.id, VIEW_WORDS_PENDING);
+        continue;
+      }
       const name = known.get(r.id)?.name.trim();
       out.set(
         r.id,

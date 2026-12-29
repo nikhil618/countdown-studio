@@ -542,11 +542,15 @@ Characters come with two built-in workflows, set as defaults when the studio sta
   four separate views instead.
 
 Scenes and props get their four views from the accepted look with MiniMax H3 Image. The Qwen
-versions of these workflows are still there to choose in Settings. Each
-view's prompt starts with where the camera goes (turn 180 degrees for the reverse angle, 90
-degrees to the left, up high looking down, in close on a detail) and doesn't repeat the look's
-own description, because an edit model that is told "the same picture, unchanged" hands back
-the same picture. Remake a view with a note if the camera still didn't move.
+versions of these workflows are still there to choose in Settings. Each view's prompt starts with
+where the camera goes and doesn't repeat the look's own description, because an edit model that is
+told "the same picture, unchanged" hands back the same picture.
+
+A scene's **Reverse angle** and **From the left** show sides of the place that aren't in the
+accepted picture. When you approve a look, or remake one of these views, the chat model first looks
+at the picture and writes what stands where from the new camera position. The view is on hold until
+that is done, then goes to a pod. If the model can't answer, the view is made with general words
+instead. Remake a view with a note if the camera still didn't move.
 
 For a creature, the character prompt tells the Director to lead with the style and the
 features no real animal has together, and never to rely on an animal name, because the picture

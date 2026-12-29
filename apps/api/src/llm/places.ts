@@ -17,11 +17,23 @@ export const setRetryWaits = (ms: number[]) => (retryWaits = ms);
 /** The model stayed busy, so the pictures were never compared and nothing was saved. */
 export class PlacesBusy extends Error {}
 
-const isBusy = (e: unknown) =>
+export const isBusy = (e: unknown) =>
   [429, 500, 502, 503, 504, 529].includes((e as { status?: number })?.status ?? 0) ||
   ['APIConnectionError', 'APIConnectionTimeoutError'].includes((e as Error)?.name) ||
   // OpenRouter can report a busy provider in the middle of a stream, with no status.
   /overloaded|rate.?limit/i.test((e as Error)?.message ?? '');
+
+/** Runs a model call, and again after a wait while the model is busy. */
+export async function retryBusy<T>(ask: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let n = 0; ; n++) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (signal?.aborted || !isBusy(e) || n >= retryWaits.length) throw e;
+      await sleep(retryWaits[n], undefined, { signal });
+    }
+  }
+}
 
 const Verdicts = z.object({
   view: z.string(),
@@ -89,16 +101,9 @@ export async function planShot(
   let places: ShotStaging['places'] = null;
   let camera_sees = plan.camera_sees;
   try {
-    let msg: Awaited<ReturnType<typeof ask>> | undefined;
-    for (let n = 0; !msg; n++) {
-      try {
-        msg = await ask();
-      } catch (e) {
-        if (signal?.aborted || !isBusy(e)) throw e;
-        if (n >= retryWaits.length) throw new PlacesBusy();
-        await sleep(retryWaits[n], undefined, { signal });
-      }
-    }
+    const msg = await retryBusy(ask, signal).catch((e: unknown) => {
+      throw !signal?.aborted && isBusy(e) ? new PlacesBusy() : e;
+    });
     const answer = Verdicts.parse(JSON.parse(textOf(msg)));
     if (answer.view.trim()) camera_sees = answer.view.trim();
     places = all.flatMap((p, i) => {

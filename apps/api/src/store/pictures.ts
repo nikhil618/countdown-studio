@@ -17,6 +17,9 @@ export const panelFile = (out: { sha256: string; mime: string }, number: number)
   mime: out.mime,
 });
 
+/** Why a view of an approved place is still on hold. */
+export const VIEW_WORDS_PENDING = 'The studio is working out what this side of the place shows.';
+
 /** A picture job as shown while it waits, is made, or is done. */
 export function jobPicture(
   rows: Map<string, JobRow>,
@@ -51,7 +54,10 @@ export function jobPicture(
     error: status === 'failed' ? (j.error ?? 'No picture came back.') : null,
     waiting_for:
       status === 'held'
-        ? 'Made once you approve a look.'
+        ? // With its words already in, the look is approved: only better words are on the way.
+          j.prompt
+          ? VIEW_WORDS_PENDING
+          : 'Made once you approve a look.'
         : status === 'waiting'
           ? (reasons.get(j.id) ?? j.error ?? 'Waiting for a pod.')
           : null,
