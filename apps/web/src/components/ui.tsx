@@ -79,26 +79,70 @@ export function MusicIcon() {
   );
 }
 
-/** Shots as frames sized by duration: filled when rendered, outlined while planned. */
-export function Filmstrip({
-  shots,
-  height = 'h-10',
-}: {
-  shots: { id: string; code: string; title: string; duration_s: number; status: string }[];
-  height?: string;
-}) {
+type StripShot = {
+  id: string;
+  code: string;
+  title: string;
+  part: string;
+  duration_s: number;
+  status: string;
+};
+
+/** Shots in a row that belong to the same part, together. */
+export function byPart<S extends { part: string }>(shots: S[]) {
+  const out: { name: string; shots: S[] }[] = [];
+  for (const s of shots) {
+    const last = out.at(-1);
+    if (last && last.name === s.part) last.shots.push(s);
+    else out.push({ name: s.part, shots: [s] });
+  }
+  return out;
+}
+
+/** The most blocks that still read as blocks, and fit, in a project card. */
+const MAX_FRAMES = 40;
+/** With more shots than that, the strip shows parts instead of single shots. */
+export const stripShowsParts = (shots: unknown[]) => shots.length > MAX_FRAMES;
+
+/**
+ * Shots as frames sized by duration: filled when rendered, outlined while planned. A long film
+ * gets one block for each part instead, filled as far as its shots are rendered.
+ */
+export function Filmstrip({ shots, height = 'h-10' }: { shots: StripShot[]; height?: string }) {
   if (shots.length === 0)
     return <div className={`${height} rounded-md border border-dashed border-line`} />;
+  const parts = stripShowsParts(shots) ? byPart(shots) : null;
+  // Too many parts as well: the whole film as one block.
+  const blocks = parts && (parts.length > MAX_FRAMES ? [{ name: 'Whole film', shots }] : parts);
+  const seconds = (list: StripShot[]) => list.reduce((a, s) => a + s.duration_s, 0);
   return (
     <div className={`flex ${height} gap-1`}>
-      {shots.map((s) => (
-        <span
-          key={s.id}
-          title={`${s.code}, ${s.title}`}
-          style={{ flex: `${s.duration_s} 1 0` }}
-          className={`rounded-sm ${s.status === 'succeeded' ? 'bg-accent/70' : 'border border-muted/50'}`}
-        />
-      ))}
+      {blocks
+        ? blocks.map((b, i) => {
+            const done = b.shots.filter((s) => s.status === 'succeeded');
+            const n = b.shots.length;
+            return (
+              <span
+                key={i}
+                title={`${b.name || 'No part'}: ${n} shot${n === 1 ? '' : 's'}, ${done.length} rendered`}
+                style={{ flex: `${seconds(b.shots)} 1 0` }}
+                className="min-w-0 overflow-hidden rounded-sm border border-muted/50"
+              >
+                <span
+                  className="block h-full bg-accent/70"
+                  style={{ width: `${(seconds(done) / seconds(b.shots)) * 100}%` }}
+                />
+              </span>
+            );
+          })
+        : shots.map((s) => (
+            <span
+              key={s.id}
+              title={`${s.code}, ${s.title}`}
+              style={{ flex: `${s.duration_s} 1 0` }}
+              className={`rounded-sm ${s.status === 'succeeded' ? 'bg-accent/70' : 'border border-muted/50'}`}
+            />
+          ))}
     </div>
   );
 }

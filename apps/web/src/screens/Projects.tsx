@@ -4,7 +4,14 @@ import { Link } from '@tanstack/react-router';
 import type { Project } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
-import { ErrorText, Filmstrip, btnLink, btnPrimary, btnQuiet } from '../components/ui';
+import {
+  ErrorText,
+  Filmstrip,
+  btnLink,
+  btnPrimary,
+  btnQuiet,
+  stripShowsParts,
+} from '../components/ui';
 import { DeleteProjectDialog, EditProjectDialog } from '../components/ProjectDialogs';
 import { Spinner } from '../components/Spinner';
 
@@ -30,6 +37,8 @@ export function ProjectsScreen() {
   const now = currentId ? detailOf(currentId) : undefined;
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
   const close = () => setDialog(null);
+  // The first project is shown when none is open yet, so going on with it has to open it.
+  const open = () => now && setProject(now.project.id);
   const archive = useArchive();
 
   return (
@@ -49,10 +58,10 @@ export function ProjectsScreen() {
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
-              <Link to="/direct" className={btnPrimary}>
+              <Link to="/direct" className={btnPrimary} onClick={open}>
                 Keep directing
               </Link>
-              <Link to="/render" className={btnQuiet}>
+              <Link to="/render" className={btnQuiet} onClick={open}>
                 See the batch
               </Link>
               <button type="button" className={btnQuiet} onClick={() => setDialog('edit')}>
@@ -78,7 +87,9 @@ export function ProjectsScreen() {
           {archive.variables?.id === now.project.id && <ErrorText error={archive.error} />}
           <Filmstrip shots={now.shots} height="h-16" />
           <p className="m-0 text-[13px] text-muted">
-            Outlined frames are planned, filled ones are rendered.
+            {stripShowsParts(now.shots)
+              ? 'Each block is a part of the film. It fills up as its shots are rendered.'
+              : 'Outlined frames are planned, filled ones are rendered.'}
           </p>
           {dialog === 'edit' && <EditProjectDialog project={now.project} onClose={close} />}
           {dialog === 'delete' && <DeleteProjectDialog project={now.project} onClose={close} />}

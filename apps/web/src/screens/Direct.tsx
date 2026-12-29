@@ -55,7 +55,15 @@ import {
   dropProps,
   useAttachments,
 } from '../components/Attachments';
-import { Chip, ErrorText, VoiceIcon, btnLink, btnPrimary, btnQuiet } from '../components/ui';
+import {
+  Chip,
+  ErrorText,
+  VoiceIcon,
+  btnLink,
+  btnPrimary,
+  btnQuiet,
+  byPart,
+} from '../components/ui';
 import { Pic } from '../components/Pic';
 import { PageSpinner } from '../components/Spinner';
 import { Thinking } from '../components/Thinking';
@@ -1754,15 +1762,18 @@ function Strip({
   current?: string;
   onPick: (id: string) => void;
 }) {
-  const parts = useMemo(() => {
-    const out: { name: string; shots: Shot[] }[] = [];
-    for (const s of detail.shots) {
-      const last = out.at(-1);
-      if (last && last.name === s.part) last.shots.push(s);
-      else out.push({ name: s.part, shots: [s] });
-    }
-    return out;
-  }, [detail.shots]);
+  const parts = useMemo(() => byPart(detail.shots), [detail.shots]);
+  // In a long film the open shot can be far off the side: bring it into view when it changes.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = row.current;
+    const on = el?.querySelector('[aria-pressed="true"]');
+    if (!el || !on) return;
+    const box = el.getBoundingClientRect();
+    const frame = on.getBoundingClientRect();
+    if (frame.left < box.left || frame.right > box.right)
+      el.scrollLeft += frame.left - box.left - (box.width - frame.width) / 2;
+  }, [current]);
   const rendered = detail.shots.filter((s) => s.status === 'succeeded').length;
   const total = detail.shots.reduce((a, s) => a + s.duration_s, 0);
   const qc = useQueryClient();
@@ -1804,7 +1815,7 @@ function Strip({
           </button>
         </div>
       </div>
-      <div className="flex gap-4.5 overflow-x-auto px-6 pt-1 pb-2.5">
+      <div ref={row} className="flex gap-4.5 overflow-x-auto px-6 pt-1 pb-2.5">
         {parts.map((p, n) => (
           <div key={n} className="flex flex-none flex-col gap-1.5">
             <span className="text-[13px] whitespace-nowrap text-muted">{p.name || 'No part'}</span>
