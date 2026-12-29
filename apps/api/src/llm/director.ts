@@ -18,6 +18,7 @@ import { getShot } from '../store/shots.js';
 import { callModel, describeLlmError, textOf, type BetaMessage } from './call.js';
 import { listProposals, takeDecisions } from './proposals.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
+import { standing } from './standing.js';
 import { runTool, toolParams } from './tools.js';
 
 type Block = Anthropic.Beta.Messages.BetaContentBlockParam;
@@ -94,6 +95,8 @@ export function buildMessages(all: Row[]): MessageParam[] {
   const out: MessageParam[] = [];
   let prefix: Block[] = [];
   let pending: string[] = [];
+  const live = all.filter((x) => !x.archived);
+  const start = live.findLastIndex((x) => x.role === 'system');
   const resultsFor = (ids: string[]): Block[] =>
     ids.map((id) => ({
       type: 'tool_result',
@@ -101,14 +104,16 @@ export function buildMessages(all: Row[]): MessageParam[] {
       is_error: true,
       content: 'Not run: the turn stopped.',
     }));
-  for (const r of all.filter((x) => !x.archived)) {
-    const content = r.content as Block[];
-    if (r.role === 'note' || r.role === 'steps' || r.role === 'fresh') continue;
+  for (const [i, r] of live.entries()) {
+    if (['note', 'steps', 'fresh', 'system'].includes(r.role)) continue;
+    // Newer instructions already hold what an update before them said.
+    if (r.role === 'update' && i < start) continue;
+    const content = (r.content as Block[]).filter((b) => (b.type as string) !== 'vars');
     if (r.role === 'summary') {
       prefix.push(...content);
       continue;
     }
-    if (r.role === 'user') {
+    if (r.role === 'user' || r.role === 'update') {
       const answered = new Set(
         content
           .filter((b) => b.type === 'tool_result')
@@ -193,8 +198,17 @@ async function runTurn(
   const settings = getLlmSettings(db);
   const { chat } = run;
   const where = { projectId, chat, turnId: run.turnId };
+  const purpose = chat ? 'director_shot' : 'director';
+  /** The chat's instructions. What changed in the film since the last call is saved in the chat. */
+  const instructions = () => {
+    const s = standing(db, purpose, { projectId, shotId }, rows(db, projectId, chat));
+    if (s.add) save(db, { ...where, ...s.add, shotId });
+    return s;
+  };
   const turnIds = new Set(rows(db, projectId, chat).map((r) => r.turnId));
   const decisions = takeDecisions(db, projectId, turnIds);
+  // Before what the filmmaker says, so their words stay last.
+  instructions();
   const shotLine = shotId && !chat ? `[On screen: ${getShot(db, shotId).code}]\n` : '';
   save(db, {
     ...where,
@@ -216,7 +230,6 @@ async function runTurn(
     turnId: run.turnId,
     signal: run.abort.signal,
   };
-  const purpose = chat ? 'director_shot' : 'director';
   let steps = 0;
   const asked: AssetNeed[] = [];
   const added = new Set<string>();
@@ -224,7 +237,7 @@ async function runTurn(
   let note: string | null = null;
   try {
     for (;;) {
-      const sys = systemPrompt(db, purpose, { projectId, shotId });
+      const sys = instructions();
       const out = steps >= settings.max_steps;
       let msg: BetaMessage;
       try {
@@ -409,7 +422,7 @@ export function chatHistory(db: Db, projectId: string, chat: ChatId): ChatHistor
   const props = listProposals(db, projectId);
   const turns = new Map<string, ChatTurn>();
   const labels = new Map<string, ChatStep>();
-  const shown = (r: Row) => !['summary', 'steps', 'fresh'].includes(r.role);
+  const shown = (r: Row) => !['summary', 'steps', 'fresh', 'system', 'update'].includes(r.role);
   let lastSummary = -1;
   let freshAfter: string | null = null;
   let freshAt: string | null = null;
@@ -501,6 +514,8 @@ export async function compactChat(deps: DirectorDeps, projectId: string, chat: C
   const live = rows(db, projectId, chat).filter((r) => !r.archived);
   if (!live.length) return { compacted: 0 };
   const transcript = live
+    // The chat starts over with new instructions, which hold the film as it is then.
+    .filter((r) => r.role !== 'system' && r.role !== 'update')
     .map((r) => {
       const blocks = r.content as Block[];
       const parts = blocks.flatMap((b) => {

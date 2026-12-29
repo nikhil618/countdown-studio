@@ -100,7 +100,9 @@ describe('places', () => {
     expect(all[4]).toContain('Sewer Tunnel does not fit. It looks along the tunnel.');
     expect(s.db.$client.prepare('SELECT count(*) n FROM proposals').get()).toEqual({ n: 0 });
     // The Director now knows what the picture shows.
-    expect(String(s.fake.requests.at(-1)!.system)).toContain(`[the picture shows: ${SHOWS}]`);
+    expect(JSON.stringify(s.fake.requests.at(-1)!.messages)).toContain(
+      `[the picture shows: ${SHOWS}]`,
+    );
   });
 
   it('allows a place that fits, and looks at each picture once', async () => {

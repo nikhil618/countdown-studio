@@ -68,7 +68,7 @@ describe('library assets under a project’s own name', () => {
 
     // The Director hears both names, can't ask for it again, and can use either.
     expect(await say()).toMatchObject({ ok: false });
-    expect(JSON.stringify(fake.requests.at(-1)!.system)).toContain(
+    expect(JSON.stringify(fake.requests.at(-1))).toContain(
       'Hunter creature (character, also called The creature)',
     );
     ask = {

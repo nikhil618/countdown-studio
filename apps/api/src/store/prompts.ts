@@ -333,6 +333,11 @@ export function unknownVariables(purpose: PromptPurpose, text: string): string[]
   ];
 }
 
+/** The known variables a template uses, each once. */
+export const usedVariables = (text: string): string[] => [
+  ...new Set([...text.matchAll(TAGS)].map((m) => m[1]!).filter((v) => v in VARIABLES)),
+];
+
 export function savePrompt(
   db: Db,
   purpose: PromptPurpose,
