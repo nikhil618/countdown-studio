@@ -10,6 +10,8 @@
  * sections (output, look, characters, props, timeline, negative).
  */
 
+import { VIEW_SECONDS, clipViews, type ShotStyle } from './clips.js';
+
 /** The sections of a shot prompt, in the order they are sent. The header is H3's field name. */
 export const H3_SECTIONS = [
   { key: 'subjects', header: 'subject_definitions', by: 'studio' },
@@ -148,6 +150,8 @@ export type GuideShot = {
   held?: { start_s: number; end_s: number };
   /** It has a shot card, so its prompt is short: the card settled what the shot needs. */
   carded?: boolean;
+  /** Left out for one take. The others have timed cuts inside the clip. */
+  style?: ShotStyle;
 };
 
 const KIND_WORD: Record<string, string> = {
@@ -459,6 +463,10 @@ export const REWRITE_CODES = new Set([
   'HELD_TIME',
   'LONG_LINES',
   'SIDES_MISSING',
+  'CUTS_MISSING',
+  'CUT_TIMES',
+  'CUT_PACE',
+  'PROMPT_TOO_LONG',
 ]);
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -785,7 +793,7 @@ export function checkPrompt(
       code: 'LONG_SINGLE',
       message: `A single-character shot of ${shot.duration_s} seconds. Keep these under 10 seconds.`,
     });
-  if (characters >= 2 && CUTS.test(full))
+  if (characters >= 2 && !hasCuts(shot) && CUTS.test(full))
     warnings.push({
       code: 'MULTI_CUT',
       message:
@@ -829,6 +837,43 @@ export function voiceWarning(
   return undefined;
 }
 
+const hasCuts = (shot: GuideShot) => !!shot.style && shot.style !== 'take';
+
+/** A clip with cuts: every view after the first opens with its time, in order and at a fair pace. */
+function cutChecks(description: string, shot: GuideShot, warnings: GuideIssue[]) {
+  const views = clipViews(description);
+  const add = (code: string, message: string) =>
+    warnings.push({ code, section: 'description', message });
+  if (views.length < 2)
+    return add(
+      'CUTS_MISSING',
+      'This clip should have timed cuts inside, but its prompt has a single view. Write the prompt again, or set the shot to one take.',
+    );
+  const { start_s: from, end_s: tail } = shot.held ?? { start_s: 0, end_s: 0 };
+  const length = shot.duration_s + from + tail;
+  const starts = views.map((v, i) => (i ? v.at : 0));
+  const inOrder = starts.every(
+    (at, i) =>
+      views[i]!.number === i + 1 &&
+      at !== null &&
+      (!i || (at > (starts[i - 1] ?? 0) && at >= from && at < length - tail)),
+  );
+  if (!inOrder)
+    return add(
+      'CUT_TIMES',
+      `Each view after [Shot 1] opens with its own time, in order and inside the clip, which runs ${tenths(length)} seconds. Write them like "[Shot 2] At 00:01.300, the camera cuts to a close-up".`,
+    );
+  const times = [...(starts as number[]), length];
+  const each = times.slice(1).map((t, i) => t - times[i]!);
+  const { min, max } = VIEW_SECONDS[shot.style === 'action' ? 'action' : 'cuts'];
+  const off = each.findIndex((s) => s < min - 0.01 || s > max + 0.01);
+  if (off >= 0)
+    add(
+      'CUT_PACE',
+      `[Shot ${off + 1}] lasts ${tenths(each[off]!)} seconds. ${shot.style === 'action' ? 'In an action clip each view lasts about 1.2 seconds' : 'In a clip like this each view lasts about 2 to 4 seconds'}, so ${each[off]! < min ? 'give it more time or leave it out' : 'cut sooner or add a view'}.`,
+    );
+}
+
 /** The official layout's own rules: fields, retention markers, music and camera words. */
 function r2vChecks(sections: Record<string, string>, shot: GuideShot, warnings: GuideIssue[]) {
   const description = sections.description ?? '';
@@ -842,12 +887,13 @@ function r2vChecks(sections: Record<string, string>, shot: GuideShot, warnings: 
           'detailed_description opens with one or two sentences on the style, then [Shot 1]. Write it that way.',
       });
     const more = /\[Shot (?:[2-9]|\d{2,})\]/i.exec(description);
-    if (more)
+    if (hasCuts(shot)) cutChecks(description, shot, warnings);
+    else if (more)
       warnings.push({
         code: 'MULTI_SHOT',
         section: 'description',
         excerpt: more[0],
-        message: `${more[0]} starts a second shot, and H3 cuts there. Each studio shot is one continuous take: keep everything in [Shot 1] and move the camera instead.`,
+        message: `${more[0]} starts a second shot, and H3 cuts there. This shot is one continuous take: keep everything in [Shot 1] and move the camera instead, or set the shot to cuts inside.`,
       });
     if (!CAMERA_MOVES.test(description))
       warnings.push({
@@ -866,14 +912,16 @@ function r2vChecks(sections: Record<string, string>, shot: GuideShot, warnings: 
           'Two or more people, and nothing says who is on which side, so H3 can swap them. Say who is on the left half of the frame, who is on the right half and which way each one faces, and that the camera stays on the same side of them.',
       });
     const words = description.split(/\s+/).filter(Boolean).length;
-    const [least, most] = shot.carded ? [90, 650] : [200, 650];
+    const [least, most] = shot.carded || hasCuts(shot) ? [90, 650] : [200, 650];
     if (words < least || words > most)
       warnings.push({
         code: 'DESCRIPTION_LENGTH',
         section: 'description',
-        message: shot.carded
-          ? `detailed_description is ${words} words. A shot with a card reads best at about 120 to 220: the framing, the light, then each action once.`
-          : `detailed_description is ${words} words. H3's guide asks for about 350 to 500: the composition, each subject's look and place in the frame, the light, the action, the camera and the sound.`,
+        message: hasCuts(shot)
+          ? `detailed_description is ${words} words. A clip with cuts reads best at about 50 to 80 words for each view, up to 650 in all.`
+          : shot.carded
+            ? `detailed_description is ${words} words. A shot with a card reads best at about 120 to 220: the framing, the light, then each action once.`
+            : `detailed_description is ${words} words. H3's guide asks for about 350 to 500: the composition, each subject's look and place in the frame, the light, the action, the camera and the sound.`,
       });
   }
 

@@ -1,4 +1,4 @@
-import { WorkflowMapping, type WorkflowKind } from '@studio/shared';
+import { WorkflowMapping, isShotPurpose, type WorkflowKind } from '@studio/shared';
 import { type ComfyGraph, type Analysis, isLink } from './graph.js';
 
 /** Where each studio input goes in a workflow. Every list may target several nodes. */
@@ -190,7 +190,7 @@ export function runInputsFor(
     pictures: files.pictures,
     audios: files.audios,
     blank: files.blank,
-    batch: purpose === 'shot_video' ? undefined : 1,
+    batch: isShotPurpose(purpose) ? undefined : 1,
     ...(j.inputs.only && { only: j.inputs.only }),
   };
 }

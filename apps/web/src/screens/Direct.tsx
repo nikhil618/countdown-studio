@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import {
   FILM_FPS,
+  STYLE_LABEL,
+  ShotStyle,
   assetNamed,
   joinPromptSections,
   modelLabel,
@@ -849,10 +851,39 @@ function NeedsCard({
   );
 }
 
+/** One take, or a clip with cuts inside. Action also picks the action workflow. */
+function StylePicker({ shot }: { shot: Shot }) {
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: (style: ShotStyle) =>
+      api.patchShot(shot.id, { expected_revision: shot.revision, style }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['project', shot.project_id] }),
+  });
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <select
+        aria-label={`How ${shot.code} is made`}
+        className="min-h-9 rounded-lg border border-[#75798c] bg-[#232532] px-2 text-sm text-ink disabled:opacity-70"
+        value={save.isPending ? save.variables : shot.style}
+        disabled={save.isPending}
+        onChange={(e) => save.mutate(e.target.value as ShotStyle)}
+      >
+        {ShotStyle.options.map((s) => (
+          <option key={s} value={s}>
+            {STYLE_LABEL[s]}
+          </option>
+        ))}
+      </select>
+      <ErrorText error={save.error} />
+    </span>
+  );
+}
+
 const FIELD_LABEL: Record<string, string> = {
   title: 'Title',
   description: 'What happens',
   duration_s: 'Length',
+  style: 'Made as',
   part: 'Part',
 };
 
@@ -874,7 +905,7 @@ function show(p: Proposal, side: 'before' | 'after'): string {
   return Object.entries(v)
     .map(
       ([k, x]) =>
-        `${Object.keys(v).length > 1 ? `${FIELD_LABEL[k] ?? k}: ` : ''}${k === 'duration_s' ? `${String(x)} s` : String(x)}`,
+        `${Object.keys(v).length > 1 ? `${FIELD_LABEL[k] ?? k}: ` : ''}${k === 'duration_s' ? `${String(x)} s` : k === 'style' ? STYLE_LABEL[x as ShotStyle] : String(x)}`,
     )
     .join('\n');
 }
@@ -1360,6 +1391,7 @@ function ShotPane({
             <span className="text-sm text-muted">
               {shot.code}, {shot.duration_s} s
             </span>
+            <StylePicker shot={shot} />
           </div>
           <div className="flex flex-wrap">
             <button

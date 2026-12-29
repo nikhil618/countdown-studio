@@ -8,9 +8,11 @@ import type {
   ExportStatus,
   FrameShape,
   ImportDraft,
+  ProjectPattern,
   SceneCard,
   ShotCard,
   ShotStaging,
+  ShotStyle,
   TakeReason,
 } from '@studio/shared';
 import {
@@ -30,6 +32,8 @@ export const projects = sqliteTable('projects', {
   story: text('story').notNull().default(''),
   direction: text('direction').notNull().default(''),
   frameShape: text('frame_shape').notNull().default('16:9'),
+  /** How the story is broken up: into clips with cuts inside, or single takes. */
+  pattern: text('pattern').notNull().default('takes').$type<ProjectPattern>(),
   revision: integer('revision').notNull().default(1),
   /** When it was put away; null for a project in use. */
   archivedAt: text('archived_at'),
@@ -73,6 +77,7 @@ export const shots = sqliteTable(
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
     durationS: real('duration_s').notNull().default(5),
+    style: text('style').notNull().default('take').$type<ShotStyle>(),
     status: text('status').notNull().default('draft'),
     promptSections: text('prompt_sections', { mode: 'json' }).$type<Record<
       string,

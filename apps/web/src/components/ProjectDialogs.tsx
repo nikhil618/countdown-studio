@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { FrameShape, type Project } from '@studio/shared';
+import { FrameShape, type Project, type ProjectPattern } from '@studio/shared';
 import { ApiError, api } from '../api';
 import { useCurrent } from '../state';
+import { PatternPicker } from './PatternPicker';
 import { Chip, ErrorText, btnLink, btnPrimary, btnQuiet, field, label } from './ui';
 
 /** A centered panel over the screen. Escape or the backdrop closes it. */
@@ -50,6 +51,7 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
   const [story, setStory] = useState(project.story);
   const [direction, setDirection] = useState(project.direction);
   const [shape, setShape] = useState<FrameShape>(project.frame_shape);
+  const [pattern, setPattern] = useState<ProjectPattern>(project.pattern);
   const save = useMutation({
     mutationFn: () =>
       api.patchProject(project.id, {
@@ -58,6 +60,7 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
         ...(story !== project.story && { story }),
         ...(direction !== project.direction && { direction }),
         ...(shape !== project.frame_shape && { frame_shape: shape }),
+        ...(pattern !== project.pattern && { pattern }),
       }),
     onSuccess: (d) => {
       qc.setQueryData(['project', project.id], d);
@@ -71,7 +74,8 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
     name.trim() !== project.name ||
     story !== project.story ||
     direction !== project.direction ||
-    shape !== project.frame_shape;
+    shape !== project.frame_shape ||
+    pattern !== project.pattern;
 
   return (
     <Modal title="Edit project" onClose={onClose}>
@@ -99,6 +103,14 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
             onChange={(e) => setStory(e.target.value)}
           />
         </label>
+        <div className="flex flex-col gap-2">
+          <PatternPicker value={pattern} onChange={setPattern} />
+          {pattern !== project.pattern && project.counts.shots > 0 && (
+            <p className="m-0 text-[13px] text-muted">
+              Shots you have stay as they are. New ones follow this.
+            </p>
+          )}
+        </div>
         <label className={label}>
           Direction: how every shot should look and feel
           <textarea

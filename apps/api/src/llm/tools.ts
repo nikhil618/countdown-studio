@@ -2,6 +2,8 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import {
   LLM_SECTIONS,
+  clipViews,
+  ShotStyle,
   REWRITE_CODES,
   SCENE_CARD_FIELDS,
   SHOT_CARD_FIELDS,
@@ -29,10 +31,12 @@ import { joinedSides, setJoin, unpromptedJoins } from '../store/joins.js';
 import { castWithoutPicture } from '../store/cast.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { sceneCard } from '../store/cards.js';
+import { promptStyle, withTrigger } from '../store/clipstyle.js';
 import { openSuggestions, shotsReady } from '../store/ready.js';
 import { callModel, describeLlmError, textOf, type CallContext } from './call.js';
 import { cardBrief, draftCards } from './cards.js';
 import { cutBrief } from './cutbrief.js';
+import { styleBrief } from './stylebrief.js';
 import { guideBrief } from '../store/blockouts.js';
 import { joinBrief } from './joinbrief.js';
 import { boardBrief } from './storyboard.js';
@@ -147,7 +151,7 @@ const withRefs = (env: ToolEnv, s: Shot, refs: ReturnType<typeof resolveRefs>): 
 function describeShot(s: Shot) {
   const r = refNames(s);
   return [
-    `${s.code} ${s.title} (${s.duration_s}s, ${s.status})${s.part ? ` part: ${s.part}` : ''}`,
+    `${s.code} ${s.title} (${s.duration_s}s, style ${s.style}, ${s.status})${s.part ? ` part: ${s.part}` : ''}`,
     ...(s.join ? [`Join with the shot before: ${s.join.kind}. ${s.join.note}`] : []),
     `Description: ${s.description || '(none)'}`,
     s.staging
@@ -242,18 +246,28 @@ export async function writePromptSections(
   const joined = await joinBrief(env.db, shot);
   // Words written for a cut open on a view of their own, which the join has to replace.
   const forCut = !!joined && unpromptedJoins(env.db, shot).length > 0;
+  // Words for one take in a clip with cuts, or the other way round.
+  const otherStyle =
+    !isOldLayout(shot.prompt_sections ?? {}) &&
+    clipViews(shot.prompt_sections?.description ?? '').length > 1 !==
+      (promptStyle(env.db, shot) !== 'take');
   const keep = joined
     ? 'Keep every other part word for word, unless it breaks the rules below for the shared frames.'
     : 'Keep every other part word for word.';
+  const otherWay =
+    promptStyle(env.db, shot) === 'take' ? 'with cuts inside' : 'as one take without cuts';
   const task =
     current && forCut
       ? `Write a new prompt for ${shot.code}. The old one below was written before this shot joined another in one take, so its views are wrong now. Take only what happens and the sounds from it, never its opening view, its framing or what it says of the place.\n\nNotes: ${notes}\n\nThe old prompt:\n${current}`
-      : current
-        ? `Change the prompt for ${shot.code} as the notes say. ${keep}\n\nNotes: ${notes}\n\nThe prompt now:\n${current}`
-        : `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`;
+      : current && otherStyle
+        ? `Write a new prompt for ${shot.code}. The old one below was written for a clip made another way: ${otherWay}. Take only what happens, the lines and the sounds from it.\n\nNotes: ${notes}\n\nThe old prompt:\n${current}`
+        : current
+          ? `Change the prompt for ${shot.code} as the notes say. ${keep}\n\nNotes: ${notes}\n\nThe prompt now:\n${current}`
+          : `Write the prompt for ${shot.code}.${notes ? `\n\nNotes: ${notes}` : ''}`;
   const cuts = cutBrief(env.db, shot);
   // A small change stays small: the neighbours only guide what the notes touch.
-  const only = current && !forCut ? ' Change nothing for their sake beyond the notes.' : '';
+  const only =
+    current && !forCut && !otherStyle ? ' Change nothing for their sake beyond the notes.' : '';
   const blockout = guideBrief(env.db, shot);
   const cards = cardBrief(env.db, shot);
   const voiceless =
@@ -263,7 +277,15 @@ export async function writePromptSections(
   const strangers =
     unseen &&
     `There is no reference picture of ${unseen} here, so H3 would make up a stranger. Whatever the cards say, keep ${unseen} out of the frame in every field, and never write "a woman", "a man" or "a figure" instead. Someone in the frame may look toward a place outside it.`;
-  const ask = [task, voiceless, cards, strangers, cuts && `${cuts}${only}`, blockout]
+  const ask = [
+    task,
+    styleBrief(env.db, shot),
+    voiceless,
+    cards,
+    strangers,
+    cuts && `${cuts}${only}`,
+    blockout,
+  ]
     .filter(Boolean)
     .join('\n\n');
   type Content = Anthropic.Beta.Messages.BetaUserMessageParam['content'];
@@ -287,7 +309,7 @@ export async function writePromptSections(
     const raw = textOf(msg) || '{}';
     const parsed = PromptOut.safeParse(JSON.parse(raw));
     if (!parsed.success) throw new ToolError('The prompt came back in the wrong shape.');
-    const sections: Record<string, string> = { ...studio, ...parsed.data };
+    const sections = withTrigger(env.db, shot, { ...studio, ...parsed.data });
     return { raw, sections, check: checkShotPrompt(env.db, shot, sections) };
   };
   let first: Awaited<ReturnType<typeof once>>;
@@ -451,17 +473,20 @@ function addPictures(env: ToolEnv, s: Shot, pictures: string[], voices: string[]
 const SPEAKERS =
   'The voice of each character who speaks in the shot, if they have one. None for a silent shot';
 
+const STYLE_ABOUT =
+  'take: one unbroken camera take. cuts: one clip with a few timed cuts inside. action: one clip with quick cuts, rendered with the action workflow. Left out, the project decides';
+
 export const TOOLS = [
   tool({
     name: 'get_storyboard',
     description:
-      'Lists every shot in order with its code, title, length, status, refs and whether it has a prompt. Use before planning changes.',
+      'Lists every shot in order with its code, title, length, style, status, refs and whether it has a prompt. Use before planning changes.',
     input: z.object({}),
     run: async (env) => {
       const all = shotDtos(env.db, env.projectId);
       const lines = all.map((s) => {
         const r = refNames(s);
-        return `${s.code} | ${s.title} | ${s.duration_s}s | ${s.status} | part ${s.part || '-'} | pictures: ${r.pictures.join(', ') || '-'} | voices: ${r.voices.join(', ') || '-'} | prompt: ${s.prompt_sections ? 'yes' : 'no'}${s.join ? ' | one take with the shot before' : ''}`;
+        return `${s.code} | ${s.title} | ${s.duration_s}s | ${s.style} | ${s.status} | part ${s.part || '-'} | pictures: ${r.pictures.join(', ') || '-'} | voices: ${r.voices.join(', ') || '-'} | prompt: ${s.prompt_sections ? 'yes' : 'no'}${s.join ? ' | one take with the shot before' : ''}`;
       });
       return { result: lines.join('\n') || 'No shots yet.', label: 'Read the storyboard' };
     },
@@ -488,7 +513,7 @@ export const TOOLS = [
   tool({
     name: 'add_shots',
     description:
-      'Adds new shots to the storyboard, applied straight away. Each shot is 4 to 15 whole seconds with one clear action beat. Pictures and voices are asset names from the project, in the order they should load. Leave places out: each shot gets its place with plan_shot and set_refs.',
+      'Adds new shots to the storyboard, applied straight away. Each shot is one clip of 4 to 15 whole seconds. Pictures and voices are asset names from the project, in the order they should load. Leave places out: each shot gets its place with plan_shot and set_refs.',
     input: z.object({
       after: ShotCode.optional().describe('Insert after this shot; leave out to add at the end'),
       before: ShotCode.optional().describe(
@@ -507,6 +532,7 @@ export const TOOLS = [
             title: z.string().min(1).max(300),
             description: z.string().max(20000),
             duration_s: z.number().int().min(4).max(15),
+            style: ShotStyle.optional().describe(STYLE_ABOUT),
             pictures: Names.default([]),
             voices: Names.default([]).describe(SPEAKERS),
           }),
@@ -542,6 +568,7 @@ export const TOOLS = [
           title: s.title,
           description: s.description,
           duration_s: s.duration_s,
+          style: s.style,
         })),
       });
       shots.forEach((s, n) => {
@@ -591,12 +618,13 @@ export const TOOLS = [
   tool({
     name: 'revise_shot',
     description:
-      'Suggests new title, description, length or part for an existing shot. The filmmaker sees your version next to theirs and chooses; nothing changes until they accept. Give a one-line reason.',
+      'Suggests new title, description, length, style or part for an existing shot. The filmmaker sees your version next to theirs and chooses; nothing changes until they accept. Give a one-line reason.',
     input: z.object({
       shot: ShotCode,
       title: z.string().min(1).max(300).optional(),
       description: z.string().max(20000).optional(),
       duration_s: z.number().int().min(4).max(15).optional(),
+      style: ShotStyle.optional().describe(STYLE_ABOUT),
       part: z.string().max(200).optional(),
       reason: z.string().max(500),
     }),
@@ -604,7 +632,7 @@ export const TOOLS = [
       const s = changeable(env, i.shot);
       const before: Record<string, unknown> = {};
       const after: Record<string, unknown> = {};
-      for (const k of ['title', 'description', 'duration_s', 'part'] as const) {
+      for (const k of ['title', 'description', 'duration_s', 'style', 'part'] as const) {
         if (i[k] !== undefined && i[k] !== s[k]) {
           before[k] = s[k];
           after[k] = i[k];

@@ -509,4 +509,15 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE shots ADD COLUMN card_fit TEXT;`,
   // Projects that were put away.
   `ALTER TABLE projects ADD COLUMN archived_at TEXT;`,
+  // Clips with timed cuts inside. Shots already written for the Combat LoRA become action shots,
+  // and a workflow that loads it renders them.
+  `
+  ALTER TABLE projects ADD COLUMN pattern TEXT NOT NULL DEFAULT 'takes';
+  ALTER TABLE shots ADD COLUMN style TEXT NOT NULL DEFAULT 'take';
+  UPDATE shots SET style = 'action' WHERE prompt_sections LIKE '%prfight2%';
+  INSERT OR IGNORE INTO workflow_defaults (scope, purpose, workflow_id)
+    SELECT 'global', 'shot_action', id FROM workflows
+    WHERE purpose = 'shot_video' AND live = 1 AND graph LIKE '%Combat%.safetensors%'
+    ORDER BY created_at DESC LIMIT 1;
+  `,
 ];

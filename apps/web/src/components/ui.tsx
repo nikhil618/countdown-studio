@@ -1,3 +1,4 @@
+import { isShotPurpose } from '@studio/shared';
 import { useId } from 'react';
 import type { AssetKind } from '@studio/shared';
 
@@ -113,6 +114,7 @@ export function ErrorText({ error }: { error: unknown }) {
 
 export const PURPOSE_LABEL = {
   shot_video: 'Shot video',
+  shot_action: 'Action shots',
   character: 'Character',
   character_views: 'Character views',
   scene_views: 'Scene views',
@@ -184,7 +186,13 @@ export function InfoTip({ text, label, inRow }: { text: string; label: string; i
 
 /** The licence note for shot video workflows; nothing for other purposes. */
 export function PurposeNote({ purpose, inRow }: { purpose: string; inRow?: boolean }) {
-  return purpose === 'shot_video' ? (
-    <InfoTip text={MINIMAX_NOTE} label="Licence note for shot video" inRow={inRow} />
+  return isShotPurpose(purpose) ? (
+    <InfoTip
+      text={MINIMAX_NOTE}
+      label={
+        purpose === 'shot_action' ? 'Licence note for action shots' : 'Licence note for shot video'
+      }
+      inRow={inRow}
+    />
   ) : null;
 }

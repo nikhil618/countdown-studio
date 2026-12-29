@@ -59,7 +59,11 @@ export async function filmApp(titles: string[], seconds = 2, frame_shape = '16:9
     .run();
   const inject = (method: string, url: string, payload?: unknown) =>
     app.inject({ method: method as 'GET', url: `/api${url}`, payload: payload as object });
-  const made = await inject('POST', '/projects', { name: 'The Countdown', frame_shape });
+  const made = await inject('POST', '/projects', {
+    name: 'The Countdown',
+    frame_shape,
+    pattern: 'takes',
+  });
   const { project } = ProjectDetail.parse(made.json());
   await inject('POST', `/projects/${project.id}/shots`, {
     request_id: 'shots',

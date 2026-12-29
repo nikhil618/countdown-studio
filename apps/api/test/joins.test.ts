@@ -71,8 +71,9 @@ async function studio({ nodes = true, graph = H3_GRAPH as object } = {}) {
   const has = Object.values(H3_GRAPH).map((n) => n.class_type as string);
   pod.classes = nodes ? [...has, ...STUDIO_NODES] : has;
   await inject('POST', '/pods', { name: 'Pod', url: pod.url, auth: 'none' });
-  pid = (await inject('POST', '/projects', { name: 'Countdown', frame_shape: '16:9' })).json()
-    .project.id;
+  pid = (
+    await inject('POST', '/projects', { name: 'Countdown', frame_shape: '16:9', pattern: 'takes' })
+  ).json().project.id;
   return add({ shots: ['Grate', 'Kai'].map((title) => ({ title, description: `${title}.` })) });
 }
 

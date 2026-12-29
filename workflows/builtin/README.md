@@ -17,7 +17,7 @@ becomes a new version of that workflow, and old renders keep pointing at the ver
 }
 ```
 
-- `purpose` is one of `shot_video`, `character`, `character_views`, `scene`, `scene_views`,
+- `purpose` is one of `shot_video`, `shot_action`, `character`, `character_views`, `scene`, `scene_views`,
   `prop`, `prop_views`, `storyboard` or `music`. `storyboard` workflows draw one panel from up to 9
   pictures. `music` workflows take a style (the prompt), lyrics and a
   length in seconds, and save one audio file. `character_views` workflows take the accepted character picture

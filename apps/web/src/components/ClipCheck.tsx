@@ -1,13 +1,26 @@
-import type { Job } from '@studio/shared';
+import { askedCuts, type Job } from '@studio/shared';
 
 /** 0:04.7, from seconds. */
 const at = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+
+/** How far from its written time H3 can place a cut that was asked for, in seconds. */
+const NEAR = 0.6;
+
+/** The cuts nobody asked for: those the clip's prompt has no time for nearby. */
+function strayCuts(j: Job): number[] {
+  const asked = askedCuts(j.prompt);
+  return (j.clip_check?.cuts ?? []).filter((s) => {
+    const i = asked.findIndex((t) => Math.abs(t - s) <= NEAR);
+    if (i >= 0) asked.splice(i, 1);
+    return i < 0;
+  });
+}
 
 /** What the check found, in a few words, or null when there is nothing to say. */
 export function clipFlags(j: Job): string | null {
   const c = j.clip_check;
   if (!c) return null;
-  const n = c.cuts.length;
+  const n = strayCuts(j).length;
   return (
     [n > 0 && `${n} cut${n === 1 ? '' : 's'}`, c.bars.length > 0 && 'black bars']
       .filter(Boolean)
@@ -31,13 +44,22 @@ export function ClipReport({ job, onSeek }: { job: Job; onSeek: (seconds: number
     return (
       <p className={`${line} text-muted`}>Couldn’t check this clip for cuts and black bars.</p>
     );
-  if (!clipFlags(job)) return <p className={`${line} text-muted`}>No cuts or black bars found.</p>;
+  const asked = askedCuts(job.prompt).length;
+  const stray = strayCuts(job);
+  if (!clipFlags(job))
+    return (
+      <p className={`${line} text-muted`}>
+        {asked
+          ? `${c.cuts.length} of the ${asked} cuts the prompt asks for found. No others, and no black bars.`
+          : 'No cuts or black bars found.'}
+      </p>
+    );
   return (
     <div className="flex flex-col text-[13px] text-warn">
-      {c.cuts.length > 0 && (
+      {stray.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-1">
-          <span>Cuts to another shot at</span>
-          {c.cuts.map((s) => (
+          <span>{asked ? 'Cuts the prompt didn’t ask for at' : 'Cuts to another shot at'}</span>
+          {stray.map((s) => (
             <button
               key={s}
               type="button"

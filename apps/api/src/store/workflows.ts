@@ -11,6 +11,8 @@ import {
   type WorkflowFamily,
   WorkflowPurpose,
   purposeKind,
+  servesPurpose,
+  type Shot,
   CreateWorkflowBody as CreateWorkflowSchema,
 } from '@studio/shared';
 import { z } from 'zod';
@@ -318,6 +320,12 @@ export function projectDefaults(db: Db, projectId: string): ProjectWorkflowDefau
   return { project, effective };
 }
 
+/** The workflow a shot renders with, by its style. Undefined when none is chosen. */
+export function shotWorkflowId(db: Db, shot: Pick<Shot, 'project_id' | 'style'>) {
+  const { effective } = projectDefaults(db, shot.project_id);
+  return effective[shot.style === 'action' ? 'shot_action' : 'shot_video'] ?? undefined;
+}
+
 export function setDefault(
   db: Db,
   scope: string,
@@ -331,7 +339,7 @@ export function setDefault(
     return;
   }
   const w = wfRow(db, workflowId);
-  if (w.purpose !== purpose) {
+  if (!servesPurpose(w.purpose, purpose)) {
     throw badRequest({
       code: 'PURPOSE_MISMATCH',
       message: `That workflow is for ${w.purpose}, not ${purpose}.`,

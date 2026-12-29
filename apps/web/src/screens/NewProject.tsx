@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { AssetKind, FrameShape } from '@studio/shared';
+import { AssetKind, FrameShape, type ProjectPattern } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
 import { LookPresets } from '../components/LookPresets';
+import { PatternPicker } from '../components/PatternPicker';
 import {
   Chip,
   ErrorText,
@@ -26,6 +27,7 @@ export function NewProjectScreen() {
   const [story, setStory] = useState('');
   const [direction, setDirection] = useState('');
   const [shape, setShape] = useState<FrameShape>('16:9');
+  const [pattern, setPattern] = useState<ProjectPattern>('cuts');
   const [kind, setKind] = useState<AssetKind | undefined>();
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
@@ -38,7 +40,11 @@ export function NewProjectScreen() {
   });
   const create = useMutation({
     mutationFn: () =>
-      api.createProject({ name, story, direction, frame_shape: shape, asset_ids: [...picked] }),
+      api.createProject({
+        ...{ name, story, direction, pattern },
+        frame_shape: shape,
+        asset_ids: [...picked],
+      }),
     onSuccess: (d) => {
       setProject(d.project.id);
       void qc.invalidateQueries({ queryKey: ['projects'] });
@@ -82,6 +88,7 @@ export function NewProjectScreen() {
               onChange={(e) => setStory(e.target.value)}
             />
           </label>
+          <PatternPicker value={pattern} onChange={setPattern} />
         </section>
 
         <section aria-label="Direction" className="flex flex-col gap-4">

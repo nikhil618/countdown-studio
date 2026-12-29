@@ -13,6 +13,7 @@ import type { Db } from '../db/index.js';
 import { badRequest } from '../lib/http.js';
 import { saveSceneCard, sceneCard } from '../store/cards.js';
 import { H3 } from '../store/jobs.js';
+import { STYLE_WORDS, promptStyle } from '../store/clipstyle.js';
 import { getProject } from '../store/projects.js';
 import { planText } from '../store/cardfit.js';
 import { heldTakes } from '../store/joins.js';
@@ -20,6 +21,9 @@ import { markCardFit, patchShot } from '../store/shots.js';
 import { promptWords } from './cutbrief.js';
 import { guard, structured, type Deps } from './jobs.js';
 import { joinPictures } from './joinbrief.js';
+
+const ACTED = `- "Shows", "Hides" and "Slips" are for you, not for H3. Turn them into what a camera sees: the voice, the eyes, the hands, the breath. Never name the hidden feeling or explain it.
+- Never write how the shot starts or ends as a list. Write it as where people and things are.`;
 
 /** The cards of a shot, for the prompt writer. Undefined when there are none. */
 export function cardBrief(db: Db, shot: Shot): string | undefined {
@@ -50,12 +54,16 @@ export function cardBrief(db: Db, shot: Shot): string | undefined {
     text.push(
       `- ${shot.code} is part of one unbroken take with ${nameList([prev, next].flatMap((s) => (s ? [s.code] : [])))}. The card's framing is the view inside that take, never a cut to a new one.${prev ? ` Open in the view that ${prev.code} ends on.` : ''}`,
     );
-  if (shot.card)
+  if (shot.card && promptStyle(db, shot) !== 'take')
+    text.push(
+      `- The card's framing lists the views in order, and its action the step in each. Keep that order: one view, one step.
+${ACTED}`,
+    );
+  else if (shot.card)
     text.push(
       `- Right after [Shot 1], the first sentence gives the framing: the shot size, the angle, who is on which half of the frame and which way they face. The camera sentence says that this shot size and the faces in it stay in frame to the end.
 - Then the action, in the order of the card. One step per sentence, each written once. A prop is where the card puts it before the next line is spoken, and each line is followed by lips closing.
-- "Shows", "Hides" and "Slips" are for you, not for H3. Turn them into what a camera sees: the voice, the eyes, the hands, the breath. Never name the hidden feeling or explain it.
-- Never write how the shot starts or ends as a list. Write it as where people and things are.
+${ACTED}
 - Write detailed_description in about 120 to 220 words. This replaces the length given above. Every sentence that isn't on the cards, in the light or in the action makes H3 follow the rest less closely. With a storyboard, use as many words as its panels need.`,
     );
   return text.join('\n\n');
@@ -101,7 +109,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 function aboutShot(s: Shot, keep: boolean): string {
   const refs = s.refs.map((r) => r.name).join(', ');
   return [
-    `${s.code}, ${s.title}, ${s.duration_s} seconds${s.join ? ', in one unbroken take with the shot before' : ''}: ${s.description || '(no description)'}`,
+    `${s.code}, ${s.title}, ${s.duration_s} seconds, ${STYLE_WORDS[s.style]}${s.join ? ', in one unbroken take with the shot before' : ''}: ${s.description || '(no description)'}`,
     refs && `Its references: ${refs}.`,
     s.staging &&
       `Planned: the action is in ${s.staging.action_in}; the camera is in ${s.staging.camera_in}; the camera sees ${s.staging.camera_sees}`,
@@ -110,6 +118,15 @@ function aboutShot(s: Shot, keep: boolean): string {
     .filter(Boolean)
     .join('\n');
 }
+
+/** How the card of a clip with cuts inside differs from that of a single take. */
+const CLIP_RULES = `Some of these shots are one clip with timed cuts inside. Their cards differ like this:
+
+- job: still one thing, told by the whole clip.
+- framing: say how many hard cuts there are, then the shot size and angle of each view in order. A new size at every cut. Then who is on which side and which way they face, once, because it holds in every view. In an action clip the camera is handheld and shakes with the blows.
+- action: one step for each view, in order, and in each what everyone in view does. Nobody waits for a turn. A blow and what it does to the other person are one step. A spoken line stays inside one view.
+- starts, ends: in the middle of a movement, unless the moment is meant to be still.
+- seconds: add up the views. About 1.2 seconds each in an action clip, with 4 to 6 views. About 2 to 4 seconds each in the others, with 2 to 4 views, and long enough for the line spoken in it.`;
 
 /** The unbroken takes that some shots are part of, each as its shots in order. */
 function takesOf(all: Shot[], some: Shot[]): Shot[][] {
@@ -199,6 +216,7 @@ export const draftCards = (
         `Just before it: ${aboutShot(before, true)}${prior?.ends ? `\nThat scene ends with: ${prior.ends}` : ''}`,
       `Its shots:\n\n${mine.map((s) => aboutShot(s, keeps(s))).join('\n\n')}`,
       after && `Just after it: ${aboutShot(after, true)}`,
+      todo.some((s) => s.style !== 'take') && CLIP_RULES,
       takes.length > 0 && takeRules(deps.db, takes, todo),
       only &&
         `The filmmaker changed how these shots join, and wants their cards to follow:\n\n${todo

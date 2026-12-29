@@ -9,6 +9,7 @@ import {
   modelLabel,
   modelsFor,
   WorkflowPurpose,
+  servesPurpose,
   type LlmSettingsView,
   type Pod,
   type WorkflowFamily,
@@ -324,7 +325,7 @@ function Experimental() {
 
 function familyOptions(families: WorkflowFamily[], purpose: WorkflowPurpose) {
   return families
-    .filter((f) => f.purpose === purpose)
+    .filter((f) => servesPurpose(f.purpose, purpose))
     .map((f) => ({
       id: f.live.id,
       label: `${f.name}, ${f.source === 'builtin' ? 'built-in' : `v${f.live.version}`}`,

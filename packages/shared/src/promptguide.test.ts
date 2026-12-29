@@ -551,3 +551,29 @@ describe('voices', () => {
     expect(code([{ name: 'Kai' }, { name: 'June' }], two)).toBeUndefined();
   });
 });
+
+describe('clips with cuts inside', () => {
+  const clip = (style: 'cuts' | 'action', times: string[], duration_s = 5) => {
+    const views = times.map((t, i) => ` [Shot ${i + 2}] At ${t}, the camera cuts to a close-up.`);
+    return checkPrompt(
+      {
+        summary: '[reference generation] Cuts.',
+        music: 'N/A',
+        description: `A film. [Shot 1] The camera pushes in.${views.join('')}`,
+      },
+      { duration_s, frame_shape: '16:9', pictures: [], voices: [], style },
+    ).warnings.filter((w) => /^(CUT|MULTI)/.test(w.code));
+  };
+  it('take the fight that worked', () => {
+    const fight = ['00:01.300', '00:02.500', '00:03.600', '00:04.700', '00:05.800'];
+    expect(clip('action', fight, 8)).toEqual([]);
+    expect(clip('cuts', ['00:03.000', '00:06.000'], 9)).toEqual([]);
+  });
+  it('say when cuts are missing, out of order, too slow or too fast', () => {
+    expect(clip('action', [])[0]!.code).toBe('CUTS_MISSING');
+    expect(clip('action', ['00:02.500', '00:01.200'])[0]!.code).toBe('CUT_TIMES');
+    expect(clip('action', ['00:06.000'])[0]!.code).toBe('CUT_TIMES');
+    expect(clip('action', ['00:04.000'])[0]!.message).toContain('[Shot 1] lasts 4 seconds');
+    expect(clip('cuts', ['00:00.500'])[0]!.code).toBe('CUT_PACE');
+  });
+});

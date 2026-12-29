@@ -57,7 +57,7 @@ const shot: Shot = {
     cut_job_id: null,
     join: null,
   },
-  ...{ hold_look: false, revision: 1, created_at: t, updated_at: t },
+  ...{ hold_look: false, style: 'take', revision: 1, created_at: t, updated_at: t },
 } as Shot;
 
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });

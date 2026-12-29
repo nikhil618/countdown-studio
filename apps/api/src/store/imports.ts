@@ -208,6 +208,8 @@ export function createFromImport(db: Db, id: string): ProjectDetail {
       story: draft.story,
       direction: draft.direction,
       frame_shape: draft.frame_shape,
+      // A shot list that came along is already broken up its own way.
+      pattern: draft.shots.length ? 'takes' : 'cuts',
       asset_ids: [],
     });
 

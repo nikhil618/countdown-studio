@@ -663,7 +663,7 @@ function NextTake({
       <label className={`${radio} items-start!`}>
         <input
           type="checkbox"
-          checked={fast ?? settings.data?.fast_shots ?? true}
+          checked={fast ?? (shot.style !== 'action' && (settings.data?.fast_shots ?? true))}
           onChange={(e) => setFast(e.target.checked)}
           className="mt-0.5 h-[18px] w-[18px] flex-none accent-accent"
         />

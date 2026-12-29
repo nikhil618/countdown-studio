@@ -17,7 +17,7 @@ const shot = {
     cut_job_id: null,
     join: null,
   },
-  ...{ hold_look: false, created_at: t, updated_at: t },
+  ...{ hold_look: false, style: 'take', created_at: t, updated_at: t },
 } as Shot;
 const detail = (s: Shot, assets: unknown[], more: Shot[] = []) =>
   ({

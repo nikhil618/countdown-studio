@@ -347,6 +347,15 @@ describe('backups', () => {
         VALUES ('ast_1', 'character', 'Kai', 'then', 'then');
       INSERT INTO asset_versions (asset_id, version, sha256, filename, created_at)
         VALUES ('ast_1', 1, '${'a'.repeat(64)}', 'kai.png', 'then');
+      INSERT INTO workflows (id, family, version, name, purpose, source, filename, graph, mapping, live, created_at)
+        VALUES ('wf_1', 'custom_1', 1, 'Fight', 'shot_video', 'custom', 'f.json',
+          '{"1":{"inputs":{"lora_name":"H3_Combat_V2.safetensors"}}}', '{}', 1, 'then');
+      INSERT INTO projects (id, name, created_at, updated_at) VALUES ('prj_1', 'Ep', 'then', 'then');
+      INSERT INTO shots (id, project_id, position, title, prompt_sections, created_at, updated_at)
+        VALUES ('s_1', 'prj_1', 0, 'Fight', '{"description":"prfight2. They clash."}', 'then', 'then'),
+               ('s_2', 'prj_1', 1, 'Calm', '{"description":"She waits."}', 'then', 'then');
+      ALTER TABLE projects DROP COLUMN pattern;
+      ALTER TABLE shots DROP COLUMN style;
       ALTER TABLE projects DROP COLUMN archived_at;
       ALTER TABLE shots DROP COLUMN card_fit;
       ALTER TABLE assets DROP COLUMN voice_id;
@@ -363,6 +372,19 @@ describe('backups', () => {
     // Each version gets the words its asset had.
     expect(upgraded.$client.prepare('SELECT exact_words FROM asset_versions').all()).toEqual([
       { exact_words: 'Kai, a grey hoodie' },
+    ]);
+    // The fight that is there already becomes an action shot, with the workflow it was made with.
+    expect(upgraded.$client.prepare('SELECT style FROM shots ORDER BY position').all()).toEqual([
+      { style: 'action' },
+      { style: 'take' },
+    ]);
+    expect(
+      upgraded.$client
+        .prepare("SELECT workflow_id FROM workflow_defaults WHERE purpose = 'shot_action'")
+        .all(),
+    ).toEqual([{ workflow_id: 'wf_1' }]);
+    expect(upgraded.$client.prepare('SELECT pattern FROM projects').all()).toEqual([
+      { pattern: 'takes' },
     ]);
     upgraded.$client.close();
     const kept = listBackups(path.join(dir, 'backups'));

@@ -237,6 +237,38 @@ the automatic retry on a declined request.
 Clips are saved under `DATA_DIR` as soon as the pod finishes. Its `cache` folder holds small
 pictures and clips made from them. You can delete it; the studio makes them again.
 
+### Clips with cuts inside
+
+**New project** asks how the story is broken up, and **Edit** on **Projects** changes it later:
+
+- **Clips with cuts inside**, the usual, has the Director break the story into clips that each play
+  a whole stretch of it: one place, one stretch of time, the same people. A clip has a few timed
+  hard cuts inside it, everyone in view acts in every view, and everyone keeps to one side of the
+  frame. H3 draws the people and the place once for the clip.
+- **One view per shot** makes each shot one unbroken take, with the cuts between shots. Projects from
+  before this choice, and imported shot lists, use it.
+
+Every shot also has its own setting, next to its title on **Direct**:
+
+| Setting         | What it makes                                       | Workflow     |
+| --------------- | --------------------------------------------------- | ------------ |
+| **One take**    | One unbroken view                                   | Shot video   |
+| **Cuts inside** | A new view about every 2 to 4 seconds               | Shot video   |
+| **Action**      | A new view about every 1.2 seconds, for fast scenes | Action shots |
+
+Write the prompt again after you change it. The checks say when a prompt has no cuts, cuts at the
+wrong times, or views that are too long or too short. The clip check then flags only cuts the prompt
+didn't ask for. A shot that follows a blockout or a storyboard is written as one take, because those
+settle one camera for the whole clip.
+
+**Action shots** use their own workflow, under **Settings → Workflow defaults**. Any shot video
+workflow can be chosen, such as your H3 workflow with an action LoRA in it. If it loads the
+[Combat LoRA](https://huggingface.co/JOKER141/MiniMax-H3-Combat-Base-V2), new prompts for action
+shots start with `prfight2`, the word that LoRA listens for. If bodies break up, delete the word from
+the prompt or lower the LoRA's strength. Action shots leave the faster attention off unless you turn
+it on for a take. `pod/get-action-loras.sh` downloads the Combat LoRA and the 8-step Turbo Fusion
+LoRA to a pod. Both come under MiniMax's H3 community license, so check that it covers your use.
+
 ### Import a project made elsewhere
 
 **Import a project**, on **Projects** and **New project**, turns a folder of your own work into a

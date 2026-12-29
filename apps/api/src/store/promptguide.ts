@@ -6,6 +6,7 @@ import {
   type GuideShot,
   type Shot,
 } from '@studio/shared';
+import { promptStyle } from './clipstyle.js';
 import { heldSeconds } from './joins.js';
 import type { Db } from '../db/index.js';
 import { assetVersions, projectAssets, projects } from '../db/schema.js';
@@ -53,6 +54,7 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
       .map((r) => ({ name: r.name, of: r.voice_of })),
     held: heldSeconds(db, shot),
     ...(shot.card && { carded: true }),
+    style: promptStyle(db, shot),
   };
 }
 

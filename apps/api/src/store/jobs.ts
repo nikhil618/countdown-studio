@@ -25,6 +25,7 @@ import {
   type MakeMusicBody,
   MakeMusicBody as MakeMusicSchema,
   purposeKind,
+  isShotPurpose,
   SubmitShotBody as SubmitSchema,
   TestWorkflowBody as TestSchema,
   joinPromptSections,
@@ -79,7 +80,13 @@ import { castWithoutPicture } from './cast.js';
 import { cardsChanged, getShot, promptRepairs } from './shots.js';
 import { checkShotPrompt } from './promptguide.js';
 import { panelFile, pickOutput } from './pictures.js';
-import { globalDefaults, loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
+import {
+  globalDefaults,
+  loadWorkflow,
+  projectDefaults,
+  shotWorkflowId,
+  type LoadedWorkflow,
+} from './workflows.js';
 
 export type JobRow = typeof jobs.$inferSelect;
 type FileRef = { sha256: string; filename: string; mime: string };
@@ -305,7 +312,14 @@ export function planShot(
   const b = SubmitSchema.parse(input);
   const shot = getShot(db, shotId);
   const project = db.select().from(projects).where(eq(projects.id, shot.project_id)).get()!;
-  const workflowId = b.workflow_id ?? projectDefaults(db, project.id).effective.shot_video;
+  const action = shot.style === 'action';
+  const workflowId = b.workflow_id ?? shotWorkflowId(db, shot);
+  if (!workflowId && action) {
+    throw badRequest({
+      code: 'NO_ACTION_WORKFLOW',
+      message: `${shot.code} is an action shot, but no workflow is chosen for those. Choose one under Action shots in Settings, or set the shot to cuts inside.`,
+    });
+  }
   if (!workflowId) {
     throw badRequest({
       code: 'NO_WORKFLOW',
@@ -313,7 +327,7 @@ export function planShot(
     });
   }
   const workflow = loadWorkflow(db, workflowId);
-  if (workflow.purpose !== 'shot_video') {
+  if (!isShotPurpose(workflow.purpose)) {
     throw badRequest({
       code: 'PURPOSE_MISMATCH',
       message: 'That workflow does not make shot videos.',
@@ -388,7 +402,8 @@ export function planShot(
     ).slice(0, workflow.mapping.audios.length),
     ...(held?.joins && { joins: held.joins }),
     ...(held?.wait && { wait: held.wait }),
-    fast: b.fast ?? getSystemSettings(db).fast_shots,
+    // The action recipe was settled without the faster attention.
+    fast: b.fast ?? (!action && getSystemSettings(db).fast_shots),
     ...(guide && { guide: guide.file }),
     ...(board?.problem && { boardProblem: board.problem }),
   };

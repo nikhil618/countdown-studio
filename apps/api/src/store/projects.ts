@@ -52,6 +52,7 @@ function projectDtos(db: Db, rows: ProjectRow[]): Project[] {
       story: r.story,
       direction: r.direction,
       frame_shape: r.frameShape as Project['frame_shape'],
+      pattern: r.pattern,
       revision: r.revision,
       created_at: r.createdAt,
       updated_at: r.updatedAt,
@@ -129,6 +130,7 @@ export function createProject(
         story: body.story ?? '',
         direction: body.direction ?? '',
         frameShape: body.frame_shape ?? '16:9',
+        pattern: body.pattern ?? 'cuts',
         createdAt: t,
         updatedAt: t,
       })
@@ -162,6 +164,7 @@ export function patchProject(db: Db, id: string, body: PatchProjectBody): Projec
       ...(body.story !== undefined && { story: body.story }),
       ...(body.direction !== undefined && { direction: body.direction }),
       ...(body.frame_shape !== undefined && { frameShape: body.frame_shape }),
+      ...(body.pattern !== undefined && { pattern: body.pattern }),
       revision: cur.revision + 1,
       updatedAt: now(),
     })
