@@ -803,6 +803,16 @@ describe('Shot chats', () => {
     expect(await screen.findByLabelText('About S1-C1, The stalk')).toHaveValue('Half a thought');
   });
 
+  it('opens again on a chat the Director is still answering in', async () => {
+    mount({ ...talk('About the stalk'), running: true }, talk('Break it into shots'));
+    expect(await screen.findByText('About the stalk')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Whole film' }));
+    expect(await screen.findByText('Break it into shots')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'This shot, S1-C1' }));
+    expect(await screen.findByText('About the stalk')).toBeInTheDocument();
+    expect(screen.queryByText('This screen hit a problem')).toBeNull();
+  });
+
   it('starts fresh after a confirmation, on this chat only', async () => {
     mount(talk('Old talk'));
     fireEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));

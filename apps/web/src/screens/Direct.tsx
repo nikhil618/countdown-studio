@@ -186,6 +186,8 @@ function Chat({
   const own = film ? undefined : shot?.id;
   const draftKey = `${pid}:${own ?? 'film'}`;
   const qc = useQueryClient();
+  // Before the query: with a saved answer at hand, it asks for its interval straight away.
+  const [live, setLive] = useState<Live | null>(null);
   const history = useQuery({
     queryKey: ['chat', pid, own ?? 'film'],
     queryFn: () => api.chatHistory(pid, own),
@@ -199,7 +201,6 @@ function Chat({
     drafts.set(draftKey, t);
     setDraftState(t);
   };
-  const [live, setLive] = useState<Live | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [modelOpen, setModelOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
