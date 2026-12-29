@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkPrompt,
+  forRewrite,
+  REWRITE_CODES,
   isLegacyPrompt,
   joinPromptSections,
   sectionsFor,
@@ -575,5 +577,67 @@ describe('clips with cuts inside', () => {
     expect(clip('action', ['00:06.000'])[0]!.code).toBe('CUT_TIMES');
     expect(clip('action', ['00:04.000'])[0]!.message).toContain('[Shot 1] lasts 4 seconds');
     expect(clip('cuts', ['00:00.500'])[0]!.code).toBe('CUT_PACE');
+    // Too short gets one rewrite. Too long is only pointed out.
+    expect(clip('cuts', ['00:02.000'], 9)[0]!.code).toBe('CUT_LONG');
+    expect(REWRITE_CODES.has('CUT_PACE')).toBe(true);
+    expect(REWRITE_CODES.has('CUT_LONG')).toBe(false);
+  });
+});
+
+describe('what sends a prompt back to the writer', () => {
+  const shot: GuideShot = {
+    duration_s: 8,
+    frame_shape: '16:9',
+    pictures: [
+      { name: 'Kai', kind: 'character', exact_words: 'a boy' },
+      { name: 'Hands', kind: 'prop', exact_words: 'two hands' },
+      { name: 'Stage', kind: 'scene', exact_words: 'a round stage' },
+    ],
+    voices: [{ name: 'VOICE_kai', of: 'Kai' }],
+    style: 'cuts',
+  };
+  const found = (sentence: string) =>
+    checkPrompt({ description: sentence }, shot)
+      .warnings.map((w) => w.code)
+      .filter((c) => c === 'UNTAGGED_PRONOUN' || c === 'MIXED_DETAILS');
+
+  it.each([
+    'It is cut with hard cuts.',
+    'It plays as one unbroken camera move at raw real-time speed.',
+    'Only this eye and the skin around it are in frame.',
+    'The fingers splay as the weight of the crawl lands on them.',
+    'The white light flutters and the low hum cuts off with it.',
+    'Every view takes place on the white stage of <Subject 3>, with <Subject 1> on the left half.',
+    'The dark eyes of <Subject 1> track the slow turn of <Subject 2>.',
+  ])('not: %s', (s) => expect(found(s)).toEqual([]));
+
+  it.each([
+    ['Around him the crowd howls.', 'UNTAGGED_PRONOUN'],
+    ['She turns to <Subject 1>.', 'UNTAGGED_PRONOUN'],
+    ['It lunges at <Subject 1>.', 'UNTAGGED_PRONOUN'],
+    ['<Subject 1> lifts <Subject 2> to the soot-black sleeve.', 'MIXED_DETAILS'],
+  ])('still: %s', (s, code) => expect(found(s)).toEqual([code]));
+
+  it("doesn't count the studio's own retention lines as a ban list", () => {
+    const people: GuideShot = {
+      ...shot,
+      pictures: ['A', 'B', 'C'].map((name) => ({
+        name,
+        kind: 'character',
+        exact_words: name,
+        sheet: name === 'C',
+      })),
+    };
+    const bans = (retention: string) =>
+      checkPrompt({ retention }, people).warnings.filter((w) => w.code === 'BAN_LIST');
+    expect(bans(retentionFor(people))).toEqual([]);
+    expect(bans(`${retentionFor(people)}\nno hats, no text, never a logo`)).toHaveLength(1);
+  });
+
+  it('leaves out what only the filmmaker can settle', () => {
+    const w = (code: string) => ({ code, message: code });
+    expect(
+      forRewrite({ problems: [w('UNTAGGED_REF')], warnings: [w('NO_VOICE'), w('CUT_PACE')] }),
+    ).toEqual({ problems: [w('UNTAGGED_REF')], warnings: [w('CUT_PACE')] });
   });
 });
