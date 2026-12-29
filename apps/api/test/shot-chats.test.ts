@@ -163,8 +163,8 @@ describe('shot chats', () => {
     expect(s.sent()).not.toContain('accepted your change');
     await s.tell('hello', s.shots[0]);
     expect(s.sent()).toContain('accepted your change to S1-C1');
-    // The shot itself is always current in the instructions.
-    expect(String(s.fake.requests.at(-1)!.system)).toContain('S1-C1 Storm');
+    // It hears how the shot changed, after instructions that stay as they were.
+    expect(s.sent()).toContain('The title of the shot, now:\\nStorm');
   });
 
   it('starts fresh: the messages stay on screen but the model stops seeing them', async () => {

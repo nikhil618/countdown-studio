@@ -699,6 +699,11 @@ only the open one. **Reset to built-in** goes back; old versions stay in the lis
 When the built-in changes after you saved your own version, **Prompts** shows a count in the top bar
 and puts the two side by side, so you can switch to the built-in or keep yours.
 
+A Director chat keeps its instructions exactly as they were when it started, because the model
+provider charges far less for text it has just read. Shots and assets that change later reach the
+Director as short `[Studio update]` parts of the chat, which you can see in debug mode. A new story,
+look or Director prompt, **Start fresh**, and a shortened chat all write the instructions again.
+
 ## Keeping your work safe
 
 **Problems.** When something goes wrong in the background (a render fails, runs too long or is
