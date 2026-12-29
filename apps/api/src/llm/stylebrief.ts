@@ -1,4 +1,4 @@
-import { H3_SECTIONS, studioSections, type Shot } from '@studio/shared';
+import { H3_SECTIONS, VIEW_SECONDS, studioSections, type Shot } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { promptStyle } from '../store/clipstyle.js';
 import { heldSeconds } from '../store/joins.js';
@@ -6,7 +6,7 @@ import { guideShot } from '../store/promptguide.js';
 
 const MAX_CHARS = 7000;
 /** What the summary, retention, sound, music and headings usually take up. */
-const OTHER_CHARS = 700;
+const OTHER_CHARS = 1000;
 const RETENTION_CHARS = 210;
 
 /**
@@ -30,10 +30,11 @@ export function styleBrief(db: Db, shot: Shot): string | undefined {
     RETENTION_CHARS * (g.pictures.length + g.voices.length) -
     H3_SECTIONS.reduce((n, s) => n + s.header.length + 4, 0);
   const chars = Math.max(900, Math.min(4200, Math.floor(room / 100) * 100));
+  const longest = VIEW_SECONDS[action ? 'action' : 'cuts'].max;
   const joined = held.start_s || held.end_s;
   return [
     `${shot.code} is one clip with timed hard cuts inside it. These rules replace the ones above that ask for one continuous take, for [Shot 1] only, for no time stamps, for a held pose at the end and for a description of 350 to 500 words.`,
-    `- Write about ${views} views, [Shot 1] to [Shot ${views}], over ${Math.round(length * 10) / 10} seconds. ${action ? 'Each lasts about 1.2 seconds, and the last can run to 2.' : 'Each lasts about 2 to 4 seconds. A spoken line starts and ends inside one view.'} If the shot or its card sets its views, keep those, in that order.
+    `- Write about ${views} views, [Shot 1] to [Shot ${views}], over ${Math.round(length * 10) / 10} seconds. ${action ? 'Each lasts about 1.2 seconds, and the last can run to 2.' : 'Each lasts about 2 to 4 seconds. A spoken line starts and ends inside one view.'} No view runs longer than ${longest} seconds: add a cut to another shot size inside a longer one. If the shot or its card sets its views, keep those, in that order.
 - [Shot 1] has no time. Every later view opens with its own time, exactly like "[Shot 2] At 00:01.300, the camera cuts to a medium close-up at shoulder height." The times count from the start of the clip and only go up.
 - Before [Shot 1], write the style in one or two sentences${action ? ': a fight or an action scene "at raw real-time speed, cut fast with hard cuts, filmed on a handheld camera", with natural motion blur' : ', and say it is cut with hard cuts'}. Then say what holds in every view: the place by its tag, who is on the left facing right and who is on the right facing left, and that the camera stays on the same side of them. Add what must not change, like a zipped hoodie or a pipe that never leaves the fists.
 - Each view names its shot size and where the camera is, then what everyone in it does. Change the shot size at every cut.

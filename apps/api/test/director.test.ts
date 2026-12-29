@@ -650,6 +650,25 @@ describe('model jobs', () => {
     expect(retry).toContain('[Shot 1]');
   });
 
+  it('keeps the first try when the rewrite breaks more', async () => {
+    const first = { ...SECTIONS, music: '' };
+    const worse = { ...SECTIONS, music: '', description: 'Camera: he runs past the buildings.' };
+    const fake = fakeLlm((_p, n) => ({
+      content: [{ type: 'text', text: JSON.stringify(n === 0 ? first : worse) }],
+    }));
+    app = await makeApp({}, { llm: () => fake.client });
+    const id = await project();
+    const made = await inject('POST', `/api/projects/${id}/shots`, {
+      request_id: 'x',
+      shots: [{ title: 'Kai runs', duration_s: 6 }],
+    });
+    const w = (
+      await inject('POST', `/api/shots/${made.json().shots[0].id}/write-prompt`, {})
+    ).json();
+    expect(fake.requests).toHaveLength(2);
+    expect(w.prompt_sections.description).toBe(SECTIONS.description);
+  });
+
   it('reports a missing key without calling out', async () => {
     app = await makeApp();
     const id = await project();

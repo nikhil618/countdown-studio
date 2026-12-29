@@ -487,8 +487,15 @@ export function sentences(text: string): string[] {
 const TAG = /<Subject\s+(\d+)>/gi;
 const AUDIO = /<Audio\s+(\d+)>/gi;
 const PRONOUN = /\b(he|she|it|they|him|them)\b/i;
+/**
+ * The same for H3's layout, which also describes the clip, the light and things: "It is cut with
+ * hard cuts", "the weight lands on them". Only a word that stands for someone counts there, or an
+ * "it" or "they" that opens a sentence and does something.
+ */
+const SOMEONE =
+  /\b([Hh]e|[Ss]he|[Hh]im)\b|^(It|They)\b(?! (?:is|are|was|were|has|have|plays?|runs?|opens?|ends?|starts?|stays?|looks?|feels?|lasts?|unfolds?)\b)/;
 const LOOK_WORDS =
-  /\b(red|blue|green|gr[ae]y|black|white|brown|amber|crimson|gold(en)?|silver|slate|olive|pink|purple|yellow|orange|hair|eyes|freckles|scar|jacket|hoodie|coat|shirt|t-shirt|jeans|trousers|pants|sneakers|boots|dress|skirt|scarf|cloak|armou?r|uniform)\b/i;
+  /\b(red|blue|green|gr[ae]y|black|white|brown|amber|crimson|gold(en)?|silver|slate|olive|pink|purple|yellow|orange|hair|freckles|scar|jacket|hoodie|coat|shirt|t-shirt|jeans|trousers|pants|sneakers|boots|dress|skirt|scarf|cloak|armou?r|uniform)\b/i;
 const SCENERY =
   /\b(building|buildings|sky|skyline|street|streets|city|cityscape|clouds?|trees?|forest|road|alley|horizon|plaza|landscape|weather|rain|snow|fog|mist|sunset|sunrise|moon|stars)\b/i;
 const CUTS = /\b(cut to|cuts to|smash cut|hard cut|next shot|shot 2)\b|\[shot (?:[2-9]|\d{2,})\]/i;
@@ -653,8 +660,9 @@ export function checkPrompt(
         message: 'A dash in the action splits a subject from what it does. Use a new sentence.',
       });
     // A pronoun is untagged when no tag comes before it in its sentence.
+    const pronouns = r2v ? SOMEONE : PRONOUN;
     const pronoun = actionSentences.find((s) => {
-      const at = s.search(PRONOUN);
+      const at = s.search(pronouns);
       if (at < 0) return false;
       const tag = s.search(/<Subject\s+\d+>/i);
       return tag < 0 || tag > at;
@@ -664,10 +672,15 @@ export function checkPrompt(
         code: 'UNTAGGED_PRONOUN',
         section: actionKey,
         excerpt: cut(pronoun),
-        message: `"${PRONOUN.exec(pronoun)![1]}" with no <Subject N> tag. Re-tag the subject every time it is mentioned.`,
+        message: `"${pronouns.exec(pronoun)![0]}" with no <Subject N> tag. Re-tag the subject every time it is mentioned.`,
       });
     const mixed = actionSentences.find((s) => {
-      const tags = new Set([...s.matchAll(TAG)].map((m) => m[1]));
+      // A place in the sentence has no look to mix up with someone's.
+      const tags = new Set(
+        [...s.matchAll(TAG)]
+          .map((m) => m[1])
+          .filter((n) => shot.pictures[Number(n) - 1]?.kind !== 'scene'),
+      );
       return tags.size >= 2 && LOOK_WORDS.test(s);
     });
     if (mixed)
@@ -749,7 +762,11 @@ export function checkPrompt(
     });
 
   // A list of things to avoid can bring them in; say what should be there instead.
-  const negative = (r2v ? sections.retention : sections.negative) ?? '';
+  // The lines the studio hands the writer to start from say "not" themselves.
+  const negative = ((r2v ? sections.retention : sections.negative) ?? '').replace(
+    /,? not (?:from )?the (?:sheet|reference picture)\b|\bwithout copying\b/gi,
+    '',
+  );
   const bans = negative.match(/\b(no|not|never|without|avoid|don't|doesn't)\b/gi) ?? [];
   if (bans.length >= 3)
     warnings.push({
@@ -867,9 +884,10 @@ function cutChecks(description: string, shot: GuideShot, warnings: GuideIssue[])
   const each = times.slice(1).map((t, i) => t - times[i]!);
   const { min, max } = VIEW_SECONDS[shot.style === 'action' ? 'action' : 'cuts'];
   const off = each.findIndex((s) => s < min - 0.01 || s > max + 0.01);
+  // A long view plays fine and may be the card's own, so it is only pointed out.
   if (off >= 0)
     add(
-      'CUT_PACE',
+      each[off]! < min ? 'CUT_PACE' : 'CUT_LONG',
       `[Shot ${off + 1}] lasts ${tenths(each[off]!)} seconds. ${shot.style === 'action' ? 'In an action clip each view lasts about 1.2 seconds' : 'In a clip like this each view lasts about 2 to 4 seconds'}, so ${each[off]! < min ? 'give it more time or leave it out' : 'cut sooner or add a view'}.`,
     );
 }
@@ -961,6 +979,12 @@ function r2vChecks(sections: Record<string, string>, shot: GuideShot, warnings: 
       message: 'The summary starts with its task type in brackets, like "[reference generation]".',
     });
 }
+
+/** What the writer can put right itself. The rest, like a missing voice, is the filmmaker's. */
+export const forRewrite = (c: GuideCheck): GuideCheck => {
+  const mine = (i: GuideIssue) => REWRITE_CODES.has(i.code);
+  return { problems: c.problems.filter(mine), warnings: c.warnings.filter(mine) };
+};
 
 /** One line per issue, for the LLM or a log. */
 export function describeIssues(c: GuideCheck): string {

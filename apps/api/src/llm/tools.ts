@@ -5,6 +5,7 @@ import {
   clipViews,
   ShotStyle,
   REWRITE_CODES,
+  forRewrite,
   SCENE_CARD_FIELDS,
   SHOT_CARD_FIELDS,
   assetNamed,
@@ -218,8 +219,11 @@ export type WrittenPrompt = {
   rewritten: boolean;
 };
 
-const needsRewrite = (c: GuideCheck) =>
-  [...c.problems, ...c.warnings].some((i) => REWRITE_CODES.has(i.code));
+/** How much is left to put right: a problem stops a render, so one weighs more than any warning. */
+const faults = (c: GuideCheck) => {
+  const { problems, warnings } = forRewrite(c);
+  return problems.length * 100 + warnings.length;
+};
 
 /**
  * Writes a shot's H3 prompt in H3's reference layout. The studio writes subject_definitions
@@ -322,16 +326,18 @@ export async function writePromptSections(
     pictures = [];
     first = await once([{ role: 'user', content: opening() }]);
   }
-  if (!needsRewrite(first.check)) return { ...first, rewritten: false };
+  if (!faults(first.check)) return { ...first, rewritten: false };
   const second = await once([
     { role: 'user', content: opening() },
     { role: 'assistant', content: first.raw },
     {
       role: 'user',
-      content: `That breaks the studio's prompt guide:\n${describeIssues(first.check)}\n\nWrite all five fields again with these fixed. Change nothing else.`,
+      content: `That breaks the studio's prompt guide:\n${describeIssues(forRewrite(first.check))}\n\nWrite all five fields again with these fixed. Change nothing else.`,
     },
   ]);
-  return { ...second, rewritten: true };
+  // A rewrite that breaks more than the first try did is not the one to keep.
+  const best = faults(second.check) > faults(first.check) ? first : second;
+  return { ...best, rewritten: true };
 }
 
 /** A step-list suffix like " (fixed on a rewrite, 2 guide warnings)", or nothing when clean. */
