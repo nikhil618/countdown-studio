@@ -56,6 +56,7 @@ import {
   type ToolAnswer,
   type ToolParam,
 } from './toolchat.js';
+import { writeViews } from './viewwriter.js';
 
 type Row = typeof assetBuilds.$inferSelect;
 export type BuilderDeps = { db: Db; llm: ClientFactory; kick: () => void };
@@ -537,15 +538,20 @@ type ViewStyle = {
   edit: boolean;
   /** It loads the Qwen-Image-Edit 2511 Multiple-Angles LoRA, which wants its own camera words. */
   angles: boolean;
+  /** It loads MiniMax H3 Image, whose workflow already says what to keep of the place. */
+  h3?: boolean;
 };
 
 const ANGLES_LORA = /multiple[-_ ]?angles/i;
+const H3_IMAGE = /minimax_h3_image/i;
 
 /**
  * The prompt for one view. An edit workflow already sees the accepted picture, so it gets the
  * camera move first and no repeat of the look: restating the look (written for one wide,
  * front-on picture) and "unchanged" made the edit model hand back the same picture four
  * times. A plain picture workflow can't see the look, so it gets the look, then the camera.
+ * `shows` is what the chat model wrote for this view of this place; it takes the place of the
+ * general words, and nothing after it says "same" again.
  */
 export function viewPrompt(
   kind: BuildKind,
@@ -553,6 +559,7 @@ export function viewPrompt(
   spec: Pick<ViewSpec, 'ask' | 'angle'>,
   style: ViewStyle,
   note = '',
+  shows = '',
 ) {
   const keep =
     kind === 'scene'
@@ -563,7 +570,9 @@ export function viewPrompt(
   const extra = note ? ` ${note}` : '';
   if (style.edit) {
     const lora = style.angles && spec.angle ? `<sks> ${spec.angle}\n\n` : '';
-    return `${lora}New camera position: ${spec.ask}. The framing must clearly differ from the reference picture. ${keep}${extra}`;
+    if (shows) return `${lora}New camera position: ${shows}.${extra}`;
+    const rules = kind === 'scene' && style.h3 ? '' : ` ${keep}`;
+    return `${lora}New camera position: ${spec.ask}. The framing must clearly differ from the reference picture.${rules}${extra}`;
   }
   return `${look}\n\nCamera: ${spec.ask}. ${keep}${extra}`;
 }
@@ -582,7 +591,93 @@ function viewWorkflowFor(db: Db, r: Row): { id: string; style: ViewStyle } {
     .where(eq(workflows.id, views))
     .get();
   const files = w ? modelFiles(w.graph as ComfyGraph) : [];
-  return { id: views, style: { edit: true, angles: files.some((f) => ANGLES_LORA.test(f)) } };
+  return {
+    id: views,
+    style: {
+      edit: true,
+      angles: files.some((f) => ANGLES_LORA.test(f)),
+      h3: files.some((f) => H3_IMAGE.test(f)),
+    },
+  };
+}
+
+/** Does the chat model write this view's words before it is made? */
+const isWritten = (r: Row, spec: Partial<ViewSpec>, style: ViewStyle) =>
+  r.kind === 'scene' && style.edit && !!spec.written;
+
+/** View jobs on hold with their general words, while the chat model writes better ones. */
+function unwritten(db: Db, r: Row): { view: ViewRow; job: JobRow }[] {
+  if (!r.look) return [];
+  const rows = jobRows(
+    db,
+    r.views.map((v) => v.job_id),
+  );
+  return r.views.flatMap((view) => {
+    const job = rows.get(view.job_id);
+    return job?.status === 'held' && job.prompt ? [{ view, job }] : [];
+  });
+}
+
+/** Sends a view job that was on hold; one that was cancelled or replaced meanwhile stays gone. */
+const release = (db: Db, jobId: string, prompt?: string) =>
+  db
+    .update(jobs)
+    .set({ status: 'queued', ...(prompt && { prompt }) })
+    .where(and(eq(jobs.id, jobId), eq(jobs.status, 'held')))
+    .run();
+
+/**
+ * Has the chat model write what the held views show, from the approved picture, then sends them.
+ * If it can't, they go with their general words. Runs in the background: approving stays quick.
+ */
+async function writeAndSend(deps: BuilderDeps, id: string, only?: string) {
+  const { db } = deps;
+  const r = row(db, id);
+  const todo = unwritten(db, r).filter((x) => !only || x.view.job_id === only);
+  if (!todo.length || !r.look) return;
+  let words = new Map<string, string>();
+  try {
+    const { sha256, filename, mime } = outputRef(db, r.look.job_id, 'look');
+    words = await writeViews(
+      {
+        ...{ db, llm: deps.llm, settings: getLlmSettings(db) },
+        ...{ projectId: r.projectId, buildId: id },
+      },
+      {
+        name: r.name,
+        prompt: r.look.prompt,
+        picture: { sha256, name: filename, mime: mime as Attachment['mime'] },
+      },
+      todo.map(({ view }) => ({ name: view.name, note: view.note ?? '' })),
+    );
+  } catch {
+    // Not set up, no picture input, or no answer: a failed call is already in the problems list.
+  }
+  const specs = BUILD_VIEWS[r.kind as BuildKind];
+  const { style } = viewWorkflowFor(db, r);
+  for (const { view, job } of todo) {
+    const shows = words.get(view.name);
+    const spec = specs.find((s) => s.name.toLowerCase() === view.name.toLowerCase());
+    release(
+      db,
+      job.id,
+      shows && spec
+        ? viewPrompt(r.kind as BuildKind, r.look.prompt, spec, style, view.note, shows)
+        : undefined,
+    );
+  }
+  deps.kick();
+}
+
+const sendViews = (deps: BuilderDeps, id: string, only?: string) =>
+  void writeAndSend(deps, id, only).catch(() => {
+    // The studio closed, or the build was deleted meanwhile.
+  });
+
+/** Views whose words were being written when the studio stopped go with their general words. */
+export function releaseViews(db: Db) {
+  for (const r of db.select().from(assetBuilds).all())
+    for (const { job } of unwritten(db, r)) release(db, job.id);
 }
 
 type ViewRow = Row['views'][number];
@@ -747,6 +842,7 @@ function startViews(db: Db, r: Row, look: ReturnType<typeof outputRef>, prompt: 
       projectId: r.projectId,
       prompt: viewPrompt(kind, prompt, spec, wf.style, v.note ?? ''),
       pictures: [look],
+      ...(isWritten(r, spec, wf.style) && { status: 'held' }),
     });
     return { ...v, job_id: job, accepted: false };
   });
@@ -784,6 +880,7 @@ export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
       },
     ],
   });
+  sendViews(deps, id);
   deps.kick();
   return getBuild(deps.db, id);
 }
@@ -865,10 +962,14 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
     projectId: r.projectId,
     prompt: viewPrompt(r.kind as BuildKind, r.look.prompt, spec, wf.style, note),
     pictures: [look],
+    ...(isWritten(r, spec, wf.style) && { status: 'held' }),
   });
+  // One still on hold for its words is replaced by this one.
+  if (unwritten(deps.db, r).some((x) => x.view === view)) retire(deps.db, view.job_id);
   update(deps.db, id, {
     views: r.views.map((v) => (v === view ? { ...v, job_id: job, accepted: false, note } : v)),
   });
+  sendViews(deps, id, job);
   deps.kick();
   return getBuild(deps.db, id);
 }
@@ -991,6 +1092,7 @@ export function resetViews(deps: BuilderDeps, id: string) {
     }
   }
   update(db, id, { views });
+  sendViews(deps, id);
   deps.kick();
   return getBuild(db, id);
 }

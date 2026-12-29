@@ -70,7 +70,7 @@
     "8": {
       "class_type": "StringConcatenate",
       "inputs": {
-        "string_a": "The place in <Picture 1>, the reference picture, is <Subject 1>. The target image shows <Subject 1> photographed from the new camera position described below, as if the camera had really been moved inside the same place. <Subject 1> is partially preserved; its architecture, materials, colours, weather, time of day, light sources and medium remain as in <Picture 1>, while the viewpoint, framing and visible side of the place change. Whatever <Picture 1> does not show is completed in the same style and state of wear, consistent with what it does show. The place holds only the people <Picture 1> already has, and the picture area is clean and unmarked.",
+        "string_a": "The place in <Picture 1>, the reference picture, is <Subject 1>. <Picture 1> is a guide to the design of <Subject 1> only: its architecture, materials, colours, weather, time of day, light sources and medium are taken from it. Its composition, camera position, framing and perspective are not kept. The target image is a new picture taken inside <Subject 1> from the camera position described below, and everything sits in the frame where that description puts it. The parts of the place that <Picture 1> does not show are completed in its style and state of wear. The place holds only the people <Picture 1> already has, and the picture area is clean and unmarked.",
         "string_b": "The view to make.",
         "delimiter": "\n\n"
       },

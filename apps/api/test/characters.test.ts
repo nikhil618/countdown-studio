@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { copyFile, mkdtemp } from 'node:fs/promises';
 import { readFileSync, readdirSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import {
   BUILD_VIEWS,
@@ -273,7 +273,7 @@ describe('built-in picture workflows', () => {
       kind: 'scene' as const,
       width: 5472,
       view: 'Reverse angle',
-      words: 'Same place',
+      words: 'The framing must clearly differ',
       models: [H3_IMAGE, H3_IMAGE],
       // Nodes: look prompt, look canvas, view canvas.
       nodes: ['4', '5', '9'],
@@ -330,6 +330,12 @@ describe('built-in picture workflows', () => {
     );
 
     const sent = pod!.prompts.length;
+    // Some views of a place are on hold until the chat model has said what they show.
+    const written = () =>
+      vi.waitFor(async () => {
+        const now = (await inject('GET', `/api/asset-builds/${b.id}`)).json() as AssetBuild;
+        expect(now.views.some((v) => v.status === 'held')).toBe(false);
+      });
     b = AssetBuild.parse(
       (
         await inject('POST', `/api/asset-builds/${b.id}/look`, {
@@ -339,6 +345,7 @@ describe('built-in picture workflows', () => {
     );
     expect(b.views).toHaveLength(4);
     expect(b.views[0]!.name).toBe(t.view);
+    await written();
     await settleAll();
     b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
     expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
@@ -359,6 +366,7 @@ describe('built-in picture workflows', () => {
     await inject('POST', `/api/asset-builds/${b.id}/views/${encodeURIComponent(t.view)}/retry`, {
       note: 'More moss',
     });
+    await written();
     await settleAll();
     const again = pod!.prompts.at(-1)!.graph;
     expect(again['1']!.inputs.unet_name).toBe(t.models[1]);
@@ -597,13 +605,25 @@ describe('view prompts', () => {
   it('lead with the camera, add the angles LoRA words only when that LoRA is loaded', () => {
     const spec = BUILD_VIEWS.scene[0]!;
     const plain = viewPrompt('scene', 'A mossy bridge', spec, { edit: true, angles: false });
-    expect(plain).toMatch(/^New camera position: rotate the camera 180 degrees/);
+    expect(plain).toMatch(/^New camera position: the camera now stands at the far end/);
     expect(plain).not.toContain('<sks>');
     expect(plain).not.toContain('A mossy bridge');
     const lora = viewPrompt('scene', 'A mossy bridge', spec, { edit: true, angles: true });
     expect(lora).toMatch(/^<sks> back view eye-level shot wide shot\n\nNew camera position/);
     // A text-to-picture workflow can't see the look, so it gets the look first.
     const text = viewPrompt('scene', 'A mossy bridge', spec, { edit: false, angles: false });
-    expect(text).toMatch(/^A mossy bridge\n\nCamera: rotate/);
+    expect(text).toMatch(/^A mossy bridge\n\nCamera: the camera now/);
+  });
+
+  it('asks H3 Image for a place without saying "same", and uses written words when there are any', () => {
+    const spec = BUILD_VIEWS.scene[0]!;
+    const h3 = { edit: true, angles: false, h3: true };
+    expect(viewPrompt('scene', 'A mossy bridge', spec, h3)).not.toMatch(/same/i);
+    expect(viewPrompt('scene', 'A mossy bridge', spec, { ...h3, h3: false })).toContain(
+      'Same place',
+    );
+    expect(viewPrompt('scene', 'A mossy bridge', spec, h3, 'More moss', 'the stairs')).toBe(
+      'New camera position: the stairs. More moss',
+    );
   });
 });

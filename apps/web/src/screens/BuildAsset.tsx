@@ -220,7 +220,11 @@ const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
 const making = (b?: AssetBuild) =>
   !!b &&
   [...b.rounds.flatMap((r) => r.options), ...b.views].some(
-    (p) => p.status === 'making' || p.status === 'waiting',
+    (p) =>
+      p.status === 'making' ||
+      p.status === 'waiting' ||
+      // On hold after a look is approved: its words are being written, then it goes to a pod.
+      (!!b.look && p.status === 'held'),
   );
 
 /** `round` is the round whose chat message sent it; null for views. */
@@ -251,7 +255,9 @@ export function queueOf(b: AssetBuild): Queued[] {
       failed: state === 'Failed',
       sub:
         held && !pending
-          ? 'Made once you approve a look'
+          ? b.look
+            ? 'Working out what it shows'
+            : 'Made once you approve a look'
           : pending
             ? (waiting?.waiting_for ?? `${b.kind[0]!.toUpperCase()}${b.kind.slice(1)} workflow`)
             : failed && state !== 'Failed'
