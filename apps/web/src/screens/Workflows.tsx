@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
   WorkflowPurpose,
+  isShotPurpose,
   type Job,
   type Pod,
   type WorkflowDetail,
@@ -300,7 +301,7 @@ function Selected({
                 <PurposeNote purpose={fam.purpose} inRow />
               </span>
               <span className="rounded-xl bg-[#2b2d3d] px-2.5 py-0.5">
-                {fam.purpose === 'shot_video'
+                {isShotPurpose(fam.purpose)
                   ? 'Makes video'
                   : fam.purpose === 'music'
                     ? 'Makes music'
@@ -642,7 +643,7 @@ function MappingTable({ w, locked, vName }: { w: WorkflowDetail; locked: boolean
     queryKey: ['preview', w.id, shot?.id, w.mapping],
     queryFn: () => api.previewShot(w.id, shot!.id),
     // Only shot workflows can preview a shot; the API refuses the rest.
-    enabled: !!shot && w.purpose === 'shot_video' && w.mapping_problems.length === 0,
+    enabled: !!shot && isShotPurpose(w.purpose) && w.mapping_problems.length === 0,
     retry: false,
   });
   const ex = preview.data?.inputs;

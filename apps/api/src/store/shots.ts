@@ -10,11 +10,13 @@ import type {
   ShotJoin,
   ShotStaging,
   ShotStatus,
+  ShotStyle,
 } from '@studio/shared';
 import {
   cardOrNull,
   FULL_SHEET,
   ON_POD_STATUSES,
+  patternStyle,
   repairPrompt,
   type PromptRepair,
 } from '@studio/shared';
@@ -212,6 +214,7 @@ function toDto(
     title: r.title,
     description: r.description,
     duration_s: r.durationS,
+    style: r.style,
     status: r.status as ShotStatus,
     // Saved prompts are fitted to the shot and the library as they are now.
     prompt_sections: fitPrompt(r, frameShape, refs, speakers).sections,
@@ -283,7 +286,13 @@ export function createShots(
   db: Db,
   projectId: string,
   body: CreateShotsBody & {
-    shots: { part: string; title: string; description: string; duration_s: number }[];
+    shots: {
+      part: string;
+      title: string;
+      description: string;
+      duration_s: number;
+      style?: ShotStyle;
+    }[];
   },
 ) {
   const key = `${projectId}:shots:${body.request_id}`;
@@ -308,8 +317,8 @@ export function createShots(
       }
       return { ids: prior.response as string[], deduplicated: true };
     }
-    if (!tx.select().from(projects).where(eq(projects.id, projectId)).get())
-      throw notFound('Project');
+    const project = tx.select().from(projects).where(eq(projects.id, projectId)).get();
+    if (!project) throw notFound('Project');
     const order = orderedIds(tx as unknown as Db, projectId);
     let at = order.length;
     if (body.after_shot_id) {
@@ -340,6 +349,7 @@ export function createShots(
           title: s.title,
           description: s.description,
           durationS: s.duration_s,
+          style: s.style ?? (body.one_take ? 'take' : patternStyle(project.pattern)),
           createdAt: t,
           updatedAt: t,
         })
@@ -453,6 +463,7 @@ export function patchShot(db: Db, id: string, body: PatchShotBody): Shot {
           body.description !== r.description && { staging: null }),
         ...(body.staging !== undefined && { staging: body.staging }),
         ...(body.duration_s !== undefined && { durationS: body.duration_s }),
+        ...(body.style !== undefined && { style: body.style }),
         ...(body.status !== undefined && { status: body.status }),
         ...(body.prompt_sections !== undefined && { promptSections: body.prompt_sections }),
         ...(body.card !== undefined && { card: cardOrNull(body.card as ShotCard | null) }),

@@ -27,6 +27,7 @@ import { badRequest, notFound, now } from '../lib/http.js';
 import { getProject } from './projects.js';
 import { getShot } from './shots.js';
 import { projectPlaces } from './places.js';
+import { PATTERN_RULES, STYLE_WORDS } from './clipstyle.js';
 import { guideShot } from './promptguide.js';
 import { describeStoryboard } from './storyboards.js';
 import { getLlmSettings } from '../llm/settings.js';
@@ -63,6 +64,10 @@ export const VARIABLES: Record<string, VarDef> = {
   'shot.retention': {
     about: 'The retention_analysis lines to start from: each reference keeps its look',
   },
+  'project.pattern': {
+    about: 'How this film breaks its story into clips, and the styles a clip can have',
+  },
+  'shot.style': { about: 'One take, or a clip with timed cuts inside' },
   'asset.name': { about: 'The asset being built' },
   'asset.description': { about: 'What you told the Director about it' },
   request: { about: 'What you just asked for' },
@@ -85,6 +90,7 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'project.name',
       'project.direction',
       'project.frame_shape',
+      'project.pattern',
       'story.text',
       'library.assets',
       'shots.list',
@@ -104,6 +110,7 @@ export const PURPOSES: Record<PromptPurpose, { name: string; when: string; vars:
       'shot.id',
       'shot.title',
       'shot.seconds',
+      'shot.style',
       'shot.description',
       'shot.pictures',
       'shot.voices',
@@ -451,6 +458,7 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
     v['project.name'] = d.project.name;
     v['project.direction'] = d.project.direction || '(none given)';
     v['project.frame_shape'] = d.project.frame_shape;
+    v['project.pattern'] = PATTERN_RULES[d.project.pattern];
     v['story.text'] = d.project.story || '(no story yet)';
     v['library.assets'] =
       d.assets
@@ -480,7 +488,7 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
       d.shots
         .map(
           (s) =>
-            `- ${s.code} ${s.title} (${s.duration_s}s, ${s.status})${s.part ? ` [${s.part}]` : ''}${s.join ? ' [one take with the shot before]' : ''}`,
+            `- ${s.code} ${s.title} (${s.duration_s}s, ${s.style}, ${s.status})${s.part ? ` [${s.part}]` : ''}${s.join ? ' [one take with the shot before]' : ''}`,
         )
         .join('\n') || '(no shots yet)';
   }
@@ -493,6 +501,7 @@ export function buildVars(db: Db, ctx: VarContext): Record<string, string> {
       ? `Action: ${s.staging.action_in}. Camera: ${s.staging.camera_in}. In view: ${s.staging.camera_sees}.`
       : '(not set)';
     v['shot.seconds'] = String(s.duration_s);
+    v['shot.style'] = STYLE_WORDS[s.style];
     v['shot.description'] =
       (s.description || '(no description yet)') +
       (s.staging

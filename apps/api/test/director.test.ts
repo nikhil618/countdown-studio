@@ -46,7 +46,13 @@ const lastUserText = (p: { messages: { role: string; content: unknown }[] }) =>
 
 async function project() {
   const d = ProjectDetail.parse(
-    (await inject('POST', '/api/projects', { name: 'Countdown', direction: 'Neon rain' })).json(),
+    (
+      await inject('POST', '/api/projects', {
+        name: 'Countdown',
+        direction: 'Neon rain',
+        pattern: 'takes',
+      })
+    ).json(),
   );
   return d.project.id;
 }

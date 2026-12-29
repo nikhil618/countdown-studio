@@ -26,7 +26,7 @@ import { joinedSides } from './joins.js';
 import { fileUrl } from './library.js';
 import { jobPicture, panelFile, pickOutput } from './pictures.js';
 import { getShot } from './shots.js';
-import { loadWorkflow, projectDefaults } from './workflows.js';
+import { loadWorkflow, shotWorkflowId } from './workflows.js';
 
 export type StoryboardRow = typeof storyboards.$inferSelect;
 type JobRow = typeof jobs.$inferSelect;
@@ -223,7 +223,7 @@ export function withReference(p: Record<string, string>, is: string, keeps: stri
 export function shotStoryboards(db: Db, shotId: string): ShotStoryboards {
   const shot = getShot(db, shotId);
   const used = inUse(db, shotId);
-  const id = projectDefaults(db, shot.project_id).effective.shot_video;
+  const id = shotWorkflowId(db, shot);
   const slots = id ? loadWorkflow(db, id).mapping.pictures.length : MAX_PICTURES;
   return {
     versions: storyboardRows(db, shotId).map((r) => toDto(db, r, shot)),

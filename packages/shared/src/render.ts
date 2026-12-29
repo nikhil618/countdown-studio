@@ -100,7 +100,8 @@ export type PatchPodBody = z.input<typeof PatchPodBody>;
 // ---------- Workflows ----------
 
 /**
- * What a workflow is for. `character_views` turns an accepted character picture into the
+ * What a workflow is for. `shot_action` renders the shots marked as action; its default can be any
+ * shot video workflow, such as one that loads an action LoRA. `character_views` turns an accepted character picture into the
  * reference sheets H3 needs (a full-body turnaround, a 3-angle head close-up sheet, an
  * extreme close-up of the face and a full sheet with every side and the face), one job per view: each job runs only that view's pass. `scene_views` and `prop_views` make one view per
  * run from the accepted picture, so the views keep its look.
@@ -109,6 +110,7 @@ export type PatchPodBody = z.input<typeof PatchPodBody>;
  */
 export const WorkflowPurpose = z.enum([
   'shot_video',
+  'shot_action',
   'character',
   'character_views',
   'scene',
@@ -123,8 +125,15 @@ export type WorkflowPurpose = z.infer<typeof WorkflowPurpose>;
 export const WorkflowKind = z.enum(['video', 'image', 'audio']);
 export type WorkflowKind = z.infer<typeof WorkflowKind>;
 
+/** Workflows that render a shot, whatever its style. */
+export const isShotPurpose = (p: string) => p === 'shot_video' || p === 'shot_action';
+
+/** Whether a workflow made for `made` can be the default for `purpose`. */
+export const servesPurpose = (made: string, purpose: string) =>
+  made === purpose || (purpose === 'shot_action' && made === 'shot_video');
+
 export const purposeKind = (p: WorkflowPurpose): WorkflowKind =>
-  p === 'shot_video' ? 'video' : p === 'music' ? 'audio' : 'image';
+  isShotPurpose(p) ? 'video' : p === 'music' ? 'audio' : 'image';
 
 const Port = z.object({ node_id: z.string(), input: z.string() });
 
@@ -542,7 +551,7 @@ export const SubmitShotBody = z.object({
     .max(2 ** 48)
     .optional(),
   size: Size.optional(),
-  /** Defaults to the project's (or global) shot_video default. */
+  /** Defaults to the project's (or global) default for the shot's style. */
   workflow_id: z.string().optional(),
   /** Use the faster H3 attention; left out, the setting decides. */
   fast: z.boolean().optional(),

@@ -10,7 +10,7 @@ import { heldSeconds } from './joins.js';
 import { fileUrl } from './library.js';
 import { getShot } from './shots.js';
 import { withReference } from './storyboards.js';
-import { loadWorkflow, projectDefaults, type LoadedWorkflow } from './workflows.js';
+import { loadWorkflow, shotWorkflowId, type LoadedWorkflow } from './workflows.js';
 
 export type BlockoutRow = typeof blockouts.$inferSelect;
 
@@ -54,7 +54,7 @@ const toDto = (r: BlockoutRow): Blockout => ({
 /** How long a shot's next clip is: its own seconds, and the ones it shares with joined takes. */
 export function clipLength(db: Db, shot: Shot, workflow?: LoadedWorkflow) {
   const held = heldSeconds(db, shot);
-  const id = projectDefaults(db, shot.project_id).effective.shot_video;
+  const id = shotWorkflowId(db, shot);
   const w = workflow ?? (id ? loadWorkflow(db, id) : undefined);
   const seconds = shot.duration_s + held.start_s + held.end_s;
   // H3's own steps, for a project with no workflow yet.
@@ -185,7 +185,7 @@ export function shotBlockouts(db: Db, shotId: string): ShotBlockouts {
   const shot = getShot(db, shotId);
   const guide = guideRow(db, shotId);
   let problem: string | null = null;
-  const id = projectDefaults(db, shot.project_id).effective.shot_video;
+  const id = shotWorkflowId(db, shot);
   if (guide && id) {
     try {
       const w = loadWorkflow(db, id);
@@ -213,7 +213,7 @@ export function setGuide(db: Db, shotId: string, id: string | null): ShotBlockou
         code: 'BLOCKOUT_NOT_READY',
         message: 'Choose a finished blockout of this shot.',
       });
-    const w = projectDefaults(db, shot.project_id).effective.shot_video;
+    const w = shotWorkflowId(db, shot);
     if (w && !guideTag(loadWorkflow(db, w).graph))
       throw badRequest({
         code: 'BLOCKOUT_WORKFLOW',

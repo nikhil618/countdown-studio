@@ -32,8 +32,9 @@ beforeEach(async () => {
     return { content: [{ type: 'text', text: JSON.stringify(answer) }] };
   });
   app = await makeApp({}, { llm: () => llm.client });
-  pid = ProjectDetail.parse((await inject('POST', '/projects', { name: 'Ep-01' })).json()).project
-    .id;
+  pid = ProjectDetail.parse(
+    (await inject('POST', '/projects', { name: 'Ep-01', pattern: 'takes' })).json(),
+  ).project.id;
   await inject('POST', `/projects/${pid}/shots`, {
     request_id: 'r1',
     shots: [

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { SceneCard, ShotCard } from './cards.js';
+import { ProjectPattern, ShotStyle } from './clips.js';
 import { ShotJoin } from './join.js';
 
 // ---------- Library ----------
@@ -211,6 +212,8 @@ export const Project = z.object({
   story: z.string(),
   direction: z.string(),
   frame_shape: FrameShape,
+  /** How its story is broken up into clips. */
+  pattern: ProjectPattern.default('takes'),
   revision: z.number().int(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -225,6 +228,7 @@ export const CreateProjectBody = z.object({
   story: z.string().max(1_000_000).default(''),
   direction: z.string().max(100_000).default(''),
   frame_shape: FrameShape.default('16:9'),
+  pattern: ProjectPattern.default('cuts'),
   /** Library assets to bring in, pinned at their current version. */
   asset_ids: z.array(z.string()).max(500).default([]),
 });
@@ -236,6 +240,7 @@ export const PatchProjectBody = z.object({
   story: z.string().max(1_000_000).optional(),
   direction: z.string().max(100_000).optional(),
   frame_shape: FrameShape.optional(),
+  pattern: ProjectPattern.optional(),
 });
 export type PatchProjectBody = z.infer<typeof PatchProjectBody>;
 
@@ -309,6 +314,8 @@ export const Shot = z.object({
   title: z.string(),
   description: z.string(),
   duration_s: z.number(),
+  /** One take, or a clip with timed cuts inside. */
+  style: ShotStyle.default('take'),
   status: ShotStatus,
   prompt_sections: PromptSections.nullable(),
   /** Written by the Director before it picks refs; cleared when the description changes. */
@@ -346,6 +353,8 @@ export const NewShot = z.object({
   title: z.string().trim().min(1).max(300),
   description: z.string().max(20_000).default(''),
   duration_s: z.number().positive().max(120).default(5),
+  /** Left out, the project's pattern decides; a shot made as one take with another is one take. */
+  style: ShotStyle.optional(),
 });
 
 export const CreateShotsBody = z.object({
@@ -369,6 +378,7 @@ export const PatchShotBody = z.object({
   title: z.string().trim().min(1).max(300).optional(),
   description: z.string().max(20_000).optional(),
   duration_s: z.number().positive().max(120).optional(),
+  style: ShotStyle.optional(),
   status: ShotStatus.optional(),
   prompt_sections: PromptSections.nullable().optional(),
   /** null clears the shot card. */
