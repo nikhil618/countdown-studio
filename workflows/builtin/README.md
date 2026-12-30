@@ -78,6 +78,9 @@ A workflow that saves several pictures lists them in `outputs`, each with a lowe
 | `prop-look-h3-image.json`                                | `prop`            | MiniMax H3 Image int8 (MiniMax license), default |
 | `prop-views-h3-image.json`                               | `prop_views`      | MiniMax H3 Image int8 (MiniMax license), default |
 | `storyboard-panel-h3-image.json`                         | `storyboard`      | MiniMax H3 Image int8 (MiniMax license), default |
+| `character-look-with-dc-sci-fi-h3-image.json`            | `character`       | Same H3 Image + DC Sci-Fi LoRA (optional)        |
+| `scene-look-with-dc-sci-fi-h3-image.json`                | `scene`           | Same H3 Image + DC Sci-Fi LoRA (optional)        |
+| `prop-look-with-dc-sci-fi-h3-image.json`                 | `prop`            | Same H3 Image + DC Sci-Fi LoRA (optional)        |
 | `character-look-qwen-image-2512.json`                    | `character`       | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
 | `character-turnaround-qwen-image-edit-2511.json`         | `character_views` | Qwen-Image-Edit 2511 fp8 + Lightning 4-step LoRA |
 | `scene-look-qwen-image-2512.json`                        | `scene`           | Qwen-Image 2512 fp8 + Lightning 4-step LoRA      |
