@@ -14,6 +14,7 @@ const made: FilmExport = {
 };
 const film = {
   project_id: 'prj_1',
+  frame_shape: '16:9',
   shots: [{ clip: null }, { clip: null }],
   length_s: 251,
 } as Film;
@@ -25,7 +26,8 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
-      if (method !== 'GET') sent.push(`${method} ${url}`);
+      if (method !== 'GET')
+        sent.push(`${method} ${url}${init?.body ? ` ${String(init.body)}` : ''}`);
       if (method === 'POST') {
         const e: FilmExport = { ...made, id: 'exp_2', status: 'running', progress: 0.4, url: null };
         items = [{ ...e, name: 'The Countdown (2).mp4' }, ...items];
@@ -53,13 +55,20 @@ it('exports the film, shows how far it is, and can stop it', async () => {
   expect(
     screen.getByText('One file, 4:11 long, with 2 title cards for missing shots'),
   ).toBeVisible();
+  const size = screen.getByLabelText<HTMLSelectElement>('Export size');
+  expect(size.value).toBe('usual');
+  fireEvent.change(size, { target: { value: 'hd' } });
+  expect(screen.getByText(/0 of 2 shots upscaled/)).toBeVisible();
   fireEvent.click(await screen.findByRole('button', { name: 'Export to MP4' }));
   const bar = await screen.findByLabelText<HTMLProgressElement>('Exporting The Countdown (2).mp4');
   expect(bar.value).toBe(40);
   expect(screen.getByRole('button', { name: 'Export to MP4' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull());
-  expect(sent).toEqual(['POST /api/projects/prj_1/exports', 'DELETE /api/exports/exp_2']);
+  expect(sent).toEqual([
+    'POST /api/projects/prj_1/exports {"hd":true}',
+    'DELETE /api/exports/exp_2',
+  ]);
 });
 
 it('plays, downloads and deletes a finished export', async () => {

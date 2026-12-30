@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
+  ACTIVE_JOB_STATUSES,
   FILM_FPS,
   NEEDS_NEW_PROMPT,
   SIZE_PRESETS,
@@ -11,6 +12,9 @@ import {
   type Job,
   type Preflight,
   type Shot,
+  type TakeUpscale,
+  upscaleSize,
+  usualSize,
 } from '@studio/shared';
 import { ApiError, api } from '../api';
 import { useCurrent } from '../state';
@@ -56,6 +60,8 @@ function joinedWith(shots: Shot[], shot: Shot): Shot[] {
   ].filter((s): s is Shot => !!s);
 }
 
+const upscaling = (u: TakeUpscale) => ACTIVE_JOB_STATUSES.includes(u.status);
+
 function clipOf(j: Job) {
   return j.outputs.find((o) => o.mime.startsWith('video/')) ?? j.outputs[0];
 }
@@ -75,7 +81,12 @@ function Takes({
   const takes = useQuery({
     queryKey: ['takes', shot.id],
     queryFn: () => api.takes(shot.id),
-    refetchInterval: shot.status === 'queued' || shot.status === 'running' ? 4000 : false,
+    refetchInterval: (q) =>
+      shot.status === 'queued' ||
+      shot.status === 'running' ||
+      q.state.data?.some((t) => t.upscaled && upscaling(t.upscaled))
+        ? 4000
+        : false,
   });
   const [picked, setPicked] = useState<string[]>([]);
   /** Counts renders refused because the prompt no longer fits; each one asks for a new prompt. */
@@ -144,6 +155,7 @@ function Takes({
                 take={t}
                 n={n(t)}
                 inCut={shot.cut_job_id === t.id}
+                frame={frame}
                 partOf={t.part ? list.find((x) => x.id === t.part!.job_id) : undefined}
                 number={n}
                 busy={shot.status === 'queued' || shot.status === 'running'}
@@ -227,6 +239,7 @@ function TakePane({
   take,
   n,
   inCut,
+  frame,
   partOf,
   number,
   busy,
@@ -236,6 +249,7 @@ function TakePane({
   take: Job;
   n: number;
   inCut: boolean;
+  frame: keyof typeof SIZE_PRESETS;
   /** The take it keeps, when only part of it was made again. */
   partOf?: Job;
   number: (j: Job) => number;
@@ -254,6 +268,9 @@ function TakePane({
     onSettled: () => void qc.invalidateQueries({ queryKey: ['takes'] }),
   });
   const [redoing, setRedoing] = useState(false);
+  /** Plays the take as it was rendered, to compare it with its upscaled copy. */
+  const [original, setOriginal] = useState(false);
+  const bigger = take.upscaled?.url;
   const clip = clipOf(take);
   const player = useRef<HTMLVideoElement>(null);
   /** Shows the moment just before a cut, so playing on shows it happen. */
@@ -264,6 +281,7 @@ function TakePane({
     `${take.width}×${take.height}`,
     `seed ${take.seed}`,
     take.workflow_name && `${take.workflow_name} v${take.workflow_version}`,
+    take.draft && 'draft',
     take.fast && 'faster attention',
     take.gpu_seconds != null && `${Math.round(take.gpu_seconds)} s on ${take.pod_name ?? 'a pod'}`,
     take.cost != null && `$${take.cost.toFixed(2)}`,
@@ -274,7 +292,7 @@ function TakePane({
         {clip && (
           <video
             ref={player}
-            src={clip.url}
+            src={bigger && !original ? bigger : clip.url}
             controls
             className="h-full w-full object-cover"
             aria-label={`Take ${n}`}
@@ -318,6 +336,15 @@ function TakePane({
       </div>
       <ErrorText error={cut.error} />
       <p className="m-0 text-[13px] text-muted tabular-nums">{facts.join(', ')}</p>
+      {clip && take.frames && (
+        <Upscale
+          take={take}
+          frame={frame}
+          original={original}
+          onOriginal={setOriginal}
+          onChanged={onCut}
+        />
+      )}
       {redoing && take.frames && (
         <RedoPart
           take={{ ...take, frames: take.frames }}
@@ -364,6 +391,106 @@ function TakePane({
           placeholder="What works, what doesn’t"
         />
       </label>
+    </div>
+  );
+}
+
+/** Draws a take bigger, and shows how that is going. */
+function Upscale({
+  take,
+  frame,
+  original,
+  onOriginal,
+  onChanged,
+}: {
+  take: Job;
+  frame: keyof typeof SIZE_PRESETS;
+  original: boolean;
+  onOriginal: (on: boolean) => void;
+  onChanged: () => void;
+}) {
+  const start = useMutation({
+    mutationFn: () => api.upscaleTake(take.id),
+    onSuccess: onChanged,
+  });
+  const cancel = useMutation({
+    mutationFn: () => api.cancelJob(take.upscaled!.job_id),
+    onSettled: onChanged,
+  });
+  const remove = useMutation({
+    mutationFn: () => api.removeUpscale(take.id),
+    onSuccess: () => {
+      onOriginal(false);
+      onChanged();
+    },
+  });
+  const up = take.upscaled;
+  const size = upscaleSize(take, frame);
+  const error = <ErrorText error={start.error ?? cancel.error ?? remove.error} />;
+  if (up && upscaling(up))
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 text-[13px]">
+        <span role="status">
+          Upscaling to {up.width}×{up.height}.{' '}
+          <span className="text-muted">
+            {up.waiting_reason ?? 'The action and the sound stay as they are.'}
+          </span>
+        </span>
+        <button
+          type="button"
+          className={btnLink}
+          disabled={cancel.isPending}
+          onClick={() => cancel.mutate()}
+        >
+          Cancel upscale
+        </button>
+        {error}
+      </div>
+    );
+  if (up?.url)
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 text-[13px]">
+        <span>
+          Upscaled to {up.width}×{up.height}
+          {up.cost != null && ` for $${up.cost.toFixed(2)}`}. The film plays it.
+        </span>
+        <button
+          type="button"
+          aria-pressed={original}
+          className={btnLink}
+          onClick={() => onOriginal(!original)}
+        >
+          {original ? 'Show the upscale' : 'Show the original'}
+        </button>
+        <button
+          type="button"
+          className={btnLink}
+          disabled={remove.isPending}
+          onClick={() => remove.mutate()}
+        >
+          Remove upscale
+        </button>
+        {error}
+      </div>
+    );
+  if (!size) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 text-[13px]">
+      <button
+        type="button"
+        className={btnQuiet}
+        disabled={start.isPending}
+        onClick={() => start.mutate()}
+      >
+        {up ? 'Try the upscale again' : `Upscale to ${size.width}×${size.height}`}
+      </button>
+      <span className="text-muted">
+        {take.joins
+          ? 'Upscale the take it is joined to first, so the join stays clean.'
+          : 'Keeps the action and the sound, and adds detail.'}
+      </span>
+      {up?.error && <span className="text-warn">The upscale failed: {up.error}</span>}
+      {error}
     </div>
   );
 }
@@ -582,14 +709,18 @@ function NextTake({
 }) {
   const sizes = SIZE_PRESETS[frame];
   const [seed, setSeed] = useState<'new' | number>('new');
-  const [size, setSize] = useState(0);
+  const [picked, setSize] = useState<number>();
   const settings = useQuery({ queryKey: ['system-settings'], queryFn: api.systemSettings });
   const [fast, setFast] = useState<boolean>();
+  const [draft, setDraft] = useState<boolean>();
+  const drafting = draft ?? settings.data?.draft_shots ?? false;
+  const size = picked ?? usualSize(frame, drafting);
   const go = useMutation({
     mutationFn: () =>
       api.submitShot(shot.id, {
         ...(seed !== 'new' && { seed }),
         ...(fast !== undefined && { fast }),
+        ...(draft !== undefined && { draft }),
         // A joined shot takes the size of the take it joins.
         ...(!joined.length && {
           size: { width: sizes[size]!.width, height: sizes[size]!.height },
@@ -660,6 +791,21 @@ function NextTake({
           </label>
         ))}
       </fieldset>
+      <label className={`${radio} items-start!`}>
+        <input
+          type="checkbox"
+          checked={drafting}
+          onChange={(e) => setDraft(e.target.checked)}
+          className="mt-0.5 h-[18px] w-[18px] flex-none accent-accent"
+        />
+        <span>
+          Draft
+          <br />
+          <span className="text-[13px] text-muted">
+            8 steps with the speed LoRA, for trying prompts. Upscale the take you pick.
+          </span>
+        </span>
+      </label>
       <label className={`${radio} items-start!`}>
         <input
           type="checkbox"

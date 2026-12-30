@@ -6,7 +6,7 @@ import { isLink, type ComfyGraph } from './graph.js';
 export const HOLD_CLASS = 'CountdownHoldEnds';
 export const SAVE_CLASS = 'CountdownSaveTake';
 export const STUDIO_NODES = [HOLD_CLASS, SAVE_CLASS];
-const READ_CLASS = 'CountdownReadClip';
+export const READ_CLASS = 'CountdownReadClip';
 const LOOK_CLASS = 'CountdownHoldLook';
 /** Added later: a pod with an older copy of the folder lacks these. */
 export const EXTRA_NODES = [READ_CLASS, LOOK_CLASS];

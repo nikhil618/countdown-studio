@@ -1,9 +1,9 @@
 import type { JobDetails, JobSentFile } from '@studio/shared';
 import { nodeTitle, type ComfyGraph } from '../comfy/graph.js';
-import { wireGuide } from '../comfy/guide.js';
-import { namedTakes, wireTakes } from '../comfy/joins.js';
-import { wireSpeed } from '../comfy/speed.js';
-import { applyMapping, needsBlank, placements, runInputsFor } from '../comfy/mapping.js';
+import { namedTakes } from '../comfy/joins.js';
+import { needsBlank, placements, runInputsFor } from '../comfy/mapping.js';
+import { shotGraph } from '../comfy/shotgraph.js';
+import { namedUpscale } from '../comfy/upscale.js';
 import type { Db } from '../db/index.js';
 import { BLANK_SHA } from '../render/dispatcher.js';
 import { getJob, jobRow, ext } from './jobs.js';
@@ -48,12 +48,12 @@ export async function jobDetails(db: Db, id: string): Promise<JobDetails> {
   const guide = r.inputs.guide && podName(r.inputs.guide);
   const graph: ComfyGraph =
     (r.sentGraph as ComfyGraph | null) ??
-    wireTakes(
-      wireSpeed(wireGuide(applyMapping(w.graph, w.mapping, values), guide), {
-        sparse: r.inputs.fast,
-      }),
-      { save: r.kind === 'shot_video', held },
-    );
+    shotGraph(w, values, {
+      ...{ guide, held, sparse: r.inputs.fast },
+      lora: r.inputs.draft ? 'the pod’s speed LoRA' : undefined,
+      save: r.kind === 'shot_video' || r.kind === 'upscale',
+      upscale: await namedUpscale(r, 'the pod’s upscale model', podName),
+    });
   return {
     job: getJob(db, id),
     comfy_prompt_id: r.comfyPromptId ?? null,

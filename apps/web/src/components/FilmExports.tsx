@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Film, FilmExport } from '@studio/shared';
+import { EXPORT_SIZES, HD_SIZES, type Film, type FilmExport } from '@studio/shared';
 import { api } from '../api';
 import { clock } from './FilmPlayer';
 import { Modal } from './ProjectDialogs';
@@ -21,8 +21,11 @@ export function FilmExports({ film }: { film: Film }) {
     refetchInterval: (q) => (q.state.data?.some(busy) ? 1000 : false),
   });
   const refresh = () => qc.invalidateQueries({ queryKey: key });
+  const sharp = film.shots.filter((s) => s.clip?.upscaled).length;
+  const [picked, setPicked] = useState<boolean>();
+  const hd = picked ?? sharp > 0;
   const make = useMutation({
-    mutationFn: () => api.exportFilm(film.project_id),
+    mutationFn: () => api.exportFilm(film.project_id, { hd }),
     onSettled: refresh,
   });
   const [playing, setPlaying] = useState<FilmExport>();
@@ -41,8 +44,24 @@ export function FilmExports({ film }: { film: Film }) {
         >
           Export to MP4
         </button>
+        <select
+          aria-label="Export size"
+          value={hd ? 'hd' : 'usual'}
+          onChange={(e) => setPicked(e.target.value === 'hd')}
+          className="min-h-11 rounded-lg border border-line bg-[#232532] px-2.5 text-sm text-ink"
+        >
+          {(['usual', 'hd'] as const).map((k) => {
+            const { width, height } = (k === 'hd' ? HD_SIZES : EXPORT_SIZES)[film.frame_shape];
+            return (
+              <option key={k} value={k}>
+                {k === 'hd' ? 'Full HD' : 'HD'}, {width}×{height}
+              </option>
+            );
+          })}
+        </select>
         <span className="text-[13px] text-muted">
           One file, {clock(film.length_s)} long
+          {hd && `, ${sharp} of ${film.shots.length} shots upscaled`}
           {cards > 0 && `, with ${cards} title card${cards === 1 ? '' : 's'} for missing shots`}
         </span>
       </div>

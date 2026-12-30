@@ -41,6 +41,13 @@ export function NotSetUp({ p }: { p: Pod }) {
   );
 }
 
+const UPSCALE_LACKS = {
+  comfyui: 'update ComfyUI to 0.44 or later and restart it.',
+  studio_nodes:
+    'copy pod/countdown_continuity into ComfyUI/custom_nodes again and restart ComfyUI.',
+  model: 'run pod/get-draft-files.sh on it for the upscale model and restart ComfyUI.',
+};
+
 export function podMeta(p: Pod): string {
   if (p.state === 'offline')
     return `${p.last_error ?? 'No answer.'} Start it again in RunPod, then it rejoins by itself.`;
@@ -66,6 +73,13 @@ export function podMeta(p: Pod): string {
           ? 'Has every node and model the workflows you use need.'
           : 'Has every node and model the workflows need.',
     );
+    if (p.checks.some((c) => c.upscale_lacks === null)) parts.push('Can upscale takes.');
+    else if (p.checks.some((c) => c.studio_nodes && c.upscale_lacks))
+      parts.push(
+        `Can’t upscale takes yet: ${UPSCALE_LACKS[p.checks.find((c) => c.upscale_lacks)!.upscale_lacks!]}`,
+      );
+    if (p.checks.some((c) => c.studio_nodes) && !p.checks.some((c) => c.speed_lora))
+      parts.push('Can’t render drafts yet: run pod/get-draft-files.sh on it for the speed LoRA.');
     const lacks = (k: 'studio_nodes' | 'studio_extras' | 'studio_redo' | 'sparse_attention') =>
       p.checks!.some((c) => c[k] === false) && !p.checks!.some((c) => c[k]);
     if (lacks('studio_nodes'))

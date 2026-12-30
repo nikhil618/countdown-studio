@@ -25,6 +25,12 @@ export const WorkflowCheck = z.object({
   sparse_attention: z.boolean().optional(),
   /** The H3 video VAE with the retrained decoder, by its name on the pod; null without it. */
   mt_vae: z.string().nullish(),
+  /** The speed LoRA for drafts that fits the workflow's H3 model, by its name on the pod. */
+  speed_lora: z.string().nullish(),
+  /** The H3 upscale model, by its name on the pod; null without it. */
+  upscaler: z.string().nullish(),
+  /** What the pod still lacks to upscale takes; null when it has everything. */
+  upscale_lacks: z.enum(['comfyui', 'studio_nodes', 'model']).nullish(),
   /** A default, or needed by a job that isn't finished. False: missing pieces don't matter now. */
   in_use: z.boolean().optional(),
 });
@@ -301,6 +307,8 @@ export const JobKind = z.enum([
   'asset_view',
   'storyboard',
   'music',
+  /** A finished take, drawn again at a bigger size. */
+  'upscale',
 ]);
 export const JobStatus = z.enum([
   /** In a batch that hasn't been sent yet. */
@@ -367,6 +375,21 @@ export const ClipCheck = z.object({
 });
 export type ClipCheck = z.infer<typeof ClipCheck>;
 
+/** A take's bigger copy, with the same action and sound. */
+export const TakeUpscale = z.object({
+  job_id: z.string(),
+  status: JobStatus,
+  width: z.number().int(),
+  height: z.number().int(),
+  /** null until it is finished. */
+  url: z.string().nullable(),
+  error: z.string().nullable(),
+  /** Why it hasn't gone to a pod yet. */
+  waiting_reason: z.string().nullable(),
+  cost: z.number().nullable(),
+});
+export type TakeUpscale = z.infer<typeof TakeUpscale>;
+
 export const Job = z.object({
   id: z.string(),
   kind: JobKind,
@@ -425,6 +448,10 @@ export const Job = z.object({
   fast: z.boolean().nullish(),
   /** Only these frames (counted from 0) were made again, from this take. */
   part: z.object({ job_id: z.string(), first: z.number().int(), last: z.number().int() }).nullish(),
+  /** Rendered in 8 steps with the speed LoRA. */
+  draft: z.boolean().optional(),
+  /** The take's bigger copy: finished, under way or failed. The film plays a finished one. */
+  upscaled: TakeUpscale.nullish(),
 });
 export type Job = z.infer<typeof Job>;
 
@@ -555,6 +582,8 @@ export const SubmitShotBody = z.object({
   workflow_id: z.string().optional(),
   /** Use the faster H3 attention; left out, the setting decides. */
   fast: z.boolean().optional(),
+  /** Render a quick draft: 8 steps with the speed LoRA. Left out, the setting decides. */
+  draft: z.boolean().optional(),
 });
 export type SubmitShotBody = z.input<typeof SubmitShotBody>;
 
@@ -600,32 +629,70 @@ export const SIZE_PRESETS: Record<FrameShape, { width: number; height: number; l
     '16:9': [
       { width: 1344, height: 768, label: 'H3 native' },
       { width: 1920, height: 1088, label: '1080p' },
-      { width: 832, height: 480, label: '480p draft' },
+      { width: 960, height: 544, label: '540p, for drafts' },
     ],
     '9:16': [
       { width: 768, height: 1344, label: 'H3 native' },
       { width: 1088, height: 1920, label: '1080p' },
-      { width: 480, height: 832, label: '480p draft' },
+      { width: 544, height: 960, label: '540p, for drafts' },
     ],
     '1:1': [
       { width: 960, height: 960, label: '960' },
       { width: 1440, height: 1440, label: '1440' },
-      { width: 640, height: 640, label: '640 draft' },
+      { width: 640, height: 640, label: '640, for drafts' },
     ],
     '2.39:1': [
       { width: 1536, height: 640, label: '640p' },
       { width: 1920, height: 800, label: '800p' },
-      { width: 1056, height: 448, label: '448p draft' },
+      { width: 1056, height: 448, label: '448p, for drafts' },
     ],
   };
 
-/** The film's exported size for each frame shape: a standard video size. */
+/** Which of a shape's sizes a take starts at: the small one for drafts, else H3's own. */
+export const usualSize = (shape: FrameShape, draft: boolean) =>
+  draft ? SIZE_PRESETS[shape].findIndex((s) => s.label.endsWith('for drafts')) : 0;
+
+/** The film's usual exported size for each frame shape: a standard video size. */
 export const EXPORT_SIZES: Record<FrameShape, { width: number; height: number }> = {
   '16:9': { width: 1280, height: 720 },
   '9:16': { width: 720, height: 1280 },
   '1:1': { width: 960, height: 960 },
   '2.39:1': { width: 1536, height: 640 },
 };
+
+/** The film's exported size in full HD, for films with upscaled takes. */
+export const HD_SIZES: Record<FrameShape, { width: number; height: number }> = {
+  '16:9': { width: 1920, height: 1080 },
+  '9:16': { width: 1080, height: 1920 },
+  '1:1': { width: 1080, height: 1080 },
+  '2.39:1': { width: 1920, height: 800 },
+};
+
+/**
+ * The size a take is upscaled to: the smallest one that fills a full HD film, at most twice as
+ * big. H3 needs multiples of 32, so the exact shape comes first and one within 1% after that.
+ * Undefined when the take fills full HD already.
+ */
+export function upscaleSize(
+  take: { width: number; height: number },
+  shape: FrameShape,
+): { width: number; height: number } | undefined {
+  const hd = HD_SIZES[shape];
+  if (take.width >= hd.width && take.height >= hd.height) return undefined;
+  const ratio = take.width / take.height;
+  const sizes: { width: number; height: number; off: number }[] = [];
+  for (let width = Math.ceil(take.width / 32) * 32; width <= take.width * 2; width += 32) {
+    const height = Math.round(width / ratio / 32) * 32;
+    if (width > take.width && height > take.height && height <= take.height * 2)
+      sizes.push({ width, height, off: Math.abs(width / height / ratio - 1) });
+  }
+  const fills = sizes.filter((s) => s.width >= hd.width && s.height >= hd.height);
+  const best =
+    fills.find((s) => s.off < 1e-6) ??
+    fills.find((s) => s.off < 0.01) ??
+    sizes.filter((s) => s.off < 0.01).at(-1);
+  return best && { width: best.width, height: best.height };
+}
 
 /** True when both sides are multiples of 32, as H3 expects. */
 export const fitsH3 = (size: { width: number; height: number }) =>
