@@ -28,7 +28,7 @@ import {
   projects,
   workflows,
 } from '../db/schema.js';
-import { modelFiles, type ComfyGraph } from '../comfy/graph.js';
+import { modelFiles, triggerWord, type ComfyGraph } from '../comfy/graph.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { attachmentStore } from '../lib/attachments.js';
 import { newId } from '../lib/ids.js';
@@ -120,6 +120,7 @@ export function buildDto(db: Db, r: Row): AssetBuild {
       url: `/api/files/${sha256}`,
     })),
     ref_room: refRoom(db, r),
+    trigger_word: loraWord(db, r),
     chat: r.log,
     rounds: r.rounds.map((x) => ({
       note: x.note,
@@ -382,6 +383,20 @@ function refRoom(db: Db, r: Row): number | null {
   if (!id) return null;
   const slots = loadWorkflow(db, id).mapping.pictures.length;
   return Math.min(MAX_BUILD_REFS, Math.max(0, slots - editRef(db, r).length));
+}
+
+/** The word the chosen workflow adds to every prompt for its LoRA. */
+function loraWord(db: Db, r: Row): string | null {
+  const id = defaultsFor(db, r)[r.kind as BuildKind];
+  return id ? triggerWord(loadWorkflow(db, id).graph) : null;
+}
+
+/** Keeps the chat's model from adding a trigger word that the workflow adds by itself. */
+function loraState(db: Db, r: Row): string {
+  const word = loraWord(db, r);
+  return word
+    ? `\n[The ${r.kind} workflow loads a LoRA and puts its trigger word, ${word}, before every prompt by itself. Never write a trigger word in "prompt" or in the exact words, and take out one that is there. If the filmmaker asks for one, say that ${word} is already added.]`
+    : '';
 }
 
 /** Cuts the front figure out of a sheet of several and stores it. Undefined if it can't be read. */
@@ -1480,7 +1495,9 @@ export async function builderMessage(
         : '';
     const messages = withUserMessage(
       r0.messages as MessageParam[],
-      text + state + (r0.look ? '' : addsState(r0) + refsState(db, row(db, id))),
+      text +
+        state +
+        (r0.look ? '' : addsState(r0) + refsState(db, row(db, id)) + loraState(db, r0)),
       [
         ...attachments,
         ...(r0.messages.length ? [] : currentShown(db, r0)),

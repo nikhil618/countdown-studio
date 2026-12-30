@@ -195,3 +195,32 @@ describe('reference pictures of a build', () => {
     );
   });
 });
+
+describe('the trigger word of a LoRA', () => {
+  it('is shown on the build and told to the chat model, only when the workflow adds one', async () => {
+    const fake = script(looks({}));
+    app = await makeApp(
+      { DATA_DIR: dir, BUILTIN_WORKFLOWS_DIR: BUILTINS },
+      { llm: () => fake.client },
+    );
+    let b = await newBuild();
+    expect(b.trigger_word).toBeNull();
+    const fams = (await inject('GET', '/api/workflows')).json() as {
+      name: string;
+      purpose: string;
+      live: { id: string };
+    }[];
+    const sciFi = fams.find((f) => f.purpose === 'character' && f.name.includes('DC Sci-Fi'))!;
+    await inject('PUT', '/api/workflow-defaults', {
+      purpose: 'character',
+      workflow_id: sciFi.live.id,
+    });
+    b = await say(b.id, 'A boy of the future');
+    expect(b.trigger_word).toBe('DCSC1F1');
+    expect(JSON.stringify(fake.requests[0]!.messages.at(-1))).toContain(
+      'puts its trigger word, DCSC1F1, before every prompt by itself',
+    );
+    // The word stays out of the prompt the studio keeps: the workflow adds it.
+    expect(jobOf(b).prompt).not.toContain('DCSC1F1');
+  });
+});
