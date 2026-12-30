@@ -3,6 +3,7 @@ import { and, count, desc, eq, inArray, isNull, lt, ne } from 'drizzle-orm';
 import {
   ACTIVE_JOB_STATUSES,
   JOB_GROUP_STATUSES,
+  ON_POD_STATUSES,
   SIZE_PRESETS,
   fitsH3,
   type JobGroup,
@@ -537,8 +538,42 @@ export function createShotJob(
       .run();
     if (status === 'queued') setShotStatus(tx as unknown as Db, shotId, 'queued');
   });
+  if (status === 'queued') replaceLost(db, id);
   recordRepairs(db, { jobId: id, shotId, projectId: plan.projectId }, promptRepairs(db, shotId));
   return getJob(db, id);
+}
+
+/**
+ * A queued render takes the place of its shot's renders that were lost with their pod, or one of
+ * those would carry on beside it if the pod came back. Shots that wait for a lost take wait for
+ * the new one, when it is as big as they were lined up for.
+ */
+export function replaceLost(db: Db, id: string) {
+  const r = jobRow(db, id);
+  if (!r.shotId) return;
+  const lost = db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.shotId, r.shotId), eq(jobs.kind, 'shot_video'), eq(jobs.status, 'lost')))
+    .all()
+    .filter((j) => !j.inputs.part);
+  if (!lost.length) return;
+  db.transaction((t) => {
+    const tx = t as unknown as Db;
+    for (const old of lost) {
+      if (old.width === r.width && old.height === r.height)
+        for (const j of waitingOn(tx, old.id)) {
+          const wait = { ...j.inputs.wait };
+          if (wait.after?.job_id === old.id) wait.after = { ...wait.after, job_id: id };
+          if (wait.before?.job_id === old.id) wait.before = { ...wait.before, job_id: id };
+          tx.update(jobs)
+            .set({ inputs: { ...j.inputs, wait } })
+            .where(eq(jobs.id, j.id))
+            .run();
+        }
+      finishJob(tx, old.id, 'canceled');
+    }
+  });
 }
 
 export const submitShot = (db: Db, shotId: string, input: SubmitShotBody): Job =>
@@ -1100,20 +1135,22 @@ export function finishJob(
   }
 }
 
+/** Renders not sent yet that are made from the take this job makes. */
+const waitingOn = (db: Db, id: string) =>
+  db
+    .select()
+    .from(jobs)
+    .where(inArray(jobs.status, ['staged', 'queued']))
+    .all()
+    .filter((j) => j.inputs.wait?.after?.job_id === id || j.inputs.wait?.before?.job_id === id);
+
 /**
  * Passes a job's end on to the ones that wait for its take: they are built onto it now, or end
  * too. The takes of a joined run go in the cut by themselves where the shot has none there.
  */
 function tellWaiting(db: Db, id: string) {
   const r = jobRow(db, id);
-  const waits = (j: JobRow) =>
-    j.inputs.wait?.after?.job_id === id || j.inputs.wait?.before?.job_id === id;
-  const waiting = db
-    .select()
-    .from(jobs)
-    .where(inArray(jobs.status, ['staged', 'queued']))
-    .all()
-    .filter(waits);
+  const waiting = waitingOn(db, id);
   if (r.status === 'succeeded' && r.shotId && (waiting.length || r.inputs.run)) {
     if (!getShot(db, r.shotId).cut_job_id) setCut(db, r.shotId, id);
   }
@@ -1163,7 +1200,10 @@ function tellPanels(db: Db, id: string) {
   }
 }
 
-/** A shot shows the state of its newest job: queued or running while any is, else its latest result. */
+/**
+ * A shot shows the state of its newest job: queued or running while any is, else its latest
+ * result. A render lost with its pod counts as failed, so the shot can be rendered again.
+ */
 export function refreshShotStatus(db: Db, shotId: string) {
   const list = db
     .select({ status: jobs.status })
@@ -1172,13 +1212,10 @@ export function refreshShotStatus(db: Db, shotId: string) {
     .orderBy(desc(jobs.createdAt))
     .all();
   let status: ShotStatus;
-  if (
-    list.some((j) => j.status !== 'queued' && ACTIVE_JOB_STATUSES.includes(j.status as JobStatus))
-  )
-    status = 'running';
+  if (list.some((j) => (ON_POD_STATUSES as string[]).includes(j.status))) status = 'running';
   else if (list.some((j) => j.status === 'queued')) status = 'queued';
   else if (list.some((j) => j.status === 'succeeded')) status = 'succeeded';
-  else if (list[0]?.status === 'failed') status = 'failed';
+  else if (list[0]?.status === 'failed' || list[0]?.status === 'lost') status = 'failed';
   else status = 'approved';
   setShotStatus(db, shotId, status);
 }

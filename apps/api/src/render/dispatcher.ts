@@ -152,6 +152,13 @@ export class Dispatcher {
         this.requeue(r.id);
       }
     }
+    // Before 2026-12-30 a shot kept saying it was rendering after its render was lost.
+    const lost = this.db
+      .selectDistinct({ shotId: jobs.shotId })
+      .from(jobs)
+      .where(eq(jobs.status, 'lost'))
+      .all();
+    for (const { shotId } of lost) if (shotId) refreshShotStatus(this.db, shotId);
   }
 
   async pingAll() {

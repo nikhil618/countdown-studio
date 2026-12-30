@@ -444,6 +444,26 @@ describe('a joined run sent at once', () => {
     expect((await settle(next.json().id)).joins!.after!.job_id).toBe(first.json().id);
   });
 
+  it('waits for the new take when one that was lost with its pod is rendered again', async () => {
+    const [a, b, c] = await run();
+    const sent = z.array(Job).parse((await sendRun(a)).json());
+    app.dispatcher['db'].update(jobs).set({ status: 'lost' }).where(eq(jobs.id, sent[0]!.id)).run();
+    const again = await submit(a);
+    expect(again.statusCode, again.body).toBe(202);
+    const states = async () =>
+      Promise.all(
+        sent.map(async (j) => Job.parse((await inject('GET', `/jobs/${j.id}`)).json()).status),
+      );
+    expect(await states()).toEqual(['canceled', 'queued', 'queued']);
+    await settle(again.json().id);
+    expect((await settle(sent[1]!.id)).joins!.after!.job_id).toBe(again.json().id);
+    expect((await settle(sent[2]!.id)).status).toBe('succeeded');
+    expect((await shots()).slice(1).map((s) => [s.id, s.join?.state])).toEqual([
+      [b.id, 'joined'],
+      [c.id, 'joined'],
+    ]);
+  });
+
   it('stops the shots after one that failed or was canceled, and says why', async () => {
     const [a, , c] = await run();
     pod.failNext = true;

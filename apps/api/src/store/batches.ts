@@ -19,7 +19,15 @@ import { batches, jobs, llmCalls, projects } from '../db/schema.js';
 import { recordBlocked } from './issues.js';
 import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
-import { createShotJob, finishJob, jobDtos, jobRow, preflight, refreshShotStatus } from './jobs.js';
+import {
+  createShotJob,
+  finishJob,
+  jobDtos,
+  jobRow,
+  preflight,
+  refreshShotStatus,
+  replaceLost,
+} from './jobs.js';
 import { renderOrder } from './joins.js';
 import { shotDtos } from './shots.js';
 
@@ -202,7 +210,10 @@ export function sendBatch(db: Db, projectId: string): Batch {
       .where(and(eq(jobs.batchId, d.id), eq(jobs.status, 'staged')))
       .run();
   });
-  for (const j of staged) refreshShotStatus(db, j.shotId!);
+  for (const j of staged) {
+    refreshShotStatus(db, j.shotId!);
+    replaceLost(db, j.id);
+  }
   return batchDto(db, db.select().from(batches).where(eq(batches.id, d.id)).get()!);
 }
 
