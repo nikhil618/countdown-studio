@@ -51,6 +51,7 @@ beforeEach(async () => {
       { shot: 'S9-C9', seconds: 5, ...shotCard({ job: 'No such shot' }) },
     ],
     left_out: ['"It broke," he says.', ' '],
+    clothes: [],
   };
 });
 afterEach(() => app.close());
@@ -63,6 +64,7 @@ describe('cards', () => {
       scene: true,
       left_out: ['"It broke," he says.'],
       lengths: [{ shot: 'S2-C1', seconds: 9 }],
+      clothes: [],
     });
     expect(asked()).toContain('Just before it: S1-C1');
     let d = await film();
@@ -70,7 +72,13 @@ describe('cards', () => {
     expect(d.shots.map((s) => s.card?.job)).toEqual([undefined, 'He hides the light', 'She knows']);
 
     // Nothing missing: the model isn't asked.
-    expect((await draft()).json()).toEqual({ shots: [], scene: false, left_out: [], lengths: [] });
+    expect((await draft()).json()).toEqual({
+      shots: [],
+      scene: false,
+      left_out: [],
+      lengths: [],
+      clothes: [],
+    });
     expect(llm.requests).toHaveLength(1);
 
     // A cleared card is written again; the others and the scene card stay as they are.
@@ -170,6 +178,7 @@ describe('cards', () => {
         ...shotCard({ job: n, framing: `${n} view`, starts: `${n} start`, ends: `${n} end` }),
       })),
       left_out: [],
+      clothes: [],
     });
     const stale = async () => (await film()).shots.map((s) => s.card_stale);
     answer = reply('Cut');

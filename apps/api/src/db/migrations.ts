@@ -533,4 +533,17 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX jobs_upscale_of ON jobs(upscale_of);
   ALTER TABLE exports ADD COLUMN hd INTEGER NOT NULL DEFAULT 0;
   `,
+  // Which picture of a character every shot of a scene uses. No picture yet: the story dresses
+  // them in something their picture doesn't show, and the filmmaker has to choose.
+  `
+  CREATE TABLE scene_looks (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    part TEXT NOT NULL,
+    asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    picture TEXT,
+    story TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, part, asset_id)
+  );
+  `,
 ];

@@ -115,6 +115,7 @@ const cards = (codes: string[]) => ({
     seconds: 5,
   })),
   left_out: ['Kai promises June he will be quick.'],
+  clothes: [],
 });
 let n = 0;
 const fake = fakeLlm(async (p) => {

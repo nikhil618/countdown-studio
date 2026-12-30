@@ -11,6 +11,7 @@ import {
   PinAssetBody,
   SetJoinBody,
   SetSceneCardBody,
+  SetSceneLookBody,
   ShotMaterialsBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
@@ -27,6 +28,7 @@ import {
   unpinAsset,
 } from '../store/projects.js';
 import { saveSceneCard } from '../store/cards.js';
+import { setSceneLook } from '../store/looks.js';
 import { setJoin } from '../store/joins.js';
 import { createShots, deleteShot, getShot, patchShot, setMaterials } from '../store/shots.js';
 
@@ -79,6 +81,14 @@ export async function projectRoutes(app: FastifyInstance, opts: { db: Db }) {
     const b = parse(SetSceneCardBody, req.body);
     if (!getProject(db, id).parts.some((p) => p.title === b.part)) throw notFound('Scene');
     saveSceneCard(db, id, b.part, b.card);
+    return getProject(db, id);
+  });
+
+  app.put('/projects/:id/scene-look', async (req) => {
+    const { id } = parse(Id, req.params);
+    const b = parse(SetSceneLookBody, req.body);
+    if (!getProject(db, id).parts.some((p) => p.title === b.part)) throw notFound('Scene');
+    setSceneLook(db, id, b);
     return getProject(db, id);
   });
 

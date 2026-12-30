@@ -35,8 +35,16 @@ export const SCENE_CARD_FIELDS: readonly Field<keyof SceneCard>[] = [
   { key: 'camera', label: 'Camera side', hint: 'The side of the room the camera stays on' },
   { key: 'light', label: 'Light', hint: 'Where the light comes from, and what it falls on' },
   { key: 'sound', label: 'Sound', hint: 'The sounds under the whole scene' },
-  { key: 'starts', label: 'Starts with', hint: 'Clothes, props and hands as the scene opens' },
-  { key: 'ends', label: 'Ends with', hint: 'Clothes, props and hands as the scene closes' },
+  {
+    key: 'starts',
+    label: 'Starts with',
+    hint: 'Props and hands as the scene opens, and what is wet, torn or dirty',
+  },
+  {
+    key: 'ends',
+    label: 'Ends with',
+    hint: 'Props and hands as the scene closes, and what is wet, torn or dirty',
+  },
 ];
 
 export const SHOT_CARD_FIELDS: readonly Field<keyof ShotCard>[] = [
@@ -71,6 +79,24 @@ export const SetSceneCardBody = z.object({
 });
 export type SetSceneCardBody = z.input<typeof SetSceneCardBody>;
 
+/** Which of a character's pictures a scene uses, and so what they wear in all of its shots. */
+export const SceneLook = z.object({
+  asset_id: z.string(),
+  /** Empty for the usual picture; null while the filmmaker has yet to choose. */
+  picture: z.string().nullable(),
+  /** What the story or a shot has them wear that their picture doesn't show. */
+  story: z.string(),
+});
+export type SceneLook = z.infer<typeof SceneLook>;
+
+export const SetSceneLookBody = z.object({
+  part: z.string().trim().max(200),
+  asset_id: z.string(),
+  /** Empty for the usual picture; null takes the choice back. */
+  picture: z.string().max(200).nullable(),
+});
+export type SetSceneLookBody = z.input<typeof SetSceneLookBody>;
+
 export const DraftCardsBody = z.object({
   part: z.string().trim().max(200),
   /** Write over the cards that are there. Left out, only the missing ones are written. */
@@ -91,5 +117,12 @@ export const DraftCardsResult = z.object({
   left_out: z.array(z.string()),
   /** Shots whose action and lines need a clearly different length, by code. */
   lengths: z.array(z.object({ shot: z.string(), seconds: z.number() })).default([]),
+  /**
+   * Whose clothes in the story don't match their picture. No card is written until the
+   * filmmaker chooses.
+   */
+  clothes: z
+    .array(z.object({ asset_id: z.string(), name: z.string(), story: z.string() }))
+    .default([]),
 });
 export type DraftCardsResult = z.infer<typeof DraftCardsResult>;

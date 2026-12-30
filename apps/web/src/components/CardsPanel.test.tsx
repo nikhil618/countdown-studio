@@ -22,7 +22,7 @@ const shot = {
 const detail = (s: Shot, assets: unknown[], more: Shot[] = []) =>
   ({
     project: { id: 'prj_1' },
-    parts: [{ number: 1, title: 'Gran', card: null }],
+    parts: [{ number: 1, title: 'Gran', card: null, looks: [] }],
     shots: [s, ...more],
     assets,
   }) as unknown as ProjectDetail;
@@ -85,7 +85,10 @@ it('adds the picture of someone on the card who has none', async () => {
       card: ShotCard.parse({ framing: 'Kai by the door, June at the bench' }),
     },
     shot,
-    [kai, { asset_id: 'ast_j', kind: 'character', name: 'June Mercer' }],
+    [
+      { ...kai, views: [] },
+      { asset_id: 'ast_j', kind: 'character', name: 'June Mercer', views: [] },
+    ],
   );
   fireEvent.click(screen.getByRole('button', { name: 'Add June Mercer to the pictures' }));
   await waitFor(() => expect(sent).toHaveLength(1));
@@ -139,4 +142,41 @@ it('says nothing of the shots beside a cut', () => {
   show({ ...shot, card }, shot, [], [{ ...shot, id: 'shot_2', code: 'S1-C2', card }]);
   expect(screen.queryByText(/one unbroken take/i)).toBeNull();
   expect(screen.queryByRole('button', { name: /Update/ })).toBeNull();
+});
+
+it('asks what someone wears in the scene, and sends the picture that was chosen', async () => {
+  const kai = {
+    asset_id: 'ast_kai',
+    kind: 'character',
+    name: 'Kai',
+    views: [{ name: 'Dry clothes', url: '/d' }],
+  };
+  const s = {
+    ...shot,
+    refs: [{ asset_id: 'ast_kai', role: 'picture', name: 'Kai', kind: 'character' }],
+  } as Shot;
+  sent.length = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      sent.push([`${init?.method} ${url}`, JSON.parse(init!.body as string)]);
+      return Response.json({ detail: 'Offline' }, { status: 503 });
+    }),
+  );
+  const looks = [{ asset_id: 'ast_kai', picture: null, story: 'thrift-store jacket' }];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CardsPanel
+        detail={{ ...detail(s, [kai]), parts: [{ number: 1, title: 'Gran', card: null, looks }] }}
+        shot={s}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText(/The story has Kai in “thrift-store jacket”/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Kai'), { target: { value: 'Dry clothes' } });
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual([
+    'PUT /api/projects/prj_1/scene-look',
+    { part: 'Gran', asset_id: 'ast_kai', picture: 'Dry clothes' },
+  ]);
 });

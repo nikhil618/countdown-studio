@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SceneCard, ShotCard } from './cards.js';
+import { SceneCard, SceneLook, ShotCard } from './cards.js';
 import { ProjectPattern, ShotStyle } from './clips.js';
 import { ShotJoin } from './join.js';
 
@@ -361,7 +361,13 @@ export const ProjectDetail = z.object({
   project: Project,
   /** Its scenes, each with its scene card. */
   parts: z.array(
-    z.object({ number: z.number().int(), title: z.string(), card: SceneCard.nullable() }),
+    z.object({
+      number: z.number().int(),
+      title: z.string(),
+      card: SceneCard.nullable(),
+      /** What its characters wear, where that was settled or needs settling. */
+      looks: z.array(SceneLook).default([]),
+    }),
   ),
   shots: z.array(Shot),
   assets: z.array(ProjectAsset),

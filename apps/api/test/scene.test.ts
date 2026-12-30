@@ -57,6 +57,7 @@ async function studio(fits = true) {
           ...{ shot, seconds: 5 },
         })),
         left_out: ['Kai says "Quick."'],
+        clothes: [],
       });
     }
     if (p.output_config?.format) {

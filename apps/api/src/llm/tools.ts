@@ -34,6 +34,7 @@ import { projectPlaces } from '../store/places.js';
 import { joinedSides, setJoin, unpromptedJoins } from '../store/joins.js';
 import { castWithoutPicture } from '../store/cast.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
+import { askText, clothesBrief, clothesToSettle, lookFor } from '../store/looks.js';
 import { sceneCard } from '../store/cards.js';
 import { promptStyle, withTrigger } from '../store/clipstyle.js';
 import { openSuggestions, shotsReady } from '../store/ready.js';
@@ -162,7 +163,10 @@ const withRefs = (env: ToolEnv, s: Shot, refs: ReturnType<typeof resolveRefs>): 
     ...s,
     refs: refs.map((r) => {
       const a = all.find((x) => x.asset_id === r.asset_id)!;
-      const picture = r.picture ?? s.refs.find((x) => x.asset_id === r.asset_id)?.picture;
+      const picture =
+        r.picture ??
+        s.refs.find((x) => x.asset_id === r.asset_id)?.picture ??
+        lookFor(env.db, env.projectId, s.part, r.asset_id);
       return {
         ...{ asset_id: r.asset_id, role: r.role, name: a.name, kind: a.kind },
         ...{ version: a.version, url: a.url },
@@ -258,6 +262,9 @@ export async function writePromptSections(
   shot: Shot,
   notes: string,
 ): Promise<WrittenPrompt> {
+  // Clothes are settled first, or this prompt would make up its own.
+  const clothes = clothesToSettle(env.db, env.projectId, shot.part, [shot]);
+  if (clothes.length) throw new ToolError(askText(clothes));
   const sys = systemPrompt(env.db, 'shot_prompt', {
     projectId: env.projectId,
     shotId: shot.id,
@@ -309,6 +316,7 @@ export async function writePromptSections(
     styleBrief(env.db, shot),
     voiceless,
     cards,
+    clothesBrief(shot),
     strangers,
     cuts && `${cuts}${only}`,
     blockout,
@@ -754,6 +762,14 @@ export const TOOLS = [
       const s = changeable(env, i.shot);
       const refs = resolveRefs(env.db, env.projectId, i.pictures, i.voices);
       if (!s.staging) throw needsPlan(s);
+      for (const r of refs) {
+        const look = lookFor(env.db, env.projectId, s.part, r.asset_id);
+        if (look === null || r.picture === undefined || r.picture === look) continue;
+        const a = projectAssetList(env.db, env.projectId).find((x) => x.asset_id === r.asset_id)!;
+        throw new ToolError(
+          `The filmmaker chose ${refLabel({ name: a.name, picture: look || LOOK_NAME })} for every shot of this scene. Use that one. Only they can change it, under Clothes on Direct.`,
+        );
+      }
       const next = withRefs(env, s, refs);
       const places = projectPlaces(env.db, env.projectId).filter((x) =>
         refs.some((r) => r.asset_id === x.asset_id),
@@ -874,7 +890,7 @@ export const TOOLS = [
               .string()
               .max(2000)
               .describe(
-                'What it looks like, for the asset builder: age, build, clothes, materials, light. For a place: what the camera sees, and from where',
+                "What it looks like, for the asset builder: age, build, clothes, materials, light. For a close-up of someone in the project, like their hands: the same clothes as in that person's picture, in the library's words. For a place: what the camera sees, and from where",
               ),
             shots: z.array(ShotCode).max(500).default([]),
           }),
@@ -964,6 +980,11 @@ export const TOOLS = [
         undefined,
         alone?.id,
       );
+      if (out.clothes.length)
+        return {
+          result: `No card was written. ${askText(out.clothes)} Tell the filmmaker this in a line or two and stop here: draft the cards after they chose. Never choose for them.`,
+          label: `Asked what ${nameList(out.clothes.map((x) => x.name))} ${out.clothes.length === 1 ? 'wears' : 'wear'} in this scene`,
+        };
       const lines: string[] = [];
       for (const { shot, seconds } of out.lengths) {
         const s = findShot(db, env.projectId, shot);
