@@ -59,6 +59,27 @@ it('moves on to the latest build when the one in the address was deleted', async
   expect(asked.filter((p) => p === '/api/asset-builds/build_deleted')).toHaveLength(1);
 });
 
+it('says which trigger word the workflow adds by itself', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.split('?')[0] === '/api/asset-builds/build_arena'
+        ? Response.json({ ...build('build_arena'), trigger_word: 'DCSC1F1' })
+        : Response.json({ detail: 'Not found' }, { status: 404 }),
+    ),
+  );
+  const router = createRouter({
+    routeTree: makeRouter().routeTree,
+    history: createMemoryHistory({ initialEntries: ['/library/build?build=build_arena'] }),
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('DCSC1F1')).toBeInTheDocument();
+});
+
 it('asks which picture is the cover when a view was corrected after the look', async () => {
   const picture = (job_id: string) => ({
     job_id,

@@ -443,6 +443,8 @@ export const AssetBuild = z.object({
   refs: z.array(BuildRef.extend({ url: z.string() })).default([]),
   /** How many references the chosen workflow takes; null when no workflow is chosen. */
   ref_room: z.number().int().nullable().default(null),
+  /** The word the chosen workflow puts before every prompt to switch on its LoRA. */
+  trigger_word: z.string().nullable().default(null),
   chat: z.array(
     z.object({
       you: z.boolean(),

@@ -798,6 +798,13 @@ function Builder({
             {step}
           </p>
           {!b.look && !saved && <RefPictures b={b} set={set} about={initialDraft} />}
+          {!b.look && !saved && b.trigger_word && (
+            <p className="m-0 text-[13px] text-muted">
+              The {b.kind} workflow adds its LoRA’s trigger word,{' '}
+              <code className="text-[#cfd3e5]">{b.trigger_word}</code>, to every prompt. You don’t
+              need to ask for it.
+            </p>
+          )}
           {!b.rounds.length && (
             <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center gap-4 rounded-lg bg-[#1b1d2c] p-8">
               <p className="m-0 max-w-[420px] text-center text-[17px] text-[#cfd3e5]">

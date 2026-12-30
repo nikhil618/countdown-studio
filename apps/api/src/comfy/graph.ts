@@ -39,6 +39,16 @@ export function asGraph(value: unknown): ComfyGraph {
 export const nodeTitle = (id: string, n: ComfyNode) =>
   n._meta?.title?.trim() || `${n.class_type} ${id}`;
 
+/** The word a workflow puts before every prompt for its LoRA: the text of a "trigger word" node. */
+export function triggerWord(graph: ComfyGraph): string | null {
+  for (const n of Object.values(graph)) {
+    const text = n.inputs.string_a;
+    if (/trigger word/i.test(n._meta?.title ?? '') && typeof text === 'string')
+      return text.trim().replace(/[.,]+$/, '') || null;
+  }
+  return null;
+}
+
 const OUTPUT_CLASSES =
   /^(SaveImage|PreviewImage|SaveVideo|SaveAnimatedWEBP|SaveAnimatedPNG|VHS_VideoCombine|SaveWEBM|SaveAudio|.*Save.*)$/;
 const IMAGE_LOADERS = /^(LoadImage|LoadImageMask|ETN_LoadImageBase64)$/;
