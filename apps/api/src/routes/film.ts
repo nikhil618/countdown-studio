@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { Trim } from '@studio/shared';
+import { ExportBody, Trim } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { parse } from '../lib/http.js';
@@ -23,7 +23,9 @@ export async function filmRoutes(
 
   app.get('/projects/:id/exports', async (req) => exporter.list(parse(Id, req.params).id));
   app.post('/projects/:id/exports', async (req, reply) =>
-    reply.status(201).send(await exporter.add(parse(Id, req.params).id)),
+    reply
+      .status(201)
+      .send(await exporter.add(parse(Id, req.params).id, parse(ExportBody, req.body ?? {}))),
   );
   /** Stops an export that is being made, or deletes a finished one with its file. */
   app.delete('/exports/:id', async (req, reply) => {

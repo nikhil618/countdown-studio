@@ -383,7 +383,7 @@ function Actions({
     case 'failed':
       return (
         <>
-          {(j.kind === 'shot_video' || j.kind === 'test') && (
+          {(j.kind === 'shot_video' || j.kind === 'test' || j.kind === 'upscale') && (
             <button type="button" className={btnQuiet} disabled={busy} onClick={() => again(j.id)}>
               Try again
             </button>

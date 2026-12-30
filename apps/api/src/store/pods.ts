@@ -374,7 +374,7 @@ const checkOf = (p: PodRow, workflowId: string) =>
 export function podFitsWorkflow(p: PodRow, workflowId: string): boolean | undefined {
   const c = checkOf(p, workflowId);
   // Checks made before the studio looked for its newest nodes don't say whether the pod has them.
-  if (!c || c.studio_redo === undefined) return undefined;
+  if (!c || c.upscale_lacks === undefined) return undefined;
   return c.missing_nodes.length === 0 && c.missing_models.length === 0;
 }
 
@@ -385,13 +385,20 @@ export const hasStudioNodes = (p: PodRow, workflowId: string) =>
 /** What the pod's last check found that makes H3 shots faster or cleaner. */
 export function podSpeed(p: PodRow, workflowId: string) {
   const c = checkOf(p, workflowId);
-  return { sparse: !!c?.sparse_attention, mtVae: c?.mt_vae ?? null };
+  return {
+    sparse: !!c?.sparse_attention,
+    mtVae: c?.mt_vae ?? null,
+    lora: c?.speed_lora ?? null,
+    upscaler: c?.upscaler ?? null,
+  };
 }
 
 /** Does the pod have the studio's nodes that this job needs, if it needs any? */
 export function hasNodesFor(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>) {
-  const { joins, part } = j.inputs;
+  const { joins, part, draft, upscale } = j.inputs;
   const c = checkOf(p, j.workflowId);
+  if (draft && !c?.speed_lora) return false;
+  if (upscale) return c?.upscale_lacks === null && (!upscale.clip || !!c.studio_extras);
   if (part) return !!c?.studio_redo && (!part.clip || !!c.studio_extras);
   if (!joins) return true;
   return !!c?.studio_nodes && (!needsExtras(joins) || !!c.studio_extras);
@@ -408,9 +415,29 @@ const NO_STUDIO_NODES =
 const OLD_STUDIO_NODES =
   'The Countdown Studio nodes on your pods are too old for this render. Copy the pod/countdown_continuity folder into ComfyUI/custom_nodes again, over the old one, and restart ComfyUI.';
 
+const NO_SPEED_LORA =
+  'No pod has the speed LoRA that drafts need. Run pod/get-draft-files.sh on the pod, then press Check, or render without Draft.';
+const UPSCALE_LACKS = {
+  comfyui:
+    'Upscaling needs ComfyUI 0.44 or later on the pod. Update ComfyUI, restart it, then press Check.',
+  studio_nodes: OLD_STUDIO_NODES,
+  model:
+    'No pod has the H3 upscale model. Run pod/get-draft-files.sh on the pod, restart ComfyUI, then press Check.',
+};
+
 /** Why pods that fit the job's workflow still can't take it. */
-export const nodesMissing = (all: PodRow[], j: Pick<JobRow, 'workflowId'>) =>
-  all.some((p) => hasStudioNodes(p, j.workflowId)) ? OLD_STUDIO_NODES : NO_STUDIO_NODES;
+export function nodesMissing(all: PodRow[], j: Pick<JobRow, 'workflowId' | 'inputs'>) {
+  const checks = all.flatMap((p) => checkOf(p, j.workflowId) ?? []);
+  if (j.inputs.draft && !checks.some((c) => c.speed_lora)) return NO_SPEED_LORA;
+  if (!checks.some((c) => c.studio_nodes)) return NO_STUDIO_NODES;
+  if (j.inputs.upscale) {
+    const lacks = checks.flatMap((c) => c.upscale_lacks ?? []);
+    // The pod that is closest to having everything.
+    const closest = (['model', 'studio_nodes', 'comfyui'] as const).find((l) => lacks.includes(l));
+    if (closest) return UPSCALE_LACKS[closest];
+  }
+  return OLD_STUDIO_NODES;
+}
 
 /** Pods that can take another job now, least busy first. */
 export function podsWithRoom(db: Db): PodRow[] {

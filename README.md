@@ -471,6 +471,24 @@ take beside the old one.
 
 This needs the newest copy of the studio's nodes on the pod (see above).
 
+### Drafts, then upscaling
+
+Try prompts with quick drafts, then make only the takes you pick bigger.
+
+1. On the pod, run `pod/get-draft-files.sh`, copy `pod/countdown_continuity` into
+   `ComfyUI/custom_nodes` again, restart ComfyUI and press **Check**. ComfyUI has to be 0.44 or
+   later. The script gets the 8-step Turbo Fusion LoRA and the H3 upscale model. Check that their
+   licences fit your film.
+2. On a shot's **Takes** page, tick **Draft**, which picks the 540p size too. The studio adds the LoRA to the
+   workflow and renders in 8 steps. **Settings** has a switch that makes every shot a draft. A
+   workflow that has a speed LoRA already is left as it is.
+3. Press **Upscale** on the take you like. It isn't rendered from the start: the take's saved data is
+   made bigger and only the last eighth of the steps is done on it, so the action stays, and the sound
+   is kept exactly. Clips over 5 seconds are drawn in overlapping parts to save memory. For shots
+   joined into one take, upscale them in the order they were rendered.
+4. The film plays the upscaled copy. **Export to MP4** offers full HD, which is chosen by itself once a
+   shot is upscaled.
+
 ### Faster H3 shots
 
 On a pod with ComfyUI 0.48 or later, the studio adds ComfyUI's own **Model Sparse Attention** node to

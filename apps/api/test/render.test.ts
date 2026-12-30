@@ -228,6 +228,9 @@ describe('pods', () => {
         studio_redo: false,
         sparse_attention: false,
         mt_vae: null,
+        speed_lora: null,
+        upscaler: null,
+        upscale_lacks: 'comfyui',
         in_use: true,
       },
     ]);
@@ -377,8 +380,8 @@ describe('shot renders', () => {
       kind: 'test',
       status: 'succeeded',
       shot_id: null,
-      width: 832,
-      height: 480,
+      width: 960,
+      height: 544,
     });
     expect(pod!.prompts[0]!.graph['6']).toBeUndefined();
   });

@@ -105,7 +105,8 @@ function uses(db: Db, found: Found) {
     for (const row of db.$client.prepare(`SELECT * FROM "${name}"${only}`).iterate()) {
       const r = row as Record<string, unknown>;
       const id = name === 'jobs' ? (r.id as string) : '';
-      const to = takes.has(id) ? out.takes : pictures.has(id) ? out.pictures : out.kept;
+      const take = takes.has(id) || (name === 'jobs' && takes.has(r.upscale_of as string));
+      const to = take ? out.takes : pictures.has(id) ? out.pictures : out.kept;
       for (const v of Object.values(r))
         if (typeof v === 'string')
           for (const [sha] of v.matchAll(/(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g)) to.add(sha);

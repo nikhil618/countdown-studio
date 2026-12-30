@@ -108,6 +108,7 @@ describe('render time limit', () => {
     expect(s).toEqual({
       ...{ render_timeout_min: 60, backup_every_hours: 6, backups_kept: 10 },
       fast_shots: true,
+      draft_shots: false,
     });
     const r = await inject('PUT', '/api/settings/system', { render_timeout_min: 90 });
     expect(SystemSettings.parse(r.json()).render_timeout_min).toBe(90);
@@ -354,6 +355,9 @@ describe('backups', () => {
       INSERT INTO shots (id, project_id, position, title, prompt_sections, created_at, updated_at)
         VALUES ('s_1', 'prj_1', 0, 'Fight', '{"description":"prfight2. They clash."}', 'then', 'then'),
                ('s_2', 'prj_1', 1, 'Calm', '{"description":"She waits."}', 'then', 'then');
+      DROP INDEX jobs_upscale_of;
+      ALTER TABLE jobs DROP COLUMN upscale_of;
+      ALTER TABLE exports DROP COLUMN hd;
       ALTER TABLE shot_refs DROP COLUMN picture;
       ALTER TABLE asset_builds DROP COLUMN view_name;
       ALTER TABLE asset_builds DROP COLUMN refs;

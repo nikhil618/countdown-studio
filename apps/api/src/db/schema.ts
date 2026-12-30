@@ -392,6 +392,16 @@ export const jobs = sqliteTable('jobs', {
     part?: HeldTake & { first: number; last: number };
     /** Asks for the faster H3 attention. */
     fast?: boolean;
+    /** Renders in 8 steps with the speed LoRA. */
+    draft?: boolean;
+    /**
+     * Draws this finished take bigger. `start` and `end`: the bigger copies of the takes it is
+     * joined to, whose frames it keeps.
+     */
+    upscale?: HeldTake & {
+      start?: { file: TakeFile; drop: number };
+      end?: { file: TakeFile; skip: number };
+    };
     /** The blockout video it follows. */
     guide?: TakeFile;
     /** Storyboard jobs: the panel it draws. */
@@ -435,6 +445,8 @@ export const jobs = sqliteTable('jobs', {
   /** Seconds the film leaves out at each end. The file itself never changes. */
   trimStartS: real('trim_start_s').notNull().default(0),
   trimEndS: real('trim_end_s').notNull().default(0),
+  /** Upscale jobs: the take it is a bigger copy of. Deleting that take deletes this too. */
+  upscaleOf: text('upscale_of').references((): AnySQLiteColumn => jobs.id, { onDelete: 'cascade' }),
 });
 
 /**
@@ -717,6 +729,8 @@ export const exports = sqliteTable(
     name: text('name').notNull(),
     frameShape: text('frame_shape').notNull().$type<FrameShape>(),
     pieces: text('pieces', { mode: 'json' }).notNull().$type<FilmPiece[]>(),
+    /** Made in full HD. */
+    hd: integer('hd', { mode: 'boolean' }).notNull().default(false),
     status: text('status').notNull().default('queued').$type<ExportStatus>(),
     progress: real('progress').notNull().default(0),
     bytes: integer('bytes'),

@@ -19,6 +19,8 @@ export type Trim = z.infer<typeof Trim>;
 export const FilmClip = Trim.extend({
   job_id: z.string(),
   url: z.string(),
+  /** Plays the take's upscaled copy. */
+  upscaled: z.boolean().optional(),
   /** Marked "Use in the cut". When false it is only the newest take. */
   chosen: z.boolean(),
   /** The whole clip's length, before trimming. */
@@ -83,6 +85,12 @@ export type Film = z.infer<typeof Film>;
 export const ExportStatus = z.enum(['queued', 'running', 'done', 'failed']);
 export type ExportStatus = z.infer<typeof ExportStatus>;
 
+export const ExportBody = z.object({
+  /** Full HD. Left out: when the film has an upscaled take. */
+  hd: z.boolean().optional(),
+});
+export type ExportBody = z.input<typeof ExportBody>;
+
 /** The film saved as one MP4, as it was when the export was asked for. */
 export const FilmExport = z.object({
   id: z.string(),
@@ -96,6 +104,8 @@ export const FilmExport = z.object({
   shots: z.number().int(),
   /** Shots that are title cards in it. */
   cards: z.number().int(),
+  /** Made in full HD (HD_SIZES) instead of the usual size. */
+  hd: z.boolean().optional(),
   bytes: z.number().int().nullable(),
   error: z.string().nullable(),
   created_at: z.string(),

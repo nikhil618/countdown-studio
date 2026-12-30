@@ -56,6 +56,7 @@ import {
   Project,
   ProjectAsset,
   ProjectDetail,
+  type ExportBody,
   Film,
   FilmExport,
   Trim,
@@ -315,6 +316,10 @@ export const api = {
   submitRun: (shotId: string) => call('POST', `/api/shots/${shotId}/submit-run`, z.array(Job)),
   redoPart: (id: string, body: RedoPartBody) =>
     call('POST', `/api/jobs/${id}/redo-part`, Job, body),
+  /** Draws a finished take bigger. */
+  upscaleTake: (id: string) => call('POST', `/api/jobs/${id}/upscale`, Job),
+  /** Goes back to the take as it was rendered. */
+  removeUpscale: (id: string) => call('DELETE', `/api/jobs/${id}/upscale`, Job),
   cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),
   redoJob: (id: string, body: RedoBody = {}) => call('POST', `/api/jobs/${id}/redo`, Job, body),
   preflight: (shotId: string) => call('GET', `/api/shots/${shotId}/preflight`, Preflight),
@@ -425,7 +430,8 @@ export const api = {
   trimTake: (jobId: string, trim: Trim) => call('PUT', `/api/jobs/${jobId}/trim`, Trim, trim),
   exports: (projectId: string) =>
     call('GET', `/api/projects/${projectId}/exports`, z.array(FilmExport)),
-  exportFilm: (projectId: string) => call('POST', `/api/projects/${projectId}/exports`, FilmExport),
+  exportFilm: (projectId: string, body: ExportBody = {}) =>
+    call('POST', `/api/projects/${projectId}/exports`, FilmExport, body),
   /** Stops an export, or deletes a finished one and its file. */
   deleteExport: (id: string) => call('DELETE', `/api/exports/${id}`, z.unknown()),
   setSceneCard: (projectId: string, body: SetSceneCardBody) =>

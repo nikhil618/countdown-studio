@@ -34,11 +34,14 @@ import {
   MAX_FRAMES,
   voiceWarning,
   nameList,
+  upscaleSize,
+  usualSize,
 } from '@studio/shared';
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
 import type { ComfyGraph } from '../comfy/graph.js';
 import { canHold, h3Sampler, h3Vaes } from '../comfy/joins.js';
-import { isFast } from '../comfy/speed.js';
+import { canDraft, isFast, isFewSteps } from '../comfy/speed.js';
+import { canUpscale } from '../comfy/upscale.js';
 import { recordRepairs } from './issues.js';
 import { getSystemSettings, recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
@@ -91,8 +94,29 @@ import {
 export type JobRow = typeof jobs.$inferSelect;
 type FileRef = { sha256: string; filename: string; mime: string };
 
-/** The shot a job is for: the one it renders, or whose storyboard it draws. */
-const shotOf = (r: JobRow) => r.shotId ?? r.inputs.panel?.shot_id;
+/** The shot a job is for: the one it renders, whose take it upscales, or whose storyboard it draws. */
+const shotOf = (r: JobRow) => r.shotId ?? r.inputs.upscale?.shot_id ?? r.inputs.panel?.shot_id;
+
+/** The newest upscale of each of these takes that wasn't canceled, by the take's id. */
+function upscalesOf(db: Db, takeIds: string[]): Map<string, Job> {
+  const rows = takeIds.length
+    ? db
+        .select()
+        .from(jobs)
+        .where(and(inArray(jobs.upscaleOf, takeIds), ne(jobs.status, 'canceled')))
+        .orderBy(jobs.createdAt)
+        .all()
+    : [];
+  const dtos = jobDtos(db, rows);
+  return new Map(rows.map((r, i) => [r.upscaleOf!, dtos[i]!]));
+}
+
+function upscaleDto(j: Job | undefined): Job['upscaled'] {
+  if (!j) return null;
+  const { status, width, height, error, waiting_reason, cost } = j;
+  const url = j.outputs.find((o) => o.mime.startsWith('video/'))?.url ?? null;
+  return { job_id: j.id, status, width, height, url, error, waiting_reason, cost };
+}
 
 export function jobDtos(db: Db, rows: JobRow[]): Job[] {
   if (rows.length === 0) return [];
@@ -113,6 +137,10 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
     ? buildRefs(db)
     : new Map();
   const reasons = waitingReasons(db, rows, refs);
+  const bigger = upscalesOf(
+    db,
+    rows.filter((r) => r.kind === 'shot_video' && r.status === 'succeeded').map((r) => r.id),
+  );
   return rows.map((r) => {
     const w = wf.find((x) => x.id === r.workflowId);
     const p = podRows.find((x) => x.id === r.podId);
@@ -124,8 +152,8 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       id: r.id,
       kind: r.kind as Job['kind'],
       project_id: r.projectId ?? null,
-      shot_id: r.shotId ?? null,
-      shot_code: (r.shotId && codes.get(r.shotId)) || null,
+      shot_id: r.shotId ?? r.inputs.upscale?.shot_id ?? null,
+      shot_code: codes.get(r.shotId ?? r.inputs.upscale?.shot_id ?? '') ?? null,
       workflow_id: r.workflowId,
       workflow_name: w?.name ?? '',
       workflow_version: w?.version ?? 0,
@@ -169,6 +197,8 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       part: r.inputs.part
         ? { job_id: r.inputs.part.job_id, first: r.inputs.part.first, last: r.inputs.part.last }
         : null,
+      draft: !!r.inputs.draft,
+      upscaled: upscaleDto(bigger.get(r.id)),
     };
   });
 }
@@ -256,6 +286,17 @@ export function deleteTakes(db: Db, shotId: string, jobIds: string[], reason?: T
       .where(and(eq(jobs.shotId, shotId), eq(jobs.status, 'succeeded'), inArray(jobs.id, ids)))
       .all();
     if (found.length !== ids.length) throw notFound('Take');
+    // Its upscale is deleted with it, which a pod must not be in the middle of.
+    const busy = tx
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(inArray(jobs.upscaleOf, ids), inArray(jobs.status, ACTIVE_JOB_STATUSES)))
+      .get();
+    if (busy)
+      throw conflict({
+        code: 'UPSCALING',
+        message: 'A take is being upscaled. Cancel that first, or wait until it is done.',
+      });
     if (reason) tx.update(takeLog).set({ reason }).where(inArray(takeLog.jobId, ids)).run();
     tx.delete(jobs).where(inArray(jobs.id, ids)).run();
     refreshShotStatus(tx as unknown as Db, shotId);
@@ -285,6 +326,7 @@ export type ShotPlan = {
   /** Why the shot's storyboard isn't sent along. */
   boardProblem?: string;
   fast: boolean;
+  draft: boolean;
   projectId: string;
 };
 
@@ -337,12 +379,21 @@ export function planShot(
   if (problems.length) {
     throw badRequest({ code: 'MAPPING_INCOMPLETE', message: problems.join('. '), problems });
   }
+  // A workflow with few steps is as quick as a draft already.
+  const wantsDraft = b.draft ?? getSystemSettings(db).draft_shots;
+  if (b.draft && !canDraft(workflow.graph) && !isFewSteps(workflow.graph))
+    throw badRequest({
+      code: 'DRAFT_WORKFLOW',
+      message: `${workflow.name} can’t render drafts. That takes a MiniMax H3 workflow with one sampler and a number of steps.`,
+    });
   const written = promptText(shot.prompt_sections, shot.description);
   if (!written) {
     throw badRequest({ code: 'NO_PROMPT', message: 'The shot has no prompt or description yet.' });
   }
   const held = heldTakes(db, shot, pending);
-  const size = b.size ?? held?.size ?? SIZE_PRESETS[project.frameShape as FrameShape][0]!;
+  const draft = wantsDraft && canDraft(workflow.graph);
+  const shape = project.frameShape as FrameShape;
+  const size = b.size ?? held?.size ?? SIZE_PRESETS[shape][usualSize(shape, draft)]!;
   // The held frames play in the other shot's clip, so this one is that much longer.
   const frames = frameCount(
     workflow.mapping,
@@ -404,6 +455,7 @@ export function planShot(
     ...(held?.wait && { wait: held.wait }),
     // The action recipe was settled without the faster attention.
     fast: b.fast ?? (!action && getSystemSettings(db).fast_shots),
+    draft,
     ...(guide && { guide: guide.file }),
     ...(board?.problem && { boardProblem: board.problem }),
   };
@@ -475,6 +527,7 @@ export function createShotJob(
           ...(plan.joins && { joins: plan.joins }),
           ...(plan.wait && { wait: plan.wait, run: true }),
           fast: plan.fast,
+          ...(plan.draft && { draft: true }),
           ...(plan.guide && { guide: plan.guide }),
         },
         outputs: [],
@@ -719,6 +772,7 @@ export function redoJob(db: Db, id: string, input: RedoBody): Job {
       .run();
     return getJob(db, copy);
   }
+  if (r.kind === 'upscale' && r.upscaleOf) return upscaleTake(db, r.upscaleOf);
   if (r.kind !== 'shot_video' || !r.shotId) {
     throw badRequest({
       code: 'NOT_A_SHOT',
@@ -729,6 +783,7 @@ export function redoJob(db: Db, id: string, input: RedoBody): Job {
   return createShotJob(db, r.shotId, {
     workflow_id: r.workflowId,
     size: b.size ?? { width: r.width, height: r.height },
+    draft: !!r.inputs.draft,
     ...(b.same_seed && { seed: r.seed, fast: !!r.inputs.fast }),
   });
 }
@@ -737,7 +792,7 @@ type Part = NonNullable<JobRow['inputs']['part']>;
 
 /** Queues a job that sends what `r` sent, with only `part` made again. */
 function insertPart(db: Db, r: JobRow, part: Part, seed: number, prompt = r.prompt): Job {
-  const { pictures, audios, joins, guide } = r.inputs;
+  const { pictures, audios, joins, guide, draft } = r.inputs;
   const id = newId('job');
   db.insert(jobs)
     .values({
@@ -750,11 +805,109 @@ function insertPart(db: Db, r: JobRow, part: Part, seed: number, prompt = r.prom
         ...{ pictures, audios, part },
         ...(joins && { joins }),
         ...(guide && { guide }),
+        ...(draft && { draft }),
         fast: getSystemSettings(db).fast_shots,
       },
     })
     .run();
   refreshShotStatus(db, r.shotId!);
+  return getJob(db, id);
+}
+
+/** The upscale of a take that counts: under way or finished. */
+const liveUpscale = (db: Db, takeId: string) =>
+  db
+    .select()
+    .from(jobs)
+    .where(
+      and(eq(jobs.upscaleOf, takeId), inArray(jobs.status, [...ACTIVE_JOB_STATUSES, 'succeeded'])),
+    )
+    .get();
+
+/**
+ * Draws a finished take again at a size that fills a full HD film: the same action, faces and
+ * sound, with more detail. The take stays as it is, and the film plays the bigger copy.
+ */
+export function upscaleTake(db: Db, id: string): Job {
+  const r = jobRow(db, id);
+  const take =
+    r.kind === 'shot_video' && r.status === 'succeeded' && r.shotId && heldTake(r, r.shotId);
+  if (!take) throw badRequest({ code: 'NOT_A_TAKE', message: 'Choose a finished take of a shot.' });
+  const w = loadWorkflow(db, r.workflowId);
+  if (!canUpscale(w.graph) || !r.frames || !canHold(r.frames))
+    throw badRequest({
+      code: 'UPSCALE_WORKFLOW',
+      message: `Takes of ${w.name} can’t be upscaled. That needs a MiniMax H3 workflow with one sampler and a number of steps, and frames in steps of 17 plus 5 in its mapping.`,
+    });
+  if (take.clip && !h3Vaes(w.graph))
+    throw badRequest({
+      code: 'UPSCALE_WORKFLOW',
+      message: `This take has no saved data, and ${w.name} has no H3 video and audio VAE to read its video with. Render another take instead.`,
+    });
+  const project = db.select().from(projects).where(eq(projects.id, r.projectId!)).get()!;
+  const size = upscaleSize(r, project.frameShape as FrameShape);
+  if (!size)
+    throw badRequest({
+      code: 'BIG_ENOUGH',
+      message: `This take is ${r.width}×${r.height}, which fills a full HD film already.`,
+    });
+  const made = liveUpscale(db, id);
+  if (made)
+    throw conflict({
+      code: 'UPSCALED',
+      message:
+        made.status === 'succeeded'
+          ? 'This take is upscaled already. Remove that one first to make it again.'
+          : 'This take is being upscaled already.',
+    });
+  /** The bigger copy of a take this one is joined to, so the frames they share match. */
+  const beside = (joined?: { job_id: string }) => {
+    const up = joined && liveUpscale(db, joined.job_id);
+    if (!up || up.width !== size.width || up.height !== size.height) return undefined;
+    if (up.status !== 'succeeded')
+      throw conflict({
+        code: 'UPSCALE_WAITS',
+        message:
+          'The take it is joined to is being upscaled now. Upscale this one when that is done, so the join stays clean.',
+      });
+    return up.takeData ?? undefined;
+  };
+  const { pictures, audios, joins, guide, draft, fast } = r.inputs;
+  const start = beside(joins?.after);
+  const end = beside(joins?.before);
+  const copy = newId('job');
+  db.transaction((tx) => {
+    tx.delete(jobs).where(eq(jobs.upscaleOf, id)).run();
+    tx.insert(jobs)
+      .values({
+        ...{ id: copy, kind: 'upscale', status: 'queued', createdAt: now(), outputs: [] },
+        ...{ projectId: r.projectId, workflowId: r.workflowId, upscaleOf: id },
+        ...{ seed: r.seed, prompt: r.prompt, frames: r.frames, ...size },
+        inputs: {
+          ...{ pictures, audios, fast },
+          ...(guide && { guide }),
+          ...(draft && { draft }),
+          upscale: {
+            ...take,
+            ...(start && { start: { file: start, drop: joins!.after!.drop } }),
+            ...(end && { end: { file: end, skip: joins!.before!.skip } }),
+          },
+        },
+      })
+      .run();
+  });
+  return getJob(db, copy);
+}
+
+/** Goes back to a take as it was rendered. */
+export function removeUpscale(db: Db, id: string): Job {
+  const up = liveUpscale(db, id);
+  if (up && up.status !== 'succeeded')
+    throw conflict({
+      code: 'UPSCALING',
+      message: 'This take is being upscaled. Cancel that first.',
+    });
+  db.delete(jobs).where(eq(jobs.upscaleOf, id)).run();
   return getJob(db, id);
 }
 
@@ -899,7 +1052,7 @@ export function finishJob(
       jobId: id,
       podId: r.podId,
       projectId: r.projectId,
-      shotId: r.shotId,
+      shotId: r.shotId ?? r.inputs.upscale?.shot_id ?? null,
     });
   }
 }

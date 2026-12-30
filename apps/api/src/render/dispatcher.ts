@@ -8,11 +8,12 @@ import {
   savedTake,
   type HistoryEntry,
 } from '../comfy/client.js';
-import { wireGuide } from '../comfy/guide.js';
-import { namedTakes, wireTakes } from '../comfy/joins.js';
-import { usesMtVae, wireSpeed } from '../comfy/speed.js';
+import { namedTakes } from '../comfy/joins.js';
+import { shotGraph } from '../comfy/shotgraph.js';
+import { usesMtVae } from '../comfy/speed.js';
+import { namedUpscale } from '../comfy/upscale.js';
 import { createHash } from 'node:crypto';
-import { applyMapping, needsBlank, outputsFor, runInputsFor } from '../comfy/mapping.js';
+import { needsBlank, outputsFor, runInputsFor } from '../comfy/mapping.js';
 import type { Db } from '../db/index.js';
 import { jobs, pods } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
@@ -266,7 +267,7 @@ export class Dispatcher {
    */
   private async ensureChecks(waiting: JobRow[]) {
     const workflowIds = [...new Set(waiting.map((j) => j.workflowId))];
-    const shots = waiting.filter((j) => j.kind === 'shot_video');
+    const shots = waiting.filter((j) => j.kind === 'shot_video' || j.kind === 'upscale');
     const work: Promise<unknown>[] = [];
     for (const p of podsWithRoom(this.db)) {
       const again =
@@ -508,23 +509,24 @@ export class Dispatcher {
         : undefined;
       const held = await namedTakes(j.inputs, (f) => upload(f));
       const guide = j.inputs.guide && (await upload(j.inputs.guide));
-      if (!this.still(j.id, 'uploading', podId)) return;
-      const filled = wireGuide(
-        applyMapping(w.graph, w.mapping, runInputsFor(j, w.purpose, { pictures, audios, blank })),
-        guide,
+      const upscale = await namedUpscale(j, podSpeed(podRow(this.db, podId), w.id).upscaler, (f) =>
+        upload(f),
       );
+      if (!this.still(j.id, 'uploading', podId)) return;
       const pod = podRow(this.db, podId);
       const speed = podSpeed(pod, w.id);
-      const graph =
-        j.kind === 'shot_video'
-          ? wireTakes(
-              wireSpeed(filled, {
-                sparse: j.inputs.fast && speed.sparse,
-                vae: this.fitsMtVae(j) ? speed.mtVae : null,
-              }),
-              { save: hasStudioNodes(pod, w.id), held },
-            )
-          : filled;
+      const shot = j.kind === 'shot_video' || j.kind === 'upscale';
+      const graph = shotGraph(w, runInputsFor(j, w.purpose, { pictures, audios, blank }), {
+        guide,
+        save: shot && hasStudioNodes(pod, w.id),
+        ...(shot && {
+          held,
+          upscale,
+          lora: j.inputs.draft ? (speed.lora ?? undefined) : undefined,
+          sparse: j.inputs.fast && speed.sparse,
+          vae: this.fitsMtVae(j) ? speed.mtVae : null,
+        }),
+      });
       const promptId = await client.queuePrompt(graph, CLIENT_ID);
       if (!this.still(j.id, 'uploading', podId)) {
         await client.cancel(promptId).catch(() => {});
@@ -555,8 +557,9 @@ export class Dispatcher {
    * May the retrained VAE draw this clip? It is a touch brighter than the standard one, so a clip
    * that plays on from another take, or keeps most of one, uses the same VAE as that take.
    */
-  private fitsMtVae({ inputs: { part, joins } }: JobRow) {
-    const kin = (part ? [part] : [joins?.after, joins?.before]).filter((t) => !!t);
+  private fitsMtVae({ inputs: { part, joins, upscale } }: JobRow) {
+    const one = part ?? upscale;
+    const kin = (one ? [one] : [joins?.after, joins?.before]).filter((t) => !!t);
     return kin.every((t) => {
       const take = this.db.select().from(jobs).where(eq(jobs.id, t.job_id)).get();
       return !take?.sentGraph || usesMtVae(take.sentGraph);

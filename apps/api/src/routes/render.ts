@@ -43,6 +43,8 @@ import {
   preflight,
   redoJob,
   redoPart,
+  removeUpscale,
+  upscaleTake,
   setCut,
   listJobs,
   queueCounts,
@@ -250,6 +252,15 @@ export async function renderRoutes(
     kick();
     return reply.status(202).send(job);
   });
+
+  /** Draws a finished take bigger, with the same action and sound. */
+  app.post('/jobs/:id/upscale', async (req, reply) => {
+    const job = upscaleTake(db, parse(Id, req.params).id);
+    kick();
+    return reply.status(202).send(job);
+  });
+  /** Goes back to the take as it was rendered. */
+  app.delete('/jobs/:id/upscale', async (req) => removeUpscale(db, parse(Id, req.params).id));
 
   // ---------- Preflight, batches, cut, costs ----------
   app.get('/shots/:id/preflight', async (req) => {

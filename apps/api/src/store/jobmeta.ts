@@ -53,7 +53,7 @@ export function buildRefs(db: Db): Map<string, BuildRef> {
 }
 
 export function jobType(r: JobRow, ref: BuildRef | undefined): JobType {
-  if (r.kind === 'shot_video') return 'shot';
+  if (r.kind === 'shot_video' || r.kind === 'upscale') return 'shot';
   if (r.kind === 'test') return 'test';
   if (r.kind === 'music') return 'music';
   return ref?.kind ?? 'picture';
@@ -72,6 +72,8 @@ export function jobLabel(
   if (r.kind === 'test') return `Test of ${o.workflow || 'a workflow'}`;
   if (r.kind === 'music') return `Music: ${r.inputs.music?.name || 'a track'}`;
   if (r.kind === 'shot_video') return [o.code ?? 'A shot', o.title].filter(Boolean).join(', ');
+  if (r.kind === 'upscale')
+    return `Upscale: ${[o.code ?? 'a deleted shot', o.title].filter(Boolean).join(', ')}`;
   if (r.kind === 'storyboard')
     return `Storyboard: ${o.code ?? 'a deleted shot'}, panel ${r.inputs.panel?.number ?? ''}`.trim();
   const ref = o.ref;
@@ -256,7 +258,7 @@ function reason(
 /** A condition matching jobs of one Queue type, or undefined for every type. */
 export function typeCondition(db: Db, type: JobType | undefined): SQL | undefined {
   if (!type) return undefined;
-  if (type === 'shot') return eq(jobs.kind, 'shot_video');
+  if (type === 'shot') return inArray(jobs.kind, ['shot_video', 'upscale']);
   if (type === 'test') return eq(jobs.kind, 'test');
   if (type === 'music') return eq(jobs.kind, 'music');
   const refs = buildRefs(db);

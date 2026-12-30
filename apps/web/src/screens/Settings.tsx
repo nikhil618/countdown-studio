@@ -767,6 +767,26 @@ function Studio() {
           </span>
         </label>
       )}
+      {s && (
+        <label className="flex min-h-11 cursor-pointer items-start gap-3 text-[15px]">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-checked={s.draft_shots}
+            className="mt-0.5 size-[18px] flex-none accent-accent"
+            checked={s.draft_shots}
+            onChange={(e) => save.mutate({ draft_shots: e.target.checked })}
+          />
+          <span>
+            Render H3 shots as drafts
+            <br />
+            <span className="text-[13px] text-muted">
+              Uses 8 steps with the speed LoRA, for trying prompts. Upscale the takes you pick on
+              their Takes page. You can switch it for one take there too.
+            </span>
+          </span>
+        </label>
+      )}
       <ErrorText error={save.error} />
 
       <div className="flex flex-wrap items-center gap-3">

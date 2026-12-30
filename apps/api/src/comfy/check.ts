@@ -2,12 +2,9 @@ import type { ComfyGraph } from './graph.js';
 import { isLink } from './graph.js';
 import { EXTRA_NODES, PART_CLASS, STUDIO_NODES } from './joins.js';
 import type { Mapping } from './mapping.js';
-import { canSparse, mtVae } from './speed.js';
-
-type ObjectInfo = Record<
-  string,
-  { input?: { required?: Record<string, unknown[]>; optional?: Record<string, unknown[]> } }
->;
+import type { ObjectInfo } from './h3.js';
+import { canSparse, mtVae, speedLora } from './speed.js';
+import { upscaleParts } from './upscale.js';
 
 export type WorkflowCheck = {
   workflow_id: string;
@@ -24,6 +21,12 @@ export type WorkflowCheck = {
   sparse_attention?: boolean;
   /** Its H3 video VAE with the retrained decoder, if it has one. */
   mt_vae?: string | null;
+  /** The speed LoRA for drafts that fits its model, if it has one. */
+  speed_lora?: string | null;
+  /** Its H3 upscale model, if it has one. */
+  upscaler?: string | null;
+  /** What it lacks to upscale takes; null when it has everything. */
+  upscale_lacks?: 'comfyui' | 'studio_nodes' | 'model' | null;
 };
 
 /**
@@ -69,5 +72,7 @@ export function checkWorkflowOnPod(
     studio_redo: !!info[PART_CLASS],
     sparse_attention: canSparse(info),
     mt_vae: mtVae(info),
+    speed_lora: speedLora(info, w.graph),
+    ...upscaleParts(info),
   };
 }

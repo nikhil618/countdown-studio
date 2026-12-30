@@ -527,4 +527,10 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE asset_builds ADD COLUMN view_name TEXT;
   ALTER TABLE shot_refs ADD COLUMN picture TEXT NOT NULL DEFAULT '';
   `,
+  // Bigger copies of takes, and exports in full HD.
+  `
+  ALTER TABLE jobs ADD COLUMN upscale_of TEXT REFERENCES jobs(id) ON DELETE CASCADE;
+  CREATE INDEX jobs_upscale_of ON jobs(upscale_of);
+  ALTER TABLE exports ADD COLUMN hd INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

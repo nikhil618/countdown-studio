@@ -98,6 +98,7 @@ export class EventHub {
         shotId: jobs.shotId,
         podId: jobs.podId,
         started: jobs.renderStartedAt,
+        upscaleOf: jobs.upscaleOf,
       })
       .from(jobs)
       .where(
@@ -113,12 +114,16 @@ export class EventHub {
     for (const j of jobRows) {
       const key = `${j.status}|${j.podId ?? ''}|${j.started ? 1 : 0}`;
       if (this.jobs.get(j.id) !== key && send) {
+        // An upscale changes the takes of the shot it is for.
+        const take =
+          j.upscaleOf &&
+          this.db.select({ shotId: jobs.shotId }).from(jobs).where(eq(jobs.id, j.upscaleOf)).get();
         this.emit({
           type: 'job',
           id: j.id,
           status: j.status,
           project_id: j.projectId ?? null,
-          shot_id: j.shotId ?? null,
+          shot_id: j.shotId ?? (take && take.shotId) ?? null,
           pod_id: j.podId ?? null,
         });
       }

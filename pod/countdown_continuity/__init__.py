@@ -8,6 +8,8 @@ CountdownHoldEnds  starts a clip on the end of one take, ends it on the start of
 CountdownReadClip  makes that latent from a finished video, for takes that have none saved.
 CountdownHoldLook  pulls a finished clip's color and texture back toward an earlier take.
 CountdownRedoPart  makes only some of a take's frames again and keeps the rest, with its sound.
+CountdownLoadTake  loads a saved take, so ComfyUI's H3 upscale model can make it bigger.
+CountdownRefineTake  hands the bigger take to the sampler for its last steps, with the sound held.
 
 H3's picture latent has one step per 1, 4, 4, 4, 4 frames, and a clip is always 17n + 5 frames.
 A held run is 22 frames, 7 steps, and has to begin where that cycle begins, both in the take it
@@ -422,12 +424,114 @@ class CountdownRedoPart:
         return (out,)
 
 
+class CountdownLoadTake:
+    CATEGORY = "Countdown Studio"
+    DESCRIPTION = "Loads the latent of a take saved by Save Take Data."
+    RETURN_TYPES = ("LATENT",)
+    FUNCTION = "load"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "take": (
+                    "STRING",
+                    {"default": "", "tooltip": "The take, in ComfyUI's input folder."},
+                ),
+            }
+        }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, take=""):
+        return missing(take)
+
+    def load(self, take):
+        return ({"samples": comfy.nested_tensor.NestedTensor(load_take(take))},)
+
+
+class CountdownRefineTake:
+    CATEGORY = "Countdown Studio"
+    DESCRIPTION = (
+        "Goes between the H3 latent and a sampler that does only its last steps. Puts an upscaled "
+        "take in the clip and holds its sound, so lips stay in time. Frames shared with a joined "
+        "take come from that take's own upscaled copy."
+    )
+    RETURN_TYPES = ("LATENT",)
+    FUNCTION = "refine"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        frames = {"default": 0, "min": 0, "max": 3400, "step": CYCLE_FRAMES}
+        return {
+            "required": {
+                "latent": ("LATENT",),
+                "take_latent": ("LATENT", {"tooltip": "The take, upscaled to this clip's size."}),
+            },
+            "optional": {
+                "start_take": (
+                    "STRING",
+                    {"default": "", "tooltip": "Upscaled take that this one carries on from."},
+                ),
+                "start_drop": (
+                    "INT",
+                    {**frames, "tooltip": "Frames left off that take's end first."},
+                ),
+                "end_take": (
+                    "STRING",
+                    {"default": "", "tooltip": "Upscaled take that this one leads into."},
+                ),
+                "end_skip": (
+                    "INT",
+                    {**frames, "tooltip": "Frames left off that take's start first."},
+                ),
+            },
+        }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, start_take="", end_take=""):
+        return missing(start_take, end_take)
+
+    def refine(self, latent, take_latent, start_take="", start_drop=0, end_take="", end_skip=0):
+        video, audio = streams(latent)
+        for a, b in zip(streams(take_latent), (video, audio)):
+            if a.shape[1:] != b.shape[1:]:
+                raise ValueError(
+                    "Countdown Studio: the upscaled take and this clip are not the same size and length"
+                )
+        big, sound = (
+            a.to(b).expand_as(b).clone() for a, b in zip(streams(take_latent), (video, audio))
+        )
+        video_mask = torch.ones(big.shape)
+        if start_take:
+            take = load_take(start_take)[0]
+            fits(take, big, "earlier")
+            first = take.shape[2] - cycle_steps(start_drop, "start_drop") - HOLD_STEPS
+            if first < 0 or first % 5:
+                raise ValueError("Countdown Studio: the earlier take is too short to carry on from")
+            big[:, :, :HOLD_STEPS] = take[:, :, first : first + HOLD_STEPS].to(big)
+            video_mask[:, :, :HOLD_STEPS] = 0
+        if end_take:
+            take = load_take(end_take)[0]
+            fits(take, big, "later")
+            first = cycle_steps(end_skip, "end_skip")
+            if first + HOLD_STEPS > take.shape[2]:
+                raise ValueError("Countdown Studio: the later take is too short to lead into")
+            big[:, :, -HOLD_STEPS:] = take[:, :, first : first + HOLD_STEPS].to(big)
+            video_mask[:, :, -HOLD_STEPS:] = 0
+        out = dict(latent)
+        out["samples"] = comfy.nested_tensor.NestedTensor((big, sound))
+        out["noise_mask"] = comfy.nested_tensor.NestedTensor((video_mask, torch.zeros(sound.shape)))
+        return (out,)
+
+
 NODE_CLASS_MAPPINGS = {
     "CountdownSaveTake": CountdownSaveTake,
     "CountdownHoldEnds": CountdownHoldEnds,
     "CountdownReadClip": CountdownReadClip,
     "CountdownHoldLook": CountdownHoldLook,
     "CountdownRedoPart": CountdownRedoPart,
+    "CountdownLoadTake": CountdownLoadTake,
+    "CountdownRefineTake": CountdownRefineTake,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "CountdownSaveTake": "Save Take Data (Countdown Studio)",
@@ -435,4 +539,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "CountdownReadClip": "Read Clip (Countdown Studio)",
     "CountdownHoldLook": "Hold Look (Countdown Studio)",
     "CountdownRedoPart": "Redo Part (Countdown Studio)",
+    "CountdownLoadTake": "Load Take (Countdown Studio)",
+    "CountdownRefineTake": "Refine Take (Countdown Studio)",
 }

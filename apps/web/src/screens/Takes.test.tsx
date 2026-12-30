@@ -59,6 +59,8 @@ function mount(codes: string[], takes: { id: string }[] = []) {
       const path = url.split('?')[0]!;
       const method = init?.method ?? 'GET';
       if (method !== 'GET') sent.push({ call: `${method} ${path}`, body: String(init?.body) });
+      if (path.endsWith('/upscale'))
+        return Response.json({ detail: 'Not needed here' }, { status: 400 });
       if (method === 'DELETE') {
         const gone = (JSON.parse(String(init?.body)) as { job_ids: string[] }).job_ids;
         takes = takes.filter((x) => !gone.includes(x.id));
@@ -245,4 +247,29 @@ it('makes a part of a take again, away from the frames a joined shot shares', as
       },
     ]),
   );
+});
+
+it('renders a draft, and upscales the picked take', async () => {
+  const clip = { sha256: 'x', mime: 'video/mp4', filename: 'c.mp4', bytes: 1, name: null };
+  const plain = {
+    ...take('job_1'),
+    ...{ frames: 124, width: 960, height: 544, draft: true, outputs: [{ ...clip, url: '/c.mp4' }] },
+  };
+  const up = { job_id: 'job_9', status: 'succeeded', width: 1920, height: 1088, url: '/big.mp4' };
+  const upscaled = { ...up, error: null, waiting_reason: null, cost: 0.02 };
+  const sent = mount([], [{ ...plain, id: 'job_2', upscaled } as never, plain]);
+  expect(await screen.findByText(/Upscaled to 1920×1088 for \$0.02/)).toBeVisible();
+  expect(screen.getAllByText(/, draft/)).toHaveLength(2);
+  expect(screen.getByLabelText('Take 2')).toHaveAttribute('src', '/big.mp4');
+  fireEvent.click(screen.getByRole('button', { name: 'Show the original' }));
+  expect(screen.getByLabelText('Take 2')).toHaveAttribute('src', '/c.mp4');
+  fireEvent.click(screen.getByRole('button', { name: 'Upscale to 1920×1088' }));
+  await waitFor(() => expect(sent.at(-1)?.call).toBe('POST /api/jobs/job_1/upscale'));
+  fireEvent.click(screen.getByRole('checkbox', { name: /^Draft/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Render take 3' }));
+  await waitFor(() => expect(sent.at(-1)?.call).toBe('POST /api/shots/shot_1/submit'));
+  expect(JSON.parse(sent.at(-1)!.body)).toMatchObject({
+    draft: true,
+    size: { width: 960, height: 544 },
+  });
 });

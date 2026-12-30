@@ -43,6 +43,16 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
     )
     .orderBy(asc(jobs.createdAt))
     .all();
+  const bigger = new Map(
+    db
+      .select()
+      .from(jobs)
+      .where(
+        and(eq(jobs.projectId, projectId), eq(jobs.kind, 'upscale'), eq(jobs.status, 'succeeded')),
+      )
+      .all()
+      .map((u) => [u.upscaleOf, videoOf(u)]),
+  );
   const out: FilmShot[] = [];
   const joins: (JobRow['inputs']['joins'] | undefined)[] = [];
   for (const s of list) {
@@ -54,7 +64,9 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
       take && file && clip_s
         ? {
             job_id: take.id,
-            url: fileUrl(file.sha256),
+            // The bigger copy has the same frames and sound, so everything else still fits.
+            url: fileUrl((bigger.get(take.id) ?? file).sha256),
+            ...(bigger.get(take.id) && { upscaled: true }),
             chosen: take.id === s.cut_job_id,
             clip_s,
             trim_start_s: take.trimStartS,

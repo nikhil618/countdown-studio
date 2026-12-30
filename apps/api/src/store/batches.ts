@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, ne, or } from 'drizzle-orm';
 import {
   ACTIVE_JOB_STATUSES,
   type Batch,
@@ -278,8 +278,8 @@ export function projectCosts(db: Db, projectId: string, batchId?: string): Costs
     .where(
       and(
         eq(jobs.projectId, projectId),
-        eq(jobs.kind, 'shot_video'),
-        isNotNull(jobs.shotId),
+        // An upscale costs too, and counts with the shot whose take it is of.
+        or(and(eq(jobs.kind, 'shot_video'), isNotNull(jobs.shotId)), eq(jobs.kind, 'upscale')),
         batchId ? eq(jobs.batchId, batchId) : undefined,
       ),
     )
@@ -303,12 +303,12 @@ export function projectCosts(db: Db, projectId: string, batchId?: string): Costs
     if (batchId && mine.length === 0) continue;
     if (!batchId && mine.length === 0 && tokens.total === 0) continue;
     const priced = mine.filter((j) => j.cost !== null);
-    const last = mine.at(-1);
+    const last = mine.filter((j) => j.kind === 'shot_video').at(-1);
     rows.push({
       shot_id: s.id,
       code: s.code,
       title: s.title,
-      takes: mine.filter((j) => j.status === 'succeeded').length,
+      takes: mine.filter((j) => j.status === 'succeeded' && j.kind === 'shot_video').length,
       failed: mine.filter((j) => j.status === 'failed' || j.status === 'lost').length,
       gpu_seconds: round(
         mine.reduce((n, j) => n + (j.gpu_seconds ?? 0), 0),

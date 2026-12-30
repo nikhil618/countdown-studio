@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
-import { EXPORT_SIZES, FILM_FPS, type FilmExport } from '@studio/shared';
+import { EXPORT_SIZES, FILM_FPS, HD_SIZES, type ExportBody, type FilmExport } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { exports, type FilmPiece } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
@@ -19,6 +19,7 @@ type Row = typeof exports.$inferSelect;
 const RATE = 48_000;
 /** Bytes of sound (16-bit stereo) that go with one frame of picture. */
 const FRAME_BYTES = (RATE / FILM_FPS) * 4;
+const sizeOf = (r: Row) => (r.hd ? HD_SIZES : EXPORT_SIZES)[r.frameShape];
 /** The share of the work done when every piece is ready to join. */
 const PIECES_SHARE = 0.6;
 const WORK = '.working';
@@ -85,7 +86,7 @@ export class FilmExporter {
       .map((r) => this.view(r));
   }
 
-  async add(projectId: string): Promise<FilmExport> {
+  async add(projectId: string, body: ExportBody = {}): Promise<FilmExport> {
     const film = await getFilm(this.db, this.blobs, projectId);
     if (!film.shots.length)
       throw badRequest({ code: 'NO_SHOTS', message: 'This project has no shots to export yet.' });
@@ -111,6 +112,7 @@ export class FilmExporter {
       .insert(exports)
       .values({
         ...{ id, projectId, pieces, frameShape: film.frame_shape, createdAt: now() },
+        hd: body.hd ?? film.shots.some((s) => s.clip?.upscaled),
         name: this.freeName(getProject(this.db, projectId).project.name),
       })
       .run();
@@ -222,7 +224,7 @@ export class FilmExporter {
     signal: AbortSignal,
   ) {
     if (!existsSync(file)) throw new Error(`The clip file for ${p.code} is missing.`);
-    const { width: w, height: h } = EXPORT_SIZES[r.frameShape];
+    const { width: w, height: h } = sizeOf(r);
     // With no output ffmpeg only lists what is in the file, and calls that an error.
     const info = await ffmpeg(['-i', file], { signal, okCodes: [0, 1] });
     const shape = /Video:.*?\b(\d{2,5})x(\d{2,5})\b/.exec(info);
@@ -256,7 +258,7 @@ export class FilmExporter {
   }
 
   private async card(p: FilmPiece, name: string, r: Row, cwd: string, signal: AbortSignal) {
-    const size = EXPORT_SIZES[r.frameShape];
+    const size = sizeOf(r);
     const blank = `color=c=0x14161c:s=${size.width}x${size.height}:r=${FILM_FPS}`;
     const args = ['-y', '-f', 'lavfi', '-i', blank, '-vf', await titleCard(cwd, size, p)];
     args.push('-frames:v', `${p.frames}`, ...PICTURE, name);
@@ -286,6 +288,7 @@ export class FilmExporter {
       length_s: r.pieces.reduce((a, p) => a + p.frames, 0) / FILM_FPS,
       shots: r.pieces.length,
       cards: r.pieces.filter((p) => !p.sha256).length,
+      hd: r.hd,
       bytes: r.bytes,
       error: r.error,
       created_at: r.createdAt,

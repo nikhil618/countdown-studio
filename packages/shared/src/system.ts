@@ -22,6 +22,8 @@ export const SystemSettings = z.object({
   backups_kept: z.number().int().min(1).max(200).default(10),
   /** H3 shots use ComfyUI's faster attention on pods that have it. */
   fast_shots: z.boolean().default(true),
+  /** Shots render as 8-step drafts with the speed LoRA unless a render says otherwise. */
+  draft_shots: z.boolean().default(false),
 });
 export type SystemSettings = z.infer<typeof SystemSettings>;
 export const PatchSystemSettings = patchOf(SystemSettings);
