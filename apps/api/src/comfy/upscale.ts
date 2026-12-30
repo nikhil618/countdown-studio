@@ -1,7 +1,6 @@
 import type { jobs, TakeFile } from '../db/schema.js';
 import { type ComfyGraph, isLink } from './graph.js';
 import { choices, putInModel, sampling, type ObjectInfo } from './h3.js';
-import { h3Vaes, READ_CLASS } from './joins.js';
 
 /** The studio's own nodes that read a take and hold its sound while it is drawn bigger. */
 export const LOAD_CLASS = 'CountdownLoadTake';
@@ -51,8 +50,8 @@ export type UpscaleParts = {
   width: number;
   height: number;
   frames: number;
-  /** The take, by its name on the pod. `clip`: it is a video, not saved data. */
-  take: { name: string; clip?: true };
+  /** The take's saved data, by its name on the pod. */
+  take: { name: string };
   /** Bigger copies of the takes it is joined to, whose shared frames it keeps. */
   start?: { name: string; drop: number };
   end?: { name: string; skip: number };
@@ -79,12 +78,7 @@ export function wireUpscale(graph: ComfyGraph, o: UpscaleParts): ComfyGraph {
     g[key] = { class_type, inputs: { ...inputs }, _meta: { title } };
     return [key, 0];
   };
-  const take = o.take.clip
-    ? node('studio_take', READ_CLASS, 'Read the finished take', {
-        ...{ clip: o.take.name, ...h3Vaes(graph) },
-        ...{ start: 0, frames: o.frames },
-      })
-    : node('studio_take', LOAD_CLASS, 'Load the take', { take: o.take.name });
+  const take = node('studio_take', LOAD_CLASS, 'Load the take', { take: o.take.name });
   const bigger = node('studio_upscale', UPSCALE_CLASS, 'Upscale the take', {
     model: node('studio_upscaler', LOADER_CLASS, 'Load the upscale model', { model_name: o.model }),
     ...{ samples: take, width: o.width, height: o.height },
@@ -127,7 +121,7 @@ export async function namedUpscale(
   if (!u || !model) return undefined;
   return {
     ...{ model, width: j.width, height: j.height, frames: j.frames ?? 0 },
-    take: { name: await nameOf(u.file), ...(u.clip && { clip: u.clip }) },
+    take: { name: await nameOf(u.file) },
     ...(u.start && { start: { name: await nameOf(u.start.file), drop: u.start.drop } }),
     ...(u.end && { end: { name: await nameOf(u.end.file), skip: u.end.skip } }),
   };

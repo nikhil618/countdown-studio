@@ -171,6 +171,10 @@ export function waitingReasons(
       out.set(r.id, `Waiting for panel ${from.number}, which it is drawn from.`);
       continue;
     }
+    if (r.inputs.upscale?.wait) {
+      out.set(r.id, 'Waiting for the upscale of the take it is joined to, so their frames match.');
+      continue;
+    }
     const first = !(r.batchId && held.has(r.batchId)) && next.get(r.id);
     if (first) {
       out.set(r.id, first);

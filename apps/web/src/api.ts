@@ -318,6 +318,12 @@ export const api = {
     call('POST', `/api/jobs/${id}/redo-part`, Job, body),
   /** Draws a finished take bigger. */
   upscaleTake: (id: string) => call('POST', `/api/jobs/${id}/upscale`, Job),
+  /** Upscales every clip the film plays that isn't full HD yet. */
+  upscaleFilm: (projectId: string) =>
+    call('POST', `/api/projects/${projectId}/upscale`, z.array(Job)),
+  /** Stops the upscales that haven't finished. */
+  stopUpscales: (projectId: string) =>
+    call('DELETE', `/api/projects/${projectId}/upscale`, z.unknown()),
   /** Goes back to the take as it was rendered. */
   removeUpscale: (id: string) => call('DELETE', `/api/jobs/${id}/upscale`, Job),
   cancelJob: (id: string) => call('POST', `/api/jobs/${id}/cancel`, Job),

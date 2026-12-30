@@ -253,7 +253,14 @@ it('renders a draft, and upscales the picked take', async () => {
   const clip = { sha256: 'x', mime: 'video/mp4', filename: 'c.mp4', bytes: 1, name: null };
   const plain = {
     ...take('job_1'),
-    ...{ frames: 124, width: 960, height: 544, draft: true, outputs: [{ ...clip, url: '/c.mp4' }] },
+    ...{
+      frames: 124,
+      has_data: true,
+      width: 960,
+      height: 544,
+      draft: true,
+      outputs: [{ ...clip, url: '/c.mp4' }],
+    },
   };
   const up = { job_id: 'job_9', status: 'succeeded', width: 1920, height: 1088, url: '/big.mp4' };
   const upscaled = { ...up, error: null, waiting_reason: null, cost: 0.02 };

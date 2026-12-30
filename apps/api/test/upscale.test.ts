@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import {
   Film,
@@ -17,6 +19,9 @@ import type { ComfyGraph } from '../src/comfy/graph.js';
 import { EXTRA_NODES, PART_CLASS, STUDIO_NODES } from '../src/comfy/joins.js';
 import { speedLora, wireDraft } from '../src/comfy/speed.js';
 import { UPSCALE_CORE, UPSCALE_STUDIO, wireUpscale } from '../src/comfy/upscale.js';
+import { openDb, type Db } from '../src/db/index.js';
+import { jobs } from '../src/db/schema.js';
+import { BlobStore } from '../src/lib/blobs.js';
 import { H3_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { makeApp, writePrompt } from './helpers.js';
 
@@ -130,6 +135,8 @@ describe('the graph', () => {
 let app: FastifyInstance;
 let pod: FakeComfy;
 let pid: string;
+let db: Db;
+let dataDir: string;
 afterEach(async () => {
   await app?.close();
   await pod?.close();
@@ -157,7 +164,9 @@ async function studio() {
   const file = JSON.stringify({ name: 'H3', purpose: 'shot_video', graph });
   await writeFile(path.join(dir, 'h3.json'), file);
   const opts = { dispatcher: { autostart: false, nodeCheckMs: 0 } };
-  app = await makeApp({ BUILTIN_WORKFLOWS_DIR: dir }, opts);
+  db = openDb(path.join(dir, 'studio.db'));
+  dataDir = dir;
+  app = await makeApp({ BUILTIN_WORKFLOWS_DIR: dir, DATA_DIR: dir }, { ...opts, db });
   const fam = (await inject('GET', '/workflows')).json()[0];
   const own = WorkflowDetail.parse(
     (await inject('POST', `/workflows/${fam.latest.id}/duplicate`, {})).json(),
@@ -279,9 +288,10 @@ describe('upscaling a take', () => {
     const first = await render(a);
     const second = await render(b, {});
     const early = await upscale(first);
-    expect(code(await upscale(second))).toBe('UPSCALE_WAITS');
+    const waits = Job.parse((await upscale(second)).json());
+    expect(waits.waiting_reason).toContain('Waiting for the upscale');
     await settle(early.json().id);
-    await settle((await upscale(second)).json().id);
+    expect((await settle(waits.id)).status).toBe('succeeded');
     const g = sent();
     expect(g.studio_hold).toBeUndefined();
     expect(g.studio_refine!.inputs).toMatchObject({ start_drop: 17 });
@@ -308,11 +318,84 @@ describe('upscaling a take', () => {
   });
 });
 
+describe('upscaling the film', () => {
+  /** A length, which the fake pod's clips don't have. */
+  const measured = () =>
+    db
+      .update(jobs)
+      .set({ clipS: 124 / 24 })
+      .run();
+  const states = async () =>
+    Film.parse((await inject('GET', `/projects/${pid}/film`)).json()).shots.map(
+      (s) => s.clip?.upscale?.state,
+    );
+  const all = (method = 'POST') => inject(method, `/projects/${pid}/upscale`);
+
+  it('does every clip from its saved latent, joined shots in order, and saves both files', async () => {
+    const [a, b] = await studio();
+    // The first shot ends on the second, so the second is rendered and upscaled first.
+    await inject('PUT', `/shots/${a.id}/join`, { end: true });
+    await writePrompt(app, a.id, 'Rain falls.');
+    const second = await render(b);
+    const first = await render(a, {});
+    measured();
+    expect(await states()).toEqual(['can', 'can']);
+    const r = await all();
+    expect(r.statusCode, r.body).toBe(202);
+    const list = (r.json() as unknown[]).map((j) => Job.parse(j));
+    expect(list.map((j) => j.shot_id)).toEqual([b.id, a.id]);
+    expect(code(await all())).toBe('NOTHING_TO_UPSCALE');
+    expect(await states()).toEqual(['busy', 'busy']);
+    for (const j of list) await settle(j.id);
+    const g = sent();
+    expect(g['5']!.inputs.noise_seed).toBe(first.seed);
+    expect(g.studio_refine!.inputs).toMatchObject({ end_skip: 0 });
+    expect(pod.uploads).toContain(g.studio_refine!.inputs.end_take);
+    expect(await states()).toEqual(['full', 'full']);
+    // The clip and the latent are on this computer, and the ones they were made from still are.
+    const blobs = new BlobStore(path.join(dataDir, 'blobs'));
+    for (const id of [second.id, first.id, ...list.map((j) => j.id)]) {
+      const row = db.select().from(jobs).where(eq(jobs.id, id)).get()!;
+      expect(existsSync(blobs.pathOf(row.outputs[0]!.sha256))).toBe(true);
+      expect(existsSync(blobs.pathOf(row.takeData!.sha256))).toBe(true);
+    }
+  });
+
+  it('leaves out takes with no saved latent, and says so', async () => {
+    const [a, b] = await studio();
+    const take = await render(a);
+    await render(b);
+    measured();
+    db.update(jobs).set({ takeData: null }).where(eq(jobs.id, take.id)).run();
+    expect(code(await upscale(take))).toBe('NO_TAKE_DATA');
+    expect(await states()).toEqual(['cannot', 'can']);
+    const list = (await all()).json() as Job[];
+    expect(list.map((j) => j.shot_id)).toEqual([b.id]);
+    expect((await all('DELETE')).statusCode).toBe(204);
+    expect(Job.parse((await inject('GET', `/jobs/${list[0]!.id}`)).json()).status).toBe('canceled');
+    expect(await states()).toEqual(['cannot', 'can']);
+  });
+
+  it('ends the ones that wait for a copy that failed', async () => {
+    const [a, b] = await studio();
+    await inject('PUT', `/shots/${b.id}/join`, { start: true });
+    await writePrompt(app, b.id, 'Rain falls.');
+    await render(a);
+    await render(b, {});
+    measured();
+    const list = (await all()).json() as Job[];
+    pod.failNext = true;
+    await settle(list[0]!.id);
+    const last = await settle(list[1]!.id);
+    expect(last).toMatchObject({ status: 'failed' });
+    expect(last.error).toContain('that upscale failed');
+    expect(await states()).toEqual(['can', 'can']);
+  });
+});
+
 it('plays upscaled takes in the film and exports it in full HD', async () => {
   const { filmApp, makeClip } = await import('./film-helpers.js');
-  const { jobs } = await import('../src/db/schema.js');
   const { ffmpeg } = await import('../src/render/ffmpeg.js');
-  const { eq } = await import('drizzle-orm');
   const s = await filmApp(['One'], 1);
   app = s.app;
   const take = await s.take(0, await makeClip({ frames: 24 }));

@@ -5,21 +5,36 @@ import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { parse } from '../lib/http.js';
 import { sendClip } from './files.js';
+import type { Dispatcher } from '../render/dispatcher.js';
 import type { FilmExporter } from '../render/exporter.js';
-import { getFilm, setTrim } from '../store/film.js';
+import { activeUpscales, getFilm, setTrim, upscaleFilm } from '../store/film.js';
 
 const Id = z.object({ id: z.string() });
 
 export async function filmRoutes(
   app: FastifyInstance,
-  opts: { db: Db; blobs: BlobStore; exporter: FilmExporter },
+  opts: { db: Db; blobs: BlobStore; exporter: FilmExporter; dispatcher: Dispatcher },
 ) {
-  const { db, blobs, exporter } = opts;
+  const { db, blobs, exporter, dispatcher } = opts;
   /** Every shot in order with the clip it plays, and how many takes it took to get here. */
   app.get('/projects/:id/film', async (req) => getFilm(db, blobs, parse(Id, req.params).id));
   app.put('/jobs/:id/trim', async (req) =>
     setTrim(db, blobs, parse(Id, req.params).id, parse(Trim, req.body)),
   );
+
+  /** Upscales every clip the film plays that isn't full HD yet. */
+  app.post('/projects/:id/upscale', async (req, reply) => {
+    const list = await upscaleFilm(db, blobs, parse(Id, req.params).id);
+    void dispatcher.tick();
+    return reply.status(202).send(list);
+  });
+  /** Stops the upscales that haven't finished. The finished ones stay. */
+  app.delete('/projects/:id/upscale', async (req, reply) => {
+    const { id } = parse(Id, req.params);
+    // Newest first: the ones that wait for another are stopped before it.
+    for (const job of activeUpscales(db, id).reverse()) await dispatcher.cancel(job);
+    return reply.status(204).send();
+  });
 
   app.get('/projects/:id/exports', async (req) => exporter.list(parse(Id, req.params).id));
   app.post('/projects/:id/exports', async (req, reply) =>

@@ -824,33 +824,42 @@ const liveUpscale = (db: Db, takeId: string) =>
     )
     .get();
 
-/**
- * Draws a finished take again at a size that fills a full HD film: the same action, faces and
- * sound, with more detail. The take stays as it is, and the film plays the bigger copy.
- */
-export function upscaleTake(db: Db, id: string): Job {
-  const r = jobRow(db, id);
-  const take =
-    r.kind === 'shot_video' && r.status === 'succeeded' && r.shotId && heldTake(r, r.shotId);
-  if (!take) throw badRequest({ code: 'NOT_A_TAKE', message: 'Choose a finished take of a shot.' });
-  const w = loadWorkflow(db, r.workflowId);
-  if (!canUpscale(w.graph) || !r.frames || !canHold(r.frames))
-    throw badRequest({
-      code: 'UPSCALE_WORKFLOW',
-      message: `Takes of ${w.name} can’t be upscaled. That needs a MiniMax H3 workflow with one sampler and a number of steps, and frames in steps of 17 plus 5 in its mapping.`,
-    });
-  if (take.clip && !h3Vaes(w.graph))
-    throw badRequest({
-      code: 'UPSCALE_WORKFLOW',
-      message: `This take has no saved data, and ${w.name} has no H3 video and audio VAE to read its video with. Render another take instead.`,
-    });
-  const project = db.select().from(projects).where(eq(projects.id, r.projectId!)).get()!;
-  const size = upscaleSize(r, project.frameShape as FrameShape);
+/** The size a finished take would be upscaled to, or why it can't be. */
+export function upscalePlan(db: Db, r: JobRow, shape: FrameShape) {
+  if (r.kind !== 'shot_video' || r.status !== 'succeeded' || !r.shotId)
+    throw badRequest({ code: 'NOT_A_TAKE', message: 'Choose a finished take of a shot.' });
+  const size = upscaleSize(r, shape);
   if (!size)
     throw badRequest({
       code: 'BIG_ENOUGH',
       message: `This take is ${r.width}×${r.height}, which fills a full HD film already.`,
     });
+  // Only the take's own latent keeps it the same take. Its video would be a copy of a copy.
+  if (!r.takeData)
+    throw badRequest({
+      code: 'NO_TAKE_DATA',
+      message:
+        'This take has no saved latent, and upscales are only made from those. Render it again with the same seed first.',
+    });
+  const w = loadWorkflow(db, r.workflowId);
+  if (!canUpscale(w.graph) || !canHold(r.frames ?? undefined))
+    throw badRequest({
+      code: 'UPSCALE_WORKFLOW',
+      message: `Takes of ${w.name} can’t be upscaled. That needs a MiniMax H3 workflow with one sampler and a number of steps, and frames in steps of 17 plus 5 in its mapping.`,
+    });
+  return { size, file: r.takeData, shotId: r.shotId };
+}
+
+/**
+ * Draws a finished take again at a size that fills a full HD film, from its saved latent and with
+ * its own prompt and seed: the same action, faces and sound, with more detail. The take stays as
+ * it is, and the film plays the bigger copy.
+ */
+export function upscaleTake(db: Db, id: string): Job {
+  const r = jobRow(db, id);
+  const project = db.select().from(projects).where(eq(projects.id, r.projectId!)).get();
+  if (!project) throw notFound('Project');
+  const { size, file, shotId } = upscalePlan(db, r, project.frameShape as FrameShape);
   const made = liveUpscale(db, id);
   if (made)
     throw conflict({
@@ -860,21 +869,26 @@ export function upscaleTake(db: Db, id: string): Job {
           ? 'This take is upscaled already. Remove that one first to make it again.'
           : 'This take is being upscaled already.',
     });
-  /** The bigger copy of a take this one is joined to, so the frames they share match. */
+  const { pictures, audios, joins, guide, draft, fast } = r.inputs;
+  const upscale: NonNullable<JobRow['inputs']['upscale']> = { job_id: id, shot_id: shotId, file };
+  // The frames it shares with a joined take come from that take's bigger copy, so they match.
   const beside = (joined?: { job_id: string }) => {
     const up = joined && liveUpscale(db, joined.job_id);
-    if (!up || up.width !== size.width || up.height !== size.height) return undefined;
-    if (up.status !== 'succeeded')
-      throw conflict({
-        code: 'UPSCALE_WAITS',
-        message:
-          'The take it is joined to is being upscaled now. Upscale this one when that is done, so the join stays clean.',
-      });
-    return up.takeData ?? undefined;
+    return up && up.width === size.width && up.height === size.height ? up : undefined;
   };
-  const { pictures, audios, joins, guide, draft, fast } = r.inputs;
   const start = beside(joins?.after);
   const end = beside(joins?.before);
+  if (start) {
+    const drop = joins!.after!.drop;
+    if (start.takeData) upscale.start = { file: start.takeData, drop };
+    else if (start.status !== 'succeeded') upscale.wait = { start: { job_id: start.id, drop } };
+  }
+  if (end) {
+    const skip = joins!.before!.skip;
+    if (end.takeData) upscale.end = { file: end.takeData, skip };
+    else if (end.status !== 'succeeded')
+      upscale.wait = { ...upscale.wait, end: { job_id: end.id, skip } };
+  }
   const copy = newId('job');
   db.transaction((tx) => {
     tx.delete(jobs).where(eq(jobs.upscaleOf, id)).run();
@@ -884,19 +898,47 @@ export function upscaleTake(db: Db, id: string): Job {
         ...{ projectId: r.projectId, workflowId: r.workflowId, upscaleOf: id },
         ...{ seed: r.seed, prompt: r.prompt, frames: r.frames, ...size },
         inputs: {
-          ...{ pictures, audios, fast },
+          ...{ pictures, audios, fast, upscale },
           ...(guide && { guide }),
           ...(draft && { draft }),
-          upscale: {
-            ...take,
-            ...(start && { start: { file: start, drop: joins!.after!.drop } }),
-            ...(end && { end: { file: end, skip: joins!.before!.skip } }),
-          },
         },
       })
       .run();
   });
   return getJob(db, copy);
+}
+
+/** Gives a finished upscale to the ones that keep some of its frames. They end too if it did. */
+function tellUpscales(db: Db, id: string) {
+  const r = jobRow(db, id);
+  const waiting = db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.kind, 'upscale'), eq(jobs.status, 'queued')))
+    .all();
+  for (const j of waiting) {
+    const { wait, ...upscale } = j.inputs.upscale!;
+    const { start, end } = wait ?? {};
+    if (start?.job_id !== id && end?.job_id !== id) continue;
+    if (r.status !== 'succeeded') {
+      const status = r.status === 'canceled' ? 'canceled' : 'failed';
+      const error = `It keeps frames of the take it is joined to, and that upscale ${status === 'failed' ? 'failed' : 'was canceled'}. Upscale that take first, then this one.`;
+      finishJob(db, j.id, status, { error }, null);
+      continue;
+    }
+    const left: typeof wait = {};
+    if (start?.job_id === id) {
+      if (r.takeData) upscale.start = { file: r.takeData, drop: start.drop };
+    } else if (start) left.start = start;
+    if (end?.job_id === id) {
+      if (r.takeData) upscale.end = { file: r.takeData, skip: end.skip };
+    } else if (end) left.end = end;
+    const waits = !!(left.start || left.end);
+    db.update(jobs)
+      .set({ inputs: { ...j.inputs, upscale: { ...upscale, ...(waits && { wait: left }) } } })
+      .where(eq(jobs.id, j.id))
+      .run();
+  }
 }
 
 /** Goes back to a take as it was rendered. */
@@ -1031,6 +1073,7 @@ export function finishJob(
   if (r.shotId) refreshShotStatus(db, r.shotId);
   if (r.kind === 'shot_video') tellWaiting(db, id);
   if (r.kind === 'storyboard') tellPanels(db, id);
+  if (r.kind === 'upscale') tellUpscales(db, id);
   if (status === 'succeeded' && r.kind === 'music' && patch.outputs) {
     try {
       saveMusic(db, r, patch.outputs);
