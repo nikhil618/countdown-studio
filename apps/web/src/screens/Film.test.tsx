@@ -53,7 +53,14 @@ beforeEach(() => {
       const path = url.split('?')[0]!;
       const method = init?.method ?? 'GET';
       if (method !== 'GET')
-        sent.push({ call: `${method} ${path}`, body: JSON.parse(String(init?.body)) });
+        sent.push({
+          call: `${method} ${path}`,
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        });
+      if (path.endsWith('/upscale')) {
+        film.shots[1]!.clip!.upscale = { state: 'busy', note: null };
+        return Response.json([]);
+      }
       if (path.endsWith('/film')) return Response.json(film);
       if (path === '/api/jobs/job_b/trim') {
         const t = sent.at(-1)!.body as { trim_start_s: number; trim_end_s: number };
@@ -153,4 +160,15 @@ it('leaves the ends a join cuts alone, and saves only the user’s own trims', a
   fireEvent.change(end, { target: { value: '0.25' } });
   fireEvent.blur(end);
   await waitFor(() => expect(sent[0]?.body).toEqual({ trim_start_s: 0.5, trim_end_s: 0.25 }));
+});
+
+it('upscales every clip once you confirm', async () => {
+  film.shots[1]!.clip!.upscale = { state: 'can', note: null };
+  fireEvent.click(await screen.findByRole('button', { name: 'Upscale the film' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('1 of them is a newest take');
+  expect(sent).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Upscale 1 clip' }));
+  expect(await screen.findByText('0 of 1 clip in full HD, 1 on the way')).toBeVisible();
+  expect(sent[0]!.call).toBe('POST /api/projects/prj_1/upscale');
+  expect(screen.getByRole('button', { name: 'Stop upscaling' })).toBeEnabled();
 });

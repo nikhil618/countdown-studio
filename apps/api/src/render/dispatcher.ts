@@ -307,7 +307,11 @@ export class Dispatcher {
       this.db,
       // One made from a take or a panel that is still coming goes out once it is here.
       waiting.filter(
-        (j) => (!j.batchId || !held.has(j.batchId)) && !j.inputs.wait && !j.inputs.panel?.after,
+        (j) =>
+          (!j.batchId || !held.has(j.batchId)) &&
+          !j.inputs.wait &&
+          !j.inputs.panel?.after &&
+          !j.inputs.upscale?.wait,
       ),
       this.lastGroup,
     );

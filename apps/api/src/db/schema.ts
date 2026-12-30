@@ -398,9 +398,12 @@ export const jobs = sqliteTable('jobs', {
      * Draws this finished take bigger. `start` and `end`: the bigger copies of the takes it is
      * joined to, whose frames it keeps.
      */
-    upscale?: HeldTake & {
+    upscale?: TakeRef & {
+      file: TakeFile;
       start?: { file: TakeFile; drop: number };
       end?: { file: TakeFile; skip: number };
+      /** Those copies while they are still being made. The job doesn't go to a pod before. */
+      wait?: { start?: { job_id: string; drop: number }; end?: { job_id: string; skip: number } };
     };
     /** The blockout video it follows. */
     guide?: TakeFile;

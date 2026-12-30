@@ -398,7 +398,7 @@ export function hasNodesFor(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>)
   const { joins, part, draft, upscale } = j.inputs;
   const c = checkOf(p, j.workflowId);
   if (draft && !c?.speed_lora) return false;
-  if (upscale) return c?.upscale_lacks === null && (!upscale.clip || !!c.studio_extras);
+  if (upscale) return c?.upscale_lacks === null;
   if (part) return !!c?.studio_redo && (!part.clip || !!c.studio_extras);
   if (!joins) return true;
   return !!c?.studio_nodes && (!needsExtras(joins) || !!c.studio_extras);

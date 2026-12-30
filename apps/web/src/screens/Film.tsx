@@ -14,6 +14,7 @@ import {
 import { api } from '../api';
 import { useCurrent } from '../state';
 import { FilmExports } from '../components/FilmExports';
+import { FilmUpscale } from '../components/FilmUpscale';
 import { FilmPlayer, clock, type At } from '../components/FilmPlayer';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 import { PageSpinner } from '../components/Spinner';
@@ -75,6 +76,7 @@ function FilmView({ film }: { film: Film }) {
         <ShotPanel key={shot.shot_id} shot={shot} at={at} onAt={setAt} />
       </div>
       <Strip shots={shots} at={at} onPick={(n) => setAt({ i: n, t: 0, n: place.n + 1 })} />
+      <FilmUpscale film={film} />
       <FilmExports film={film} />
       <Record film={film} />
     </main>

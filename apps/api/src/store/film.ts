@@ -1,11 +1,16 @@
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import {
+  ACTIVE_JOB_STATUSES,
   FILM_FPS,
   JOIN_FRAMES,
   MIN_CLIP_S,
   onFrame,
   soundShift,
+  type ClipUpscale,
   type Film,
+  type FrameShape,
+  type Job,
+  type JobStatus,
   type FilmClip,
   type FilmShot,
   type TakeReason,
@@ -15,9 +20,9 @@ import {
 import type { Db } from '../db/index.js';
 import { jobs, shots, takeLog, type EndTake, type StartTake } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
-import { badRequest } from '../lib/http.js';
+import { badRequest, conflict } from '../lib/http.js';
 import { clipSeconds } from '../render/ffmpeg.js';
-import { jobRow, type JobRow } from './jobs.js';
+import { jobRow, upscalePlan, upscaleTake, type JobRow } from './jobs.js';
 import { fileUrl } from './library.js';
 import { getProject } from './projects.js';
 
@@ -43,16 +48,20 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
     )
     .orderBy(asc(jobs.createdAt))
     .all();
-  const bigger = new Map(
+  const upscales = new Map(
     db
       .select()
       .from(jobs)
-      .where(
-        and(eq(jobs.projectId, projectId), eq(jobs.kind, 'upscale'), eq(jobs.status, 'succeeded')),
-      )
+      .where(and(eq(jobs.projectId, projectId), eq(jobs.kind, 'upscale')))
+      .orderBy(asc(jobs.createdAt))
       .all()
-      .map((u) => [u.upscaleOf, videoOf(u)]),
+      .map((u) => [u.upscaleOf, u]),
   );
+  /** The bigger copy has the same frames and sound, so everything else still fits it. */
+  const biggerOf = (take: JobRow) => {
+    const u = upscales.get(take.id);
+    return u?.status === 'succeeded' ? videoOf(u) : undefined;
+  };
   const out: FilmShot[] = [];
   const joins: (JobRow['inputs']['joins'] | undefined)[] = [];
   for (const s of list) {
@@ -64,9 +73,9 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
       take && file && clip_s
         ? {
             job_id: take.id,
-            // The bigger copy has the same frames and sound, so everything else still fits.
-            url: fileUrl((bigger.get(take.id) ?? file).sha256),
-            ...(bigger.get(take.id) && { upscaled: true }),
+            url: fileUrl((biggerOf(take) ?? file).sha256),
+            ...(biggerOf(take) && { upscaled: true }),
+            upscale: clipUpscale(db, take, upscales.get(take.id), project.frame_shape),
             chosen: take.id === s.cut_job_id,
             clip_s,
             trim_start_s: take.trimStartS,
@@ -98,6 +107,69 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
     record: takeRecord(db, projectId),
   };
 }
+
+function clipUpscale(
+  db: Db,
+  take: JobRow,
+  made: JobRow | undefined,
+  shape: FrameShape,
+): ClipUpscale {
+  if (made?.status === 'succeeded') return { state: 'full', note: null };
+  if (made && ACTIVE_JOB_STATUSES.includes(made.status as JobStatus))
+    return { state: 'busy', note: null };
+  try {
+    upscalePlan(db, take, shape);
+    return { state: 'can', note: made?.status === 'failed' ? made.error : null };
+  } catch (e) {
+    const d = (e as { detail?: { code?: string; message?: string } }).detail;
+    if (!d?.code) throw e;
+    if (d.code === 'BIG_ENOUGH') return { state: 'full', note: null };
+    return { state: 'cannot', note: d.message ?? d.code };
+  }
+}
+
+/**
+ * Upscales every clip the film plays that isn't full HD yet. A clip made from another comes after
+ * it and waits for its copy, so joined shots still play as one take.
+ */
+export async function upscaleFilm(db: Db, blobs: BlobStore, projectId: string): Promise<Job[]> {
+  const film = await getFilm(db, blobs, projectId);
+  const can = new Set(
+    film.shots.flatMap((s) => (s.clip?.upscale?.state === 'can' ? s.clip.job_id : [])),
+  );
+  if (!can.size)
+    throw conflict({
+      code: 'NOTHING_TO_UPSCALE',
+      message: 'Every clip that can be upscaled is done or on its way.',
+    });
+  const order = new Set<string>();
+  const seen = new Set<string>();
+  const visit = (id: string | undefined) => {
+    if (!id || !can.has(id) || seen.has(id)) return;
+    seen.add(id);
+    const { joins } = jobRow(db, id).inputs;
+    visit(joins?.after?.job_id);
+    visit(joins?.before?.job_id);
+    order.add(id);
+  };
+  for (const id of can) visit(id);
+  return db.transaction((tx) => [...order].map((id) => upscaleTake(tx as unknown as Db, id)));
+}
+
+/** The project's upscales that haven't finished. */
+export const activeUpscales = (db: Db, projectId: string) =>
+  db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.projectId, projectId),
+        eq(jobs.kind, 'upscale'),
+        inArray(jobs.status, ACTIVE_JOB_STATUSES),
+      ),
+    )
+    .all()
+    .map((j) => j.id);
 
 const playedLength = (c: FilmClip) =>
   Math.max(1 / FILM_FPS, onFrame(c.clip_s - c.trim_start_s - c.trim_end_s));

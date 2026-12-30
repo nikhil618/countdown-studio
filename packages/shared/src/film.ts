@@ -16,11 +16,24 @@ export const Trim = z.object({
 export type Trim = z.infer<typeof Trim>;
 
 /** The clip a shot plays in the film. */
+export const ClipUpscale = z.object({
+  /**
+   * `full`: it fills full HD, upscaled or as rendered. `busy`: under way. `can`: Upscale the film
+   * makes it. `cannot`: `note` says why.
+   */
+  state: z.enum(['full', 'busy', 'can', 'cannot']),
+  /** Why it can't be upscaled, or why the last try failed. */
+  note: z.string().nullable(),
+});
+export type ClipUpscale = z.infer<typeof ClipUpscale>;
+
 export const FilmClip = Trim.extend({
   job_id: z.string(),
   url: z.string(),
   /** Plays the take's upscaled copy. */
   upscaled: z.boolean().optional(),
+  /** Where it stands on the way to full HD. */
+  upscale: ClipUpscale.optional(),
   /** Marked "Use in the cut". When false it is only the newest take. */
   chosen: z.boolean(),
   /** The whole clip's length, before trimming. */

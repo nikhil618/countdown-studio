@@ -474,6 +474,12 @@ function Upscale({
       </div>
     );
   if (!size) return null;
+  if (!take.has_data)
+    return (
+      <p className="m-0 text-[13px] text-muted">
+        It can’t be upscaled without its saved latent. Render it again with the same seed first.
+      </p>
+    );
   return (
     <div className="flex flex-wrap items-center gap-x-3 text-[13px]">
       <button
@@ -487,7 +493,7 @@ function Upscale({
       <span className="text-muted">
         {take.joins
           ? 'Upscale the take it is joined to first, so the join stays clean.'
-          : 'Keeps the action and the sound, and adds detail.'}
+          : 'Made from the saved latent with the same prompt and seed. The sound stays.'}
       </span>
       {up?.error && <span className="text-warn">The upscale failed: {up.error}</span>}
       {error}

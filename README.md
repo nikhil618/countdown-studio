@@ -486,7 +486,11 @@ Try prompts with quick drafts, then make only the takes you pick bigger.
    made bigger and only the last eighth of the steps is done on it, so the action stays, and the sound
    is kept exactly. Clips over 5 seconds are drawn in overlapping parts to save memory. For shots
    joined into one take, upscale them in the order they were rendered.
-4. The film plays the upscaled copy. **Export to MP4** offers full HD, which is chosen by itself once a
+   Only takes with a saved latent can be upscaled. The upscaled clip and its latent are saved in
+   `DATA_DIR` on your computer beside the original ones, which stay.
+4. **Upscale the film** on the **Film** page does this for every clip the film plays that isn't full HD
+   yet, joined shots in the right order.
+5. The film plays the upscaled copy. **Export to MP4** offers full HD, which is chosen by itself once a
    shot is upscaled.
 
 ### Faster H3 shots
