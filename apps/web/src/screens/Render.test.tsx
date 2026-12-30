@@ -185,7 +185,7 @@ describe('Render screen', () => {
         if (path === '/api/pods') return Response.json([]);
         if (path === '/api/projects') return Response.json([]);
         if (path === '/api/queue/counts')
-          return Response.json({ held: 0, waiting: 2, sending: 0, done: 7, failed: 0, lost: 0 });
+          return Response.json({ held: 0, waiting: 2, sending: 1, done: 7, failed: 0, lost: 0 });
         if (path === '/api/health')
           return Response.json({
             ok: true,
@@ -217,8 +217,8 @@ describe('Render screen', () => {
       'href',
       '/settings#pods',
     );
-    // The Render tab and the Queue tab both show what is waiting.
-    expect(await screen.findAllByLabelText('2 waiting for a pod')).toHaveLength(2);
+    // The Render tab and the Queue tab both count what is rendering and what is waiting.
+    expect(await screen.findAllByLabelText('3 rendering or waiting')).toHaveLength(2);
     expect(screen.getByRole('button', { name: /Done\s*7/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Characters' }));

@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { api } from '../api';
 import { useCurrent } from '../state';
 import { ProblemsButton } from './problems';
-import { Badge } from './ui';
+import { Badge, QueueBadge } from './ui';
 
 const NAV = [
   { to: '/direct', label: 'Direct' },
@@ -29,7 +29,6 @@ export function TopBar({ project }: { project?: string }) {
     queryFn: () => api.queueCounts(),
     refetchInterval: 3000,
   });
-  const waiting = counts.data?.waiting ?? 0;
   const projectId = useCurrent((s) => s.projectId);
   const chats = useQuery({
     queryKey: ['conversations', projectId],
@@ -83,9 +82,9 @@ export function TopBar({ project }: { project?: string }) {
                 <Badge n={behind} label="to compare with a newer built-in" />
               </span>
             )}
-            {item.to === '/render' && waiting > 0 && (
-              <span className="ml-1.5">
-                <Badge n={waiting} label="waiting for a pod" />
+            {item.to === '/render' && (
+              <span className="ml-1.5 empty:hidden">
+                <QueueBadge counts={counts.data} />
               </span>
             )}
           </Link>
