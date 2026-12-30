@@ -2,8 +2,18 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { ImportResult, Job, Pod, ProblemList, ProjectDetail, Shot } from '@studio/shared';
+import {
+  ImportResult,
+  Job,
+  Pod,
+  ProblemList,
+  ProjectDetail,
+  Shot,
+  ShotRender,
+} from '@studio/shared';
+import { shots as shotRows } from '../src/db/schema.js';
 import { makeApp, multipart, png, writePrompt } from './helpers.js';
 import { SAMPLE_GRAPH, startFakeComfy, type FakeComfy } from './fake-comfy.js';
 
@@ -187,6 +197,80 @@ describe('pod pool', () => {
     const j = (await allJobs(project.id))[0]!;
     expect(j).toMatchObject({ pod_id: p!.id, error: null });
     expect(fakes[0]!.prompts).toHaveLength(1);
+  });
+
+  describe('after its pod was stopped for good', () => {
+    const shotNow = async (id: string) =>
+      Shot.parse((await inject('GET', `/api/shots/${id}`)).json());
+    const viewNow = async (id: string) =>
+      ShotRender.parse((await inject('GET', `/api/shots/${id}/render`)).json());
+    async function loseOne() {
+      const [p] = await setup(1);
+      const { project, shots: list } = await shots(1);
+      const shot = list[0]!;
+      const old = Job.parse((await inject('POST', `/api/shots/${shot.id}/submit`, {})).json());
+      fakes[0]!.pollsToFinish = 3;
+      await until(async () => !!(await allJobs(project.id))[0]!.render_started_at);
+      expect((await shotNow(shot.id)).status).toBe('running');
+      fakes[0]!.down = true;
+      await until(async () => (await allJobs(project.id))[0]!.status === 'lost');
+      const jobOf = async (id: string) => (await allJobs(project.id)).find((j) => j.id === id)!;
+      return { pod: p!, project, shot, old, jobOf };
+    }
+
+    it('lets the shot render again, in place of the lost render', async () => {
+      const { pod, shot, old, jobOf } = await loseOne();
+      expect((await shotNow(shot.id)).status).toBe('failed');
+      const v = await viewNow(shot.id);
+      expect(v.job).toMatchObject({ id: old.id, busy: false });
+      expect(v.job!.steps[2]).toMatchObject({ state: 'problem' });
+
+      // The pod is removed, as it will not come back, and the shot is sent again.
+      expect((await inject('DELETE', `/api/pods/${pod.id}`)).statusCode).toBe(204);
+      const r = await inject('POST', `/api/shots/${shot.id}/submit`, {});
+      expect(r.statusCode, r.body).toBe(202);
+      const again = Job.parse(r.json());
+      expect((await jobOf(old.id)).status).toBe('canceled');
+      expect((await shotNow(shot.id)).status).toBe('queued');
+
+      const f = await startFakeComfy();
+      fakes.push(f);
+      await inject('POST', '/api/pods', { name: 'New pod', url: f.url, auth: 'none' });
+      await until(async () => (await jobOf(again.id)).status === 'succeeded');
+      expect(f.prompts).toHaveLength(1);
+      expect((await shotNow(shot.id)).status).toBe('succeeded');
+    });
+
+    it('takes the place of the lost render when sent in a batch', async () => {
+      const { project, shot, old, jobOf } = await loseOne();
+      const at = `/api/projects/${project.id}`;
+      const staged = await inject('POST', `${at}/batch/stage`, { shot_ids: [shot.id] });
+      expect(staged.statusCode, staged.body).toBeLessThan(300);
+      expect((await jobOf(old.id)).status).toBe('lost');
+      const sent = await inject('POST', `${at}/batch/send`);
+      expect(sent.statusCode, sent.body).toBeLessThan(300);
+      expect((await jobOf(old.id)).status).toBe('canceled');
+      expect((await shotNow(shot.id)).status).toBe('queued');
+    });
+
+    it('says it is rendering again when the pod comes back with it', async () => {
+      const { shot, old, jobOf } = await loseOne();
+      fakes[0]!.pollsToFinish = 50;
+      fakes[0]!.down = false;
+      await until(async () => (await jobOf(old.id)).status === 'running');
+      expect((await shotNow(shot.id)).status).toBe('running');
+    });
+
+    it('frees a shot left as rendering by an older version when the studio starts', async () => {
+      const { shot } = await loseOne();
+      app.dispatcher['db']
+        .update(shotRows)
+        .set({ status: 'running' })
+        .where(eq(shotRows.id, shot.id))
+        .run();
+      app.dispatcher.recover();
+      expect((await shotNow(shot.id)).status).toBe('failed');
+    });
   });
 
   it('reports a lost render once, however often the studio restarts while its pod is down', async () => {

@@ -45,7 +45,8 @@ const UPSCALE_LACKS = {
   comfyui: 'update ComfyUI to 0.44 or later and restart it.',
   studio_nodes:
     'copy pod/countdown_continuity into ComfyUI/custom_nodes again and restart ComfyUI.',
-  model: 'run pod/get-draft-files.sh on it for the upscale model and restart ComfyUI.',
+  model:
+    'ComfyUI doesn’t list the upscale model. Run the newest pod/get-draft-files.sh on it, even if the file is there: it also links it where ComfyUI looks. Then restart ComfyUI.',
 };
 
 export function podMeta(p: Pod): string {

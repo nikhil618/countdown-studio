@@ -13,6 +13,7 @@ import { ComfyClient, ComfyError, type PodAuth } from '../comfy/client.js';
 import { checkWorkflowOnPod } from '../comfy/check.js';
 import { needsExtras } from '../comfy/joins.js';
 import { readSecret } from '../config.js';
+import { refreshShotStatus } from './jobs.js';
 import { recordProblem } from './system.js';
 import type { Db } from '../db/index.js';
 import { jobs, podFiles, pods } from '../db/schema.js';
@@ -246,10 +247,13 @@ export function markPodUp(db: Db, id: string, gpu?: string | null) {
     .run();
   if (r.downSince) {
     forgetPodFiles(db, id);
-    db.update(jobs)
+    const back = db
+      .update(jobs)
       .set({ status: 'running', error: null })
       .where(and(eq(jobs.podId, id), eq(jobs.status, 'lost')))
-      .run();
+      .returning({ shotId: jobs.shotId })
+      .all();
+    for (const { shotId } of back) if (shotId) refreshShotStatus(db, shotId);
   }
 }
 
@@ -422,7 +426,7 @@ const UPSCALE_LACKS = {
     'Upscaling needs ComfyUI 0.44 or later on the pod. Update ComfyUI, restart it, then press Check.',
   studio_nodes: OLD_STUDIO_NODES,
   model:
-    'No pod has the H3 upscale model. Run pod/get-draft-files.sh on the pod, restart ComfyUI, then press Check.',
+    'No pod’s ComfyUI lists the H3 upscale model. Run the newest pod/get-draft-files.sh on the pod, even if the file is there, as it also links it where ComfyUI looks. Restart ComfyUI, then press Check.',
 };
 
 /** Why pods that fit the job's workflow still can't take it. */

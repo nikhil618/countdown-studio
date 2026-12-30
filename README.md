@@ -477,7 +477,9 @@ Try prompts with quick drafts, then make only the takes you pick bigger.
 
 1. On the pod, run `pod/get-draft-files.sh`, copy `pod/countdown_continuity` into
    `ComfyUI/custom_nodes` again, restart ComfyUI and press **Check**. ComfyUI has to be 0.44 or
-   later. The script gets the 8-step Turbo Fusion LoRA and the H3 upscale model. Check that their
+   later. The script gets the 8-step Turbo Fusion LoRA and the H3 upscale model, and links
+   the model into `ComfyUI/models`, where ComfyUI finds it. If ComfyUI is somewhere unusual, name its
+   folder: `get-draft-files.sh /workspace/models /path/to/ComfyUI`. Check that their
    licences fit your film.
 2. On a shot's **Takes** page, tick **Draft**, which picks the 540p size too. The studio adds the LoRA to the
    workflow and renders in 8 steps. **Settings** has a switch that makes every shot a draft. A

@@ -95,7 +95,10 @@ export function getShotRender(db: Db, shotId: string): ShotRender {
     )
     .orderBy(desc(jobs.createdAt))
     .all();
-  const active = shotJobs.filter((j) => ACTIVE_JOB_STATUSES.includes(j.status as JobStatus));
+  // One lost with its pod isn't under way: it shows as a problem, and the shot can render again.
+  const active = shotJobs.filter(
+    (j) => j.status !== 'lost' && ACTIVE_JOB_STATUSES.includes(j.status as JobStatus),
+  );
   const busyJob = active.find((j) => j.status !== 'queued') ?? active[0];
   const job = busyJob ?? shotJobs[0];
 

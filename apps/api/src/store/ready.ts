@@ -1,6 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import {
-  ACTIVE_JOB_STATUSES,
+  ON_POD_STATUSES,
   joinPromptSections,
   type PreflightProblem,
   type Shot,
@@ -73,7 +73,8 @@ export function shotsReady(db: Db, projectId: string, ids: string[]): ShotReady[
           and(
             eq(jobs.shotId, s.id),
             eq(jobs.kind, 'shot_video'),
-            inArray(jobs.status, ['staged', 'succeeded', ...ACTIVE_JOB_STATUSES]),
+            // One lost with its pod may never come, so the shot can be staged again.
+            inArray(jobs.status, ['staged', 'succeeded', 'queued', ...ON_POD_STATUSES]),
           ),
         )
         .all();
