@@ -84,7 +84,7 @@ export function BuildChat<Q extends QueueRow>({
     <section
       aria-label="Director chat"
       style={{ '--chat-w': `${chatWidth}px` } as React.CSSProperties}
-      className="relative flex max-w-full min-w-0 flex-[1_1_380px] flex-col border-r border-line bg-[#1b1d2c] xl:flex-[0_0_var(--chat-w)]"
+      className="relative flex max-w-full min-w-0 flex-[1_1_380px] xl:min-h-0 lg:in-data-fit:min-h-0 flex-col border-r border-line bg-[#1b1d2c] xl:flex-[0_0_var(--chat-w)]"
     >
       <ChatResizer />
       <div className="flex min-h-[68px] items-center justify-between gap-3 border-b border-line px-5 py-3">
@@ -116,7 +116,7 @@ export function BuildChat<Q extends QueueRow>({
         </div>
       </div>
       {tab === 'queue' && (
-        <div className="flex min-h-[360px] flex-[1_1_0] flex-col gap-1 overflow-y-auto px-5 pt-4 pb-5">
+        <div className="flex min-h-[360px] flex-[1_1_0] xl:min-h-0 lg:in-data-fit:min-h-0 flex-col gap-1 overflow-y-auto px-5 pt-4 pb-5">
           <p aria-live="polite" className="m-0 mb-2 text-[13px] text-muted">
             {queue.length
               ? `${pendingCount ? `${pendingCount} rendering or waiting, ` : ''}${queue.length - pendingCount - failedCount} done${failedCount ? `, ${failedCount} failed` : ''}. Newest first.`
@@ -160,7 +160,7 @@ export function BuildChat<Q extends QueueRow>({
         ref={chat}
         aria-live="polite"
         hidden={tab !== 'chat'}
-        className="flex min-h-[360px] flex-[1_1_0] flex-col gap-5 overflow-y-auto p-5"
+        className="flex min-h-[360px] flex-[1_1_0] xl:min-h-0 lg:in-data-fit:min-h-0 flex-col gap-5 overflow-y-auto p-5"
       >
         {children}
       </div>
