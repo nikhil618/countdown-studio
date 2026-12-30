@@ -118,7 +118,9 @@ describe('built-in picture workflows', () => {
     const fams = (await inject('GET', '/api/workflows'))
       .json()
       .map((f: unknown) => WorkflowFamily.parse(f));
-    const look = fams.find((f: WorkflowFamily) => f.purpose === 'character')!;
+    const look = fams.find(
+      (f: WorkflowFamily) => f.purpose === 'character' && !f.name.includes('LoRA'),
+    )!;
     const sheet = fams.find((f: WorkflowFamily) => f.purpose === 'character_views')!;
     expect(defaults.character).toBe(look.live.id);
     expect(defaults.character_views).toBe(sheet.live.id);
@@ -306,7 +308,9 @@ describe('built-in picture workflows', () => {
     const fams = (await inject('GET', '/api/workflows'))
       .json()
       .map((f: unknown) => WorkflowFamily.parse(f));
-    const look = fams.find((f: WorkflowFamily) => f.purpose === t.kind)!;
+    const look = fams.find(
+      (f: WorkflowFamily) => f.purpose === t.kind && !f.name.includes('LoRA'),
+    )!;
     // The plain views workflow is the default; the Multiple-Angles LoRA one is there to choose.
     const views = fams.find(
       (f: WorkflowFamily) => f.purpose === `${t.kind}_views` && !f.name.includes('Angles'),
@@ -530,7 +534,7 @@ describe('MiniMax H3 Image built-ins', () => {
     const sizes = ['4096x4096', '3552x4736', '5472x3072', '6272x2688'];
     // Storyboard panels are drawn at the 4 MP the model is tuned for, to retake them quickly.
     const panel = files.filter((f) => f.startsWith('storyboard-'));
-    expect(files).toHaveLength(7);
+    expect(files).toHaveLength(10);
     for (const f of files) {
       const nodes = Object.values(asGraph(load(f).graph));
       const canvases = nodes.filter((n) => n.class_type === 'MiniMaxH3ImageConditioning');
@@ -546,6 +550,30 @@ describe('MiniMax H3 Image built-ins', () => {
           sampler_name: 'euler',
           scheduler: 'simple',
         });
+    }
+  });
+
+  it('offer the sci-fi LoRA as a choice, never as the default', async () => {
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS });
+    const fams = (await inject('GET', '/api/workflows'))
+      .json()
+      .map((f: unknown) => WorkflowFamily.parse(f)) as WorkflowFamily[];
+    const defaults = (await inject('GET', '/api/workflow-defaults')).json();
+    for (const kind of ['character', 'scene', 'prop'] as const) {
+      const plain = load(`${kind}-look-h3-image.json`);
+      const sciFi = load(`${kind}-look-with-dc-sci-fi-h3-image.json`);
+      expect(defaults[kind]).toBe(fams.find((f) => f.name === plain.name)!.live.id);
+      expect(fams.find((f) => f.name === sciFi.name)!.default_for).toEqual([]);
+      // The sampler draws with the LoRA, and the prompt it reads opens with the trigger word.
+      const g = asGraph(sciFi.graph);
+      const from = (id: string, input: string) => g[(g[id]!.inputs[input] as [string, number])[0]]!;
+      expect(from('7', 'model').inputs.lora_name).toBe('dc-sci-fi-h3-image.safetensors');
+      expect(from('5', 'prompt').inputs).toMatchObject({
+        string_a: 'DCSC1F1.',
+        string_b: ['4', 0],
+      });
+      expect(sciFi.mapping).toEqual(plain.mapping);
+      expect(sciFi.graph['4']).toEqual(plain.graph['4']);
     }
   });
 
