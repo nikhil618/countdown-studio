@@ -1,6 +1,6 @@
 import { isShotPurpose } from '@studio/shared';
 import { useId } from 'react';
-import type { AssetKind } from '@studio/shared';
+import type { AssetKind, QueueCounts } from '@studio/shared';
 
 export const KIND_LABEL: Record<AssetKind, string> = {
   character: 'Characters',
@@ -195,6 +195,12 @@ export function Badge({ n, label }: { n: number; label: string }) {
       {n > 99 ? '99+' : n}
     </span>
   );
+}
+
+/** Jobs on a pod now plus those waiting for one. Steps held for your approval don't count. */
+export function QueueBadge({ counts }: { counts?: QueueCounts }) {
+  const n = counts ? counts.sending + counts.waiting : 0;
+  return n > 0 ? <Badge n={n} label="rendering or waiting" /> : null;
 }
 
 export const MINIMAX_NOTE =

@@ -7,7 +7,7 @@ import { api } from '../api';
 import { ClipFlag } from '../components/ClipCheck';
 import { useCurrent } from '../state';
 import { NotSetUp, STATE, lacking } from '../components/pods';
-import { Badge, ErrorText, Working, btnLink, btnPrimary, btnQuiet } from '../components/ui';
+import { ErrorText, QueueBadge, Working, btnLink, btnPrimary, btnQuiet } from '../components/ui';
 import { ago, lasts, since, useNow } from '../components/time';
 
 export { lasts } from '../components/time';
@@ -58,7 +58,6 @@ export function RenderScreen() {
   const queue = s.view === 'queue';
   const tab = (on: boolean) =>
     `inline-flex min-h-11 items-center gap-2 px-3 text-sm font-medium no-underline ${on ? 'text-ink! shadow-[inset_0_-2px_0_var(--color-accent-strong)]' : 'text-muted! hover:text-ink!'}`;
-  const waiting = counts.data?.waiting ?? 0;
   return (
     <main className="mx-auto box-border flex w-full max-w-[1560px] flex-col gap-6 px-6 pt-3 pb-10">
       <nav aria-label="Render views" className="flex flex-wrap gap-1 border-b border-line">
@@ -72,7 +71,7 @@ export function RenderScreen() {
           aria-current={queue ? 'page' : undefined}
         >
           Queue
-          {waiting > 0 && <Badge n={waiting} label="waiting for a pod" />}
+          <QueueBadge counts={counts.data} />
         </Link>
       </nav>
       {queue ? (

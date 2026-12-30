@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { podsLabel } from './TopBar';
+import { QueueBadge } from './ui';
 import { makeRouter } from '../router';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -12,6 +13,22 @@ describe('podsLabel', () => {
     expect(podsLabel(undefined)).toBe('Checking pods');
     expect(podsLabel({ total: 0, working: 0 })).toBe('No pods yet');
     expect(podsLabel({ total: 3, working: 2 })).toBe('2 of 3 pods working');
+  });
+});
+
+describe('QueueBadge', () => {
+  const counts = { held: 5, waiting: 0, sending: 0, done: 9, failed: 1, lost: 1 };
+
+  it('counts the current render and the waiting ones, not held or finished jobs', () => {
+    render(<QueueBadge counts={{ ...counts, sending: 1, waiting: 3 }} />);
+    expect(screen.getByLabelText('4 rendering or waiting')).toHaveTextContent('4');
+  });
+
+  it('shows while the last render runs, and goes away after it', () => {
+    const { container, rerender } = render(<QueueBadge counts={{ ...counts, sending: 1 }} />);
+    expect(container).toHaveTextContent('1');
+    rerender(<QueueBadge counts={counts} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
 
