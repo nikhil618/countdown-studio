@@ -568,7 +568,7 @@ describe('MiniMax H3 Image built-ins', () => {
       const g = asGraph(sciFi.graph);
       const from = (id: string, input: string) => g[(g[id]!.inputs[input] as [string, number])[0]]!;
       expect(from('7', 'model').inputs.lora_name).toBe('dc-sci-fi-h3-image.safetensors');
-      expect(from('5', 'prompt').inputs).toMatchObject({ string_a: 'DCS1F1.', string_b: ['4', 0] });
+      expect(from('5', 'prompt').inputs).toMatchObject({ string_a: 'DCSC1F1.', string_b: ['4', 0] });
       expect(sciFi.mapping).toEqual(plain.mapping);
       expect(sciFi.graph['4']).toEqual(plain.graph['4']);
     }

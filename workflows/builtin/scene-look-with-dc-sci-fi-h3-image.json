@@ -194,7 +194,7 @@
     "11": {
       "class_type": "StringConcatenate",
       "inputs": {
-        "string_a": "DCS1F1.",
+        "string_a": "DCSC1F1.",
         "string_b": ["4", 0],
         "delimiter": " "
       },

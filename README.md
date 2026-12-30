@@ -602,7 +602,7 @@ choice is kept.
 
 Optional, for futuristic designs: the **… + DC Sci-Fi LoRA** character, scene and prop workflows load
 the [DC Sci-Fi LoRA](https://civitai.com/models/2976222/dc-sci-fi?modelVersionId=3526053) by dkpc69 at strength 1
-and put its trigger word, `DCS1F1`, in front of the prompt. `pod/get-sci-fi-lora.sh` downloads it to a pod;
+and put its trigger word, `DCSC1F1`, in front of the prompt. `pod/get-sci-fi-lora.sh` downloads it to a pod;
 by hand, save it in `loras` as `dc-sci-fi-h3-image.safetensors`. Then choose those workflows in **Settings**,
 for one project or for all. Views are still made with the usual views workflows, from the picture you
 accept. For a lighter touch, duplicate the workflow and lower the LoRA's strength. It comes under
