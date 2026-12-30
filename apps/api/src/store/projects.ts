@@ -24,6 +24,7 @@ import { badRequest, conflict, notFound, now } from '../lib/http.js';
 import { newId } from '../lib/ids.js';
 import { stoppedBatchIds } from './batches.js';
 import { sceneCardsOf } from './cards.js';
+import { sceneLooksOf } from './looks.js';
 import { partsOf } from './codes.js';
 import { bringVoices, fileUrl } from './library.js';
 import { nameIn, otherPictures, shotDtos } from './shots.js';
@@ -116,7 +117,12 @@ export function getProject(db: Db, id: string): ProjectDetail {
   const project = projectDtos(db, [row(db, id)])[0]!;
   const list = shotDtos(db, id);
   const cards = sceneCardsOf(db, id);
-  const parts = partsOf(list).map((p) => ({ ...p, card: cards.get(p.title) ?? null }));
+  const looks = sceneLooksOf(db, id);
+  const parts = partsOf(list).map((p) => ({
+    ...p,
+    card: cards.get(p.title) ?? null,
+    looks: looks.get(p.title) ?? [],
+  }));
   return { project, parts, shots: list, assets: projectAssetList(db, id) };
 }
 

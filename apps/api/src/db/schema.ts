@@ -270,6 +270,26 @@ export const projectAssets = sqliteTable(
   (t) => [primaryKey({ columns: [t.projectId, t.assetId] })],
 );
 
+/** What a character wears in a scene, as the library picture its shots use. */
+export const sceneLooks = sqliteTable(
+  'scene_looks',
+  {
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    part: text('part').notNull(),
+    assetId: text('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    /** Empty for the usual picture; null while the filmmaker has yet to choose. */
+    picture: text('picture'),
+    /** What the story has them wear, when their picture doesn't show it. */
+    story: text('story').notNull().default(''),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.part, t.assetId] })],
+);
+
 export const shotRefs = sqliteTable(
   'shot_refs',
   {

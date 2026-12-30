@@ -12,6 +12,7 @@ import {
 import type { Db } from '../db/index.js';
 import { badRequest } from '../lib/http.js';
 import { saveSceneCard, sceneCard } from '../store/cards.js';
+import { clothesToSettle, looksText } from '../store/looks.js';
 import { H3 } from '../store/jobs.js';
 import { STYLE_WORDS, promptStyle } from '../store/clipstyle.js';
 import { getProject } from '../store/projects.js';
@@ -71,6 +72,7 @@ ${ACTED}
 
 const said = z.string();
 const Draft = z.object({
+  clothes: z.array(z.object({ character: said, story_says: said })),
   scene: z.object({
     turn: said,
     people: said,
@@ -201,7 +203,16 @@ export const draftCards = (
     if (only && !todo.length)
       throw badRequest({ code: 'NO_SHOTS', message: 'These shots are not in this scene.' });
     if (!todo.length && (alone || (had && !replace && !only)))
-      return { shots: [], scene: false, left_out: [], lengths: [] };
+      return { shots: [], scene: false, left_out: [], lengths: [], clothes: [] };
+    // Clothes are settled first, or each shot would make up its own.
+    const stop = (told?: z.infer<typeof Draft>['clothes']) => {
+      const clothes = only ? [] : clothesToSettle(deps.db, projectId, part, mine, told);
+      return clothes.length
+        ? { shots: [], scene: false, left_out: [], lengths: [], clothes }
+        : undefined;
+    };
+    const unsettled = stop();
+    if (unsettled) return unsettled;
     const first = shots.indexOf(mine[0]!);
     const last = shots.indexOf(mine.at(-1)!);
     const before = shots[first - 1];
@@ -215,6 +226,7 @@ export const draftCards = (
       before &&
         `Just before it: ${aboutShot(before, true)}${prior?.ends ? `\nThat scene ends with: ${prior.ends}` : ''}`,
       `Its shots:\n\n${mine.map((s) => aboutShot(s, keeps(s))).join('\n\n')}`,
+      looksText(deps.db, projectId, part),
       after && `Just after it: ${aboutShot(after, true)}`,
       todo.some((s) => s.style !== 'take') && CLIP_RULES,
       takes.length > 0 && takeRules(deps.db, takes, todo),
@@ -264,6 +276,9 @@ export const draftCards = (
       }
     } else out = await write(ask);
 
+    const asked = out.clothes.length ? stop(out.clothes) : undefined;
+    if (asked) return asked;
+
     // The filmmaker may have worked on the scene in the meantime.
     const now = getProject(deps.db, projectId).shots;
     const done: Shot[] = [];
@@ -307,6 +322,7 @@ export const draftCards = (
       shots: done.map((s) => s.code),
       scene,
       left_out: out.left_out.map((x) => x.trim()).filter(Boolean),
+      clothes: [],
       lengths: done.flatMap((s) => {
         const n = out.shots.find((c) => c.shot.trim().split(/[\s,]/)[0] === s.code)!.seconds;
         const seconds = Math.min(H3.maxS, Math.max(H3.minS, Math.ceil(n)));

@@ -355,6 +355,7 @@ describe('backups', () => {
       INSERT INTO shots (id, project_id, position, title, prompt_sections, created_at, updated_at)
         VALUES ('s_1', 'prj_1', 0, 'Fight', '{"description":"prfight2. They clash."}', 'then', 'then'),
                ('s_2', 'prj_1', 1, 'Calm', '{"description":"She waits."}', 'then', 'then');
+      DROP TABLE scene_looks;
       DROP INDEX jobs_upscale_of;
       ALTER TABLE jobs DROP COLUMN upscale_of;
       ALTER TABLE exports DROP COLUMN hd;

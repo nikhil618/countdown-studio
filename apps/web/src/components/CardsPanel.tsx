@@ -12,6 +12,7 @@ import {
   type Shot,
 } from '@studio/shared';
 import { api } from '../api';
+import { SceneClothes } from './SceneClothes';
 import { ErrorText, Working, btnLink, btnQuiet } from './ui';
 
 /**
@@ -52,6 +53,9 @@ export function CardsPanel({ detail, shot }: { detail: ProjectDetail; shot: Shot
       }),
     onSettled: refresh,
   });
+  const unsettled = draft.data?.clothes.some(
+    (c) => (scene?.looks.find((l) => l.asset_id === c.asset_id)?.picture ?? null) === null,
+  );
   const none = missing === mine.length && !scene?.card;
   const complete = !missing && !!scene?.card;
   return (
@@ -95,6 +99,12 @@ export function CardsPanel({ detail, shot }: { detail: ProjectDetail; shot: Shot
         </div>
       )}
       <ErrorText error={draft.error} />
+      {unsettled && (
+        <span role="status" className="text-sm text-warn">
+          No card was written yet. Choose the clothes below, then draft the cards.
+        </span>
+      )}
+      <SceneClothes detail={detail} part={shot.part} name={name} onSaved={refresh} />
       {!!draft.data?.left_out.length && (
         <div role="status" className="flex flex-col gap-1 text-sm">
           <span className="text-warn">In the story, but in no shot of this scene:</span>

@@ -10,6 +10,7 @@
  * sections (output, look, characters, props, timeline, negative).
  */
 
+import { bodyOf, clothesOff } from './clothes.js';
 import { VIEW_SECONDS, clipViews, type ShotStyle } from './clips.js';
 
 /** The sections of a shot prompt, in the order they are sent. The header is H3's field name. */
@@ -467,6 +468,7 @@ export const REWRITE_CODES = new Set([
   'CUT_TIMES',
   'CUT_PACE',
   'PROMPT_TOO_LONG',
+  'CLOTHES_MISMATCH',
 ]);
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -637,6 +639,9 @@ export function checkPrompt(
       code: 'UNTAGGED_REF',
       message: `Unlabelled reference${untagged.length === 1 ? '' : 's'}: ${untagged.map((x) => `${x.p.name} (<Subject ${x.n}>)`).join(', ')}. Name each one's job with its tag, or unlabelled references blur together.`,
     });
+
+  // Clothes come from each subject's picture, so the words may only name what it shows.
+  if (!legacy) problems.push(...clothesChecks(sections, shot));
 
   // Action slot rules, from the filmmaker's own H3 tests.
   if (action.trim()) {
@@ -823,6 +828,40 @@ export function checkPrompt(
     });
 
   return { problems, warnings };
+}
+
+/** Garments the prompt puts on someone that their library look doesn't have. */
+function clothesChecks(sections: Record<string, string>, shot: GuideShot): GuideIssue[] {
+  const look = (kind: string) =>
+    shot.pictures.filter((p) => p.kind === kind).map((p) => p.exact_words);
+  const skip = new Set<number>();
+  const looks = new Map<number, string>();
+  let also = look('costume').join(' ');
+  shot.pictures.forEach((p, i) => {
+    if (p.kind === 'character') looks.set(i + 1, p.exact_words);
+    // Hands go into the pockets of whatever their owner wears.
+    else if (bodyOf(p, shot.pictures))
+      looks.set(i + 1, [p.exact_words, ...look('character')].join(' '));
+    else {
+      skip.add(i + 1);
+      if (p.kind === 'prop') also += ` ${p.exact_words}`;
+    }
+  });
+  const found = new Map<number, { words: string[]; section: string }>();
+  for (const [section, text] of Object.entries(sections)) {
+    if (['subjects', 'refmap', 'identity'].includes(section)) continue;
+    for (const { tag, words } of clothesOff(text, looks, { also, skip })) {
+      const had = found.get(tag);
+      if (had) had.words.push(...words.filter((w) => !had.words.includes(w)));
+      else found.set(tag, { words, section });
+    }
+  }
+  return [...found].map(([tag, { words, section }]) => ({
+    code: 'CLOTHES_MISMATCH',
+    section,
+    excerpt: cut(words.join(', ')),
+    message: `The prompt puts clothes on ${shot.pictures[tag - 1]!.name} (<Subject ${tag}>) that their library picture doesn't show, so the look drifts from shot to shot. Leave clothes out of the prompt; the picture brings them.`,
+  }));
 }
 
 /** A quoted line that stands on its own, like: He says: 'It broke. Sorry.' Not a 'quoted' word. */

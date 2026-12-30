@@ -39,6 +39,7 @@ import { newId } from '../lib/ids.js';
 import { isAnswering } from '../llm/director.js';
 import { cardFit, cardStale, type CardFit } from './cardfit.js';
 import { cardsMark, saveSceneCard, sceneCard } from './cards.js';
+import { lookFor, moveLooks } from './looks.js';
 import { codesFor } from './codes.js';
 import { deleteConversation, boardKey, directorKey } from './conversations.js';
 import { shotJoins } from './joins.js';
@@ -457,6 +458,7 @@ function followPart(db: Db, projectId: string, from: string, to: string) {
     .from(shots)
     .where(and(eq(shots.projectId, projectId), eq(shots.part, from)))
     .get();
+  if (!left) moveLooks(db, projectId, from, to);
   const card = sceneCard(db, projectId, from);
   if (left || !card || sceneCard(db, projectId, to)) return;
   saveSceneCard(db, projectId, to, card);
@@ -585,6 +587,8 @@ export function setMaterials(db: Db, id: string, body: ShotMaterialsBody): Shot 
     const r = shotRow(tx as unknown as Db, id);
     checkRevision(r, body.expected_revision);
     const ids = [...new Set(body.refs.map((x) => x.asset_id))];
+    /** What the asset wears in this scene, for one that is new on the shot. */
+    const looks = new Map<string, string>();
     if (ids.length) {
       const pinned = tx
         .select({ id: projectAssets.assetId, kind: assets.kind, version: assetVersions })
@@ -606,6 +610,10 @@ export function setMaterials(db: Db, id: string, body: ShotMaterialsBody): Shot 
           message: 'Bring these assets into the project first.',
           asset_ids: missing,
         });
+      }
+      for (const p of pinned) {
+        const look = lookFor(tx as unknown as Db, r.projectId, r.part, p.id);
+        if (look && pickedPicture(p, p.version, look)) looks.set(p.id, look);
       }
       for (const ref of body.refs) {
         const pin = pinned.find((p) => p.id === ref.asset_id)!;
@@ -643,7 +651,11 @@ export function setMaterials(db: Db, id: string, body: ShotMaterialsBody): Shot 
             position: i,
             assetId: x.asset_id,
             role: x.role,
-            picture: x.picture ?? was.find((w) => w.assetId === x.asset_id)?.picture ?? '',
+            picture:
+              x.picture ??
+              was.find((w) => w.assetId === x.asset_id)?.picture ??
+              looks.get(x.asset_id) ??
+              '',
           })),
         )
         .run();

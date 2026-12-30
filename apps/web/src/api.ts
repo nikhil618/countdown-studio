@@ -99,6 +99,7 @@ import {
   type ChatEvent,
   type PatchShotBody,
   type SetSceneCardBody,
+  type SetSceneLookBody,
   type DraftCardsBody,
   DraftCardsResult,
   type ShotMaterialsBody,
@@ -442,6 +443,9 @@ export const api = {
   deleteExport: (id: string) => call('DELETE', `/api/exports/${id}`, z.unknown()),
   setSceneCard: (projectId: string, body: SetSceneCardBody) =>
     call('PUT', `/api/projects/${projectId}/scene-card`, ProjectDetail, body),
+  /** Settles what a character wears in a scene; its shots then use that picture. */
+  setSceneLook: (projectId: string, body: SetSceneLookBody) =>
+    call('PUT', `/api/projects/${projectId}/scene-look`, ProjectDetail, body),
   /** Has the model write a scene's cards. Saved as they come; the ones there stay. */
   draftCards: (projectId: string, body: DraftCardsBody) =>
     call('POST', `/api/projects/${projectId}/draft-cards`, DraftCardsResult, body),

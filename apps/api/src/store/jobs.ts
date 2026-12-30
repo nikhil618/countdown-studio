@@ -83,6 +83,7 @@ import { fileUrl, importAsset } from './library.js';
 import { castWithoutPicture } from './cast.js';
 import { cardsChanged, getShot, promptRepairs } from './shots.js';
 import { checkShotPrompt } from './promptguide.js';
+import { cardClothes, lookProblems } from './looks.js';
 import { panelFile, pickOutput } from './pictures.js';
 import {
   globalDefaults,
@@ -724,8 +725,14 @@ export function preflight(
     shot.prompt_sections,
     plan && { pictures: plan.pictures.length, audios: plan.audios.length },
   );
-  problems.push(...guide.problems);
+  problems.push(...guide.problems, ...lookProblems(db, shot));
   warnings.push(...guide.warnings);
+  const worn = cardClothes(db, shot);
+  if (worn.length)
+    warnings.push({
+      code: 'CARD_CLOTHES',
+      message: `The shot card names clothes that the library picture doesn't show: “${worn.join(', ')}”. The prompt writer leaves them out. Take them off the card.`,
+    });
   const unseen = castWithoutPicture(db, shot);
   if (unseen.length)
     warnings.push({

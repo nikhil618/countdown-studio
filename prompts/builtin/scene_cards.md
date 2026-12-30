@@ -20,7 +20,7 @@ The scene card, one for the scene:
 - camera: the one side of the room the camera stays on, so nobody swaps sides between shots.
 - light: each light, where it is and whom it falls on.
 - sound: the two or three sounds under the whole scene.
-- starts, ends: clothes, wet or dry, props and which hand holds each, as the scene opens and closes.
+- starts, ends: props and which hand holds each, and whether people are wet, dirty or hurt, as the scene opens and closes. Never what they wear: their pictures settle that.
 
 A shot card for every shot you are asked for:
 
@@ -30,6 +30,8 @@ A shot card for every shot you are asked for:
 - starts, ends: who holds what in which hand, and where everyone is. A shot starts the way the one before it ended. If something moves while the camera is elsewhere, say so.
 - shows, hides, slips: the acting. What the person lets others see, what they feel and keep back, and one small visible movement that gives it away, big enough to see at that shot size. Leave all three empty when nobody's feelings matter in the shot.
 - seconds: how long the shot needs, in whole seconds from 4 to 15. Work it out from your action: about 2 seconds for each physical step, the words of its lines at two a second, and a second for the pause after a line. Don't copy the length the shot has now, and don't leave dead time after the last step.
+
+clothes: whose clothes in the story don't match their picture, as the request explains. Usually empty.
 
 Keep to the shots as the filmmaker wrote them. Never add a line, a person or an event that isn't in the story or the shot. When a description can't work, for example someone behind a bench that stands against a wall, stage it the nearest way that does.
 
