@@ -8,12 +8,14 @@ import type {
   ClipCheck,
   ExportStatus,
   FrameShape,
+  HoldNeed,
   ImportDraft,
   ProjectPattern,
   SceneCard,
   ShotCard,
   ShotStaging,
   ShotStyle,
+  SubmitShotBody,
   TakeReason,
 } from '@studio/shared';
 import {
@@ -424,6 +426,15 @@ export const jobs = sqliteTable('jobs', {
       end?: { file: TakeFile; skip: number };
       /** Those copies while they are still being made. The job doesn't go to a pod before. */
       wait?: { start?: { job_id: string; drop: number }; end?: { job_id: string; skip: number } };
+    };
+    /** Why a held render waits, and how to render it once it can. */
+    hold?: {
+      /** Everything the shot loads, in order, until all of it is in the library. */
+      needs: HoldNeed[];
+      input: Pick<SubmitShotBody, 'size' | 'workflow_id' | 'fast' | 'draft'>;
+      /** A person did this, so only a person ends it. */
+      manual?: true;
+      reason: string;
     };
     /** The blockout video it follows. */
     guide?: TakeFile;

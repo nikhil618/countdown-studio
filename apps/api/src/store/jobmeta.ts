@@ -130,6 +130,10 @@ export function waitingReasons(
   if (onHold.length) {
     const known = refs ?? buildRefs(db);
     for (const r of onHold) {
+      if (r.inputs.hold) {
+        out.set(r.id, r.inputs.hold.reason || 'On hold until it can render.');
+        continue;
+      }
       if (r.prompt) {
         // A view of an approved place, on hold only while its words are written.
         out.set(r.id, VIEW_WORDS_PENDING);
@@ -213,11 +217,13 @@ function onTheWay(db: Db, queued: JobRow[]): [string, string][] {
     const names = list(refs.map((x) => codes.get(x.shot_id) ?? 'a deleted shot'));
     const lost = refs.find((x) => status.get(x.job_id) === 'lost');
     const staged = refs.find((x) => status.get(x.job_id) === 'staged');
+    const onHold = refs.find((x) => status.get(x.job_id) === 'held');
     return [
       r.id,
       `Waiting for ${names}, which it is made from.` +
         (lost ? ' That render was lost with its pod: move or discard it on Render.' : '') +
-        (staged ? ' That one is staged: send its batch.' : ''),
+        (staged ? ' That one is staged: send its batch.' : '') +
+        (onHold ? ' That one is on hold: release it.' : ''),
     ];
   });
 }

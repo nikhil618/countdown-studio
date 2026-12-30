@@ -457,6 +457,19 @@ then starts on its new take. **Stage every shot** does the same inside a batch.
 - The prompt writer can't see a take that isn't made yet, so it goes by the words of the shot
   before. Rendering one shot at a time gives it the real frames to match.
 
+### Shots on hold
+
+A shot that can't render yet can still be queued. **Queue it on hold** on its **Takes** page puts
+it under **Render → Queue → On hold**, with the reason it waits. It joins the queue by itself once
+it passes the checks, and then renders on the next pod that is free. Drop it there to stop that.
+
+Through the API, `POST /api/shots/:id/hold` also takes `needs`: the pictures and voices the shot
+loads, in order, by kind and name, including ones that aren't built yet. Once you have saved all of
+them in the Library, the studio brings them into the project and puts them on the shot, then runs
+the checks. `picture` names another view than the usual one.
+
+**Put on hold** on a waiting shot or track keeps it from going to a pod until you release it.
+
 ### Redo a part of a take
 
 On a shot's **Takes** page, pause at the start of the fault, press **Redo a part**, set where it

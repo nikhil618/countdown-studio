@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { and, count, desc, eq, inArray, isNull, lt, ne } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, lt, ne, notInArray } from 'drizzle-orm';
 import {
   ACTIVE_JOB_STATUSES,
   JOB_GROUP_STATUSES,
@@ -183,6 +183,7 @@ export function jobDtos(db: Db, rows: JobRow[]): Job[] {
       models_switched: r.modelsSwitched,
       pinned_pod_id: r.pinnedPodId ?? null,
       batch_id: r.batchId ?? null,
+      ...(r.status === 'held' && r.inputs.hold?.manual && { held_by_hand: true }),
       label: jobLabel(r, {
         ref: refs.get(r.id),
         code: codes.get(shotOf(r) ?? '') ?? null,
@@ -314,7 +315,7 @@ export function promptText(sections: Record<string, string> | null, description:
   return (joinPromptSections(sections) || description).trim();
 }
 
-const newSeed = () => randomInt(0, 2 ** 32);
+export const newSeed = () => randomInt(0, 2 ** 32);
 
 export type ShotPlan = {
   workflow: LoadedWorkflow;
@@ -537,6 +538,13 @@ export function createShotJob(
         createdAt: now(),
       })
       .run();
+    // Whichever way it got here, it takes the place of the shot's render on hold.
+    for (const j of tx
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.shotId, shotId), eq(jobs.kind, 'shot_video'), eq(jobs.status, 'held')))
+      .all())
+      if (j.inputs.hold && !j.inputs.hold.manual) tx.delete(jobs).where(eq(jobs.id, j.id)).run();
     if (status === 'queued') setShotStatus(tx as unknown as Db, shotId, 'queued');
   });
   if (status === 'queued') replaceLost(db, id);
@@ -1215,7 +1223,7 @@ export function refreshShotStatus(db: Db, shotId: string) {
   const list = db
     .select({ status: jobs.status })
     .from(jobs)
-    .where(and(eq(jobs.shotId, shotId), ne(jobs.status, 'canceled'), ne(jobs.status, 'staged')))
+    .where(and(eq(jobs.shotId, shotId), notInArray(jobs.status, ['canceled', 'staged', 'held'])))
     .orderBy(desc(jobs.createdAt))
     .all();
   let status: ShotStatus;

@@ -721,17 +721,17 @@ function NextTake({
   const [draft, setDraft] = useState<boolean>();
   const drafting = draft ?? settings.data?.draft_shots ?? false;
   const size = picked ?? usualSize(frame, drafting);
+  const choices = () => ({
+    ...(seed !== 'new' && { seed }),
+    ...(fast !== undefined && { fast }),
+    ...(draft !== undefined && { draft }),
+    // A joined shot takes the size of the take it joins.
+    ...(!joined.length && {
+      size: { width: sizes[size]!.width, height: sizes[size]!.height },
+    }),
+  });
   const go = useMutation({
-    mutationFn: () =>
-      api.submitShot(shot.id, {
-        ...(seed !== 'new' && { seed }),
-        ...(fast !== undefined && { fast }),
-        ...(draft !== undefined && { draft }),
-        // A joined shot takes the size of the take it joins.
-        ...(!joined.length && {
-          size: { width: sizes[size]!.width, height: sizes[size]!.height },
-        }),
-      }),
+    mutationFn: () => api.submitShot(shot.id, choices()),
     onSuccess: onQueued,
     onError: (e) => {
       const found = (e instanceof ApiError ? e.detail : null) as {
@@ -740,6 +740,23 @@ function NextTake({
       // Only when a new prompt settles everything in the way.
       if (found?.problems?.length && found.problems.every((p) => NEEDS_NEW_PROMPT.has(p.code)))
         onStalePrompt();
+    },
+  });
+  const check = useQuery({
+    queryKey: ['preflight', shot.id, shot.revision],
+    queryFn: () => api.preflight(shot.id),
+  });
+  const waiting = useQuery({
+    queryKey: ['jobs', 'held', shot.id],
+    queryFn: () => api.jobs({ shot_id: shot.id, status: 'held' }),
+    refetchInterval: 5000,
+  });
+  const held = waiting.data?.[0];
+  const hold = useMutation({
+    mutationFn: () => api.holdShot(shot.id, choices()),
+    onSuccess: () => {
+      void waiting.refetch();
+      onQueued();
     },
   });
   const busy = shot.status === 'queued' || shot.status === 'running';
@@ -840,7 +857,33 @@ function NextTake({
           ? 'The takes you have stay as they are.'
           : 'Write and save the H3 prompt first, then render.'}
       </p>
-      <ErrorText error={go.error} />
+      {held ? (
+        <p className="m-0 text-[13px] text-muted">
+          A render is on hold. {held.waiting_reason}{' '}
+          <Link to="/render" search={{ view: 'queue', group: 'held' }} className="underline">
+            See it in the Queue
+          </Link>
+        </p>
+      ) : (
+        !busy &&
+        check.data?.ok === false && (
+          <div className="flex flex-col items-start gap-1">
+            <button
+              type="button"
+              className={btnQuiet}
+              disabled={hold.isPending}
+              onClick={() => hold.mutate()}
+            >
+              Queue it on hold
+            </button>
+            <p className="m-0 text-[13px] text-muted">
+              It can’t render yet. On hold, it joins the queue by itself once everything that must
+              be fixed is.
+            </p>
+          </div>
+        )
+      )}
+      <ErrorText error={go.error ?? hold.error} />
     </section>
   );
 }

@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { makeRouter } from '../router';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const t = new Date(Date.now() - 90_000).toISOString();
 const pod = (id: string, name: string, extra: object = {}) => ({
@@ -227,6 +230,49 @@ describe('Render screen', () => {
         true,
       ),
     );
+  });
+  it('puts a waiting shot on hold and checks or releases held ones', async () => {
+    const calls: string[] = [];
+    const held = [
+      job('7', { status: 'held', waiting_reason: 'Waiting for Boss Cave in the Library.' }),
+      job('8', {
+        status: 'held',
+        held_by_hand: true,
+        waiting_reason: 'On hold until you release it.',
+      }),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = url.split('?')[0]!;
+        if (init?.method === 'POST') {
+          calls.push(path);
+          return Response.json(held[0]);
+        }
+        if (path === '/api/jobs')
+          return Response.json(url.includes('group=held') ? held : [job('5', {})]);
+        if (path === '/api/pods' || path === '/api/projects') return Response.json([]);
+        return Response.json({ detail: 'Not found' }, { status: 404 });
+      }),
+    );
+    const router = createRouter({
+      routeTree: makeRouter().routeTree,
+      history: createMemoryHistory({ initialEntries: ['/render?view=queue'] }),
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Put S1-C5 on hold' }));
+    await vi.waitFor(() => expect(calls).toEqual(['/api/jobs/5/hold']));
+    fireEvent.click(screen.getByRole('button', { name: /^On hold/ }));
+    expect(await screen.findByText(/Waiting for Boss Cave in the Library/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Check S1-C7' }));
+    await vi.waitFor(() => expect(calls).toContain('/api/jobs/7/release'));
+    expect(screen.getByRole('button', { name: 'Release S1-C8' })).toBeInTheDocument();
   });
   it('opens a job in the Queue to show its prompt, pictures and workflow', async () => {
     const sent = job('6', {

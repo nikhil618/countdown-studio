@@ -47,6 +47,7 @@ import {
 } from '../store/pods.js';
 import { loadWorkflow } from '../store/workflows.js';
 import { stoppedBatchIds } from '../store/batches.js';
+import { HoldKeeper } from '../store/holds.js';
 import { inGroups, podLoads, podsForGroup } from '../store/queue.js';
 import { getSystemSettings, recordProblem } from '../store/system.js';
 
@@ -64,6 +65,8 @@ export type DispatcherOptions = {
   downPingMs?: number;
   /** How often to look again for the studio's nodes on a pod without them. */
   nodeCheckMs?: number;
+  /** How often to look whether shots on hold can go. */
+  holdsMs?: number;
   /** How long a pod may stay silent before its jobs move on or are marked lost. */
   lostAfterMs?: number;
   /** Times a job is put back in the queue after pods go away, before it fails. */
@@ -101,6 +104,8 @@ export class Dispatcher {
   private uploads = new Map<string, Promise<string>>();
   private lastDownPing = new Map<string, number>();
   private lastNodeCheck = new Map<string, number>();
+  private holds: HoldKeeper;
+  private lastHolds = 0;
   private ticking?: Promise<void>;
   private stopped = false;
   /** Models of the job last handed out, so its group finishes before another starts. */
@@ -111,7 +116,9 @@ export class Dispatcher {
     private blobs: BlobStore,
     private log: Log,
     private opts: DispatcherOptions = {},
-  ) {}
+  ) {
+    this.holds = new HoldKeeper(db);
+  }
 
   private get lostAfterMs() {
     return this.opts.lostAfterMs ?? 60_000;
@@ -177,6 +184,7 @@ export class Dispatcher {
     try {
       await this.pingDownPods();
       this.handleGonePods();
+      this.moveHolds();
       await this.assignQueued();
       const running = this.db
         .select()
@@ -187,6 +195,17 @@ export class Dispatcher {
       for (const j of running) this.track(j.id, () => this.poll(j));
     } catch (e) {
       this.log.warn({ err: e }, 'dispatcher tick failed');
+    }
+  }
+
+  /** Shots on hold whose pictures arrived and that pass the checks join the queue. */
+  private moveHolds() {
+    if (Date.now() - this.lastHolds < (this.opts.holdsMs ?? 5000)) return;
+    this.lastHolds = Date.now();
+    try {
+      this.holds.round();
+    } catch (e) {
+      this.log.warn({ err: e }, 'looking after shots on hold failed');
     }
   }
 
@@ -713,7 +732,9 @@ export class Dispatcher {
     if (r.status === 'held')
       throw conflict({
         code: 'JOB_HELD',
-        message: 'It is on hold until you approve a look in its build.',
+        message: r.inputs.hold
+          ? 'It is on hold. Release it first.'
+          : 'It is on hold until you approve a look in its build.',
       });
     if (podId) {
       podRow(this.db, podId);

@@ -20,6 +20,7 @@ import {
   PatchPodBody,
   SIZE_PRESETS,
   SetWorkflowDefaultBody,
+  HoldShotBody,
   SubmitShotBody,
   TestWorkflowBody,
   WorkflowPurpose,
@@ -78,6 +79,7 @@ import {
   setMapping,
   useVersion,
 } from '../store/workflows.js';
+import { holdJob, holdShot, releaseJob } from '../store/holds.js';
 import { queueGroups } from '../store/queue.js';
 import { jobDetails } from '../store/jobdetails.js';
 
@@ -229,6 +231,19 @@ export async function renderRoutes(
     await dispatcher.cancel(id);
     kick();
     return getJob(db, id);
+  });
+
+  /** Queues the shot on hold, until what it needs is in the library and it passes the checks. */
+  app.post('/shots/:id/hold', async (req, reply) => {
+    const job = holdShot(db, parse(Id, req.params).id, parse(HoldShotBody, req.body ?? {}));
+    kick();
+    return reply.status(202).send(job);
+  });
+  app.post('/jobs/:id/hold', async (req) => holdJob(db, parse(Id, req.params).id));
+  app.post('/jobs/:id/release', async (req) => {
+    const job = releaseJob(db, parse(Id, req.params).id);
+    kick();
+    return job;
   });
 
   /** Render on another pod: the one named, or any but the current one. */
