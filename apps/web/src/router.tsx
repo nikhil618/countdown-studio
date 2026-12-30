@@ -67,8 +67,9 @@ function Shell() {
   useEffect(() => {
     if (archived) setProject(undefined);
   }, [archived, setProject]);
+  // A screen marked data-fit fills the window and scrolls inside, whatever banners are above it.
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col lg:has-[>[data-fit]]:h-dvh lg:has-[>[data-fit]]:min-h-0">
       <TopBar project={p.data?.project.name} />
       <OfflineBanner />
       <UpdateBanner />

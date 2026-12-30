@@ -190,7 +190,7 @@ export function BuildAssetScreen() {
   ).length;
 
   return (
-    <main className="flex min-h-0 flex-1 flex-wrap xl:h-[calc(100vh-56px)] xl:flex-nowrap">
+    <main data-fit className="flex min-h-0 flex-1 flex-wrap lg:flex-nowrap lg:overflow-hidden">
       {b ? (
         <Builder
           key={b.id}
@@ -544,6 +544,11 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
   );
 }
 
+/** A column's own content: it scrolls by itself where the columns are side by side. */
+const SCROLLS = 'flex min-w-0 flex-1 flex-col px-6 pt-5 pb-6 lg:min-h-0 lg:overflow-y-auto';
+/** The end of a column, with what to press next: always in view, also when the page scrolls. */
+const STAYS = 'sticky bottom-0 z-10 flex flex-none flex-col border-t border-line px-6 py-4';
+
 function Builder({
   b,
   projectName,
@@ -755,359 +760,376 @@ function Builder({
 
       <section
         aria-label="Pictures"
-        className="flex min-w-0 flex-[999_1_560px] flex-col gap-4.5 px-6 pt-5 pb-6"
+        className="flex min-w-0 flex-[999_1_560px] flex-col lg:min-h-0"
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-          <h1 className="m-0 text-2xl font-medium tracking-tight">
-            {adds ? `${b.name}, ${name || 'new view'}` : name || `New ${what}`}
-          </h1>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className={btnLink}
-              disabled={starting || blankBuild(b)}
-              onClick={onNew}
-            >
-              New build
-            </button>
-            <div role="group" aria-label="What are you building?" className="flex gap-2">
-              {KINDS.map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  aria-pressed={k === b.kind}
-                  disabled={
-                    starting || (k !== b.kind && (b.rounds.length > 0 || !!b.edit_asset_id))
-                  }
-                  onClick={() => k !== b.kind && onKind(k)}
-                  className={`min-h-11 rounded-lg border px-3.5 text-sm disabled:opacity-45 ${k === b.kind ? 'border-accent-strong bg-[#423a6a]' : 'border-line'}`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        <p aria-live="polite" className="m-0 text-[#cfd3e5]">
-          {step}
-        </p>
-        {!b.look && !saved && <RefPictures b={b} set={set} about={initialDraft} />}
-        {!b.rounds.length && (
-          <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center gap-4 rounded-lg bg-[#1b1d2c] p-8">
-            <p className="m-0 max-w-[420px] text-center text-[17px] text-[#cfd3e5]">
-              Describe the {what} in the chat. Four options show up here.
-            </p>
-            {from === 'direct' && b.project_id && !b.edit_asset_id && !b.saved_asset_id && (
-              <button type="button" className={btnQuiet} onClick={() => setPicking(true)}>
-                Use one from the library instead
-              </button>
-            )}
-            {picking && b.project_id && (
-              <UseFromLibrary
-                projectId={b.project_id}
-                kind={b.kind}
-                name={b.name}
-                about={initialDraft}
-                onClose={() => setPicking(false)}
-                onUsed={() => {
-                  // Nothing was made here, so don't leave an empty build behind in Chats.
-                  if (blankBuild(b))
-                    void api
-                      .deleteConversation(`build:${b.id}`)
-                      .catch(() => {})
-                      .then(() => {
-                        void qc.invalidateQueries({ queryKey: ['builds'] });
-                        void qc.invalidateQueries({ queryKey: ['conversations'] });
-                      });
-                  void navigate({ to: '/direct' });
-                }}
-              />
-            )}
-            {others > 0 && (
-              <Link to="/chats" search={{ kind: what }} className="text-[15px]">
-                Your other builds are in Chats
-              </Link>
-            )}
-          </div>
-        )}
-        {cur && !b.look && (
-          <>
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-4">
-              {cur.options.map((o, i) => (
-                <button
-                  key={o.job_id}
-                  type="button"
-                  aria-pressed={pick === o.job_id}
-                  aria-label={`Option ${i + 1}`}
-                  disabled={o.status !== 'ready'}
-                  onClick={() => setPick(o.job_id)}
-                  className={`flex flex-col gap-2 rounded-lg text-left ${pick === o.job_id ? RING : ''}`}
-                >
-                  <Picture p={o} label="" />
-                  <span className="text-sm">Option {i + 1}</span>
-                </button>
-              ))}
-            </div>
-            <div>
-              <button
-                type="button"
-                className={btnPrimary}
-                disabled={!pick || !cur.options.some((o) => o.job_id === pick) || look.isPending}
-                onClick={() => pick && look.mutate(pick)}
-              >
-                {pick && cur.options.some((o) => o.job_id === pick)
-                  ? `Accept option ${cur.options.findIndex((o) => o.job_id === pick) + 1}`
-                  : 'Pick an option first'}
-              </button>
-            </div>
-            <HeldViews b={b} set={set} />
-          </>
-        )}
-        {b.look && (
-          <>
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-x-4 gap-y-5">
-              {b.views.map((v) => (
-                <div key={v.name} className="flex flex-col gap-2">
-                  <Picture p={v} label={v.name} />
-                  <div className="flex min-h-11 items-center justify-between gap-2">
-                    <span className="flex min-w-0 flex-col">
-                      <span>{v.name}</span>
-                      {v.note && (
-                        <span className="truncate text-[13px] text-muted" title={v.note}>
-                          {v.note}
-                        </span>
-                      )}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      {v.status === 'making' && (
-                        <span className="text-sm text-muted">Making it</span>
-                      )}
-                      {v.status === 'waiting' && (
-                        <Link
-                          to="/render"
-                          search={{ view: 'queue', group: 'waiting' }}
-                          className="text-sm text-muted"
-                        >
-                          Waiting for a pod
-                        </Link>
-                      )}
-                      {v.accepted && <span className="text-sm text-accent">Accepted</span>}
-                      {!saved && (
-                        <button
-                          type="button"
-                          className={btnLink}
-                          disabled={removeView.isPending}
-                          onClick={() => removeView.mutate(v.name)}
-                        >
-                          Remove
-                        </button>
-                      )}
-                      {!v.accepted && v.status !== 'making' && v.status !== 'waiting' && (
-                        <>
-                          <button
-                            type="button"
-                            className={btnLink}
-                            onClick={() => view.mutate({ name: v.name, retry: true })}
-                          >
-                            Try again
-                          </button>
-                          {v.status === 'ready' && (
-                            <button
-                              type="button"
-                              className={btnQuiet}
-                              onClick={() => view.mutate({ name: v.name })}
-                            >
-                              Accept
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className={btnPrimary}
-                disabled={!left}
-                onClick={() => view.mutate({ name: 'all' })}
-              >
-                {allOk ? 'All accepted' : left ? `Accept all ${left}` : 'Waiting for the views'}
-              </button>
+        <div className={`${SCROLLS} gap-4.5`}>
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+            <h1 className="m-0 text-2xl font-medium tracking-tight">
+              {adds ? `${b.name}, ${name || 'new view'}` : name || `New ${what}`}
+            </h1>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 className={btnLink}
-                disabled={saved || drop.isPending}
-                onClick={() => drop.mutate(false)}
+                disabled={starting || blankBuild(b)}
+                onClick={onNew}
               >
-                Pick a different look
+                New build
               </button>
-              {b.views_changed && (
-                <>
+              <div role="group" aria-label="What are you building?" className="flex gap-2">
+                {KINDS.map(([k, label]) => (
                   <button
+                    key={k}
                     type="button"
-                    className={btnLink}
-                    disabled={reset.isPending}
-                    onClick={() => reset.mutate()}
+                    aria-pressed={k === b.kind}
+                    disabled={
+                      starting || (k !== b.kind && (b.rounds.length > 0 || !!b.edit_asset_id))
+                    }
+                    onClick={() => k !== b.kind && onKind(k)}
+                    className={`min-h-11 rounded-lg border px-3.5 text-sm disabled:opacity-45 ${k === b.kind ? 'border-accent-strong bg-[#423a6a]' : 'border-line'}`}
                   >
-                    Reset to the standard views
+                    {label}
                   </button>
-                  <button
-                    type="button"
-                    className={btnLink}
-                    disabled={drop.isPending}
-                    onClick={() => drop.mutate(true)}
-                  >
-                    Pick a different look, standard views only
-                  </button>
-                </>
+                ))}
+              </div>
+            </div>
+          </div>
+          <p aria-live="polite" className="m-0 text-[#cfd3e5]">
+            {step}
+          </p>
+          {!b.look && !saved && <RefPictures b={b} set={set} about={initialDraft} />}
+          {!b.rounds.length && (
+            <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center gap-4 rounded-lg bg-[#1b1d2c] p-8">
+              <p className="m-0 max-w-[420px] text-center text-[17px] text-[#cfd3e5]">
+                Describe the {what} in the chat. Four options show up here.
+              </p>
+              {from === 'direct' && b.project_id && !b.edit_asset_id && !b.saved_asset_id && (
+                <button type="button" className={btnQuiet} onClick={() => setPicking(true)}>
+                  Use one from the library instead
+                </button>
+              )}
+              {picking && b.project_id && (
+                <UseFromLibrary
+                  projectId={b.project_id}
+                  kind={b.kind}
+                  name={b.name}
+                  about={initialDraft}
+                  onClose={() => setPicking(false)}
+                  onUsed={() => {
+                    // Nothing was made here, so don't leave an empty build behind in Chats.
+                    if (blankBuild(b))
+                      void api
+                        .deleteConversation(`build:${b.id}`)
+                        .catch(() => {})
+                        .then(() => {
+                          void qc.invalidateQueries({ queryKey: ['builds'] });
+                          void qc.invalidateQueries({ queryKey: ['conversations'] });
+                        });
+                    void navigate({ to: '/direct' });
+                  }}
+                />
+              )}
+              {others > 0 && (
+                <Link to="/chats" search={{ kind: what }} className="text-[15px]">
+                  Your other builds are in Chats
+                </Link>
               )}
             </div>
-            {!saved && !adds && <AddView b={b} set={set} />}
-          </>
-        )}
-        <ErrorText
-          error={look.error ?? view.error ?? drop.error ?? removeView.error ?? reset.error}
-        />
-        {b.rounds.length > 0 && (
-          <div className="mt-auto flex flex-col gap-2.5 border-t border-line pt-4">
-            <h2 className="m-0 text-[15px] font-medium">Everything tried so far</h2>
-            <div className="flex gap-5 overflow-x-auto p-1 pb-2">
-              {b.rounds.map((r, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  aria-pressed={i === round}
-                  onClick={() => !b.look && setRound(i)}
-                  className="flex w-[252px] flex-none flex-col gap-1.5 text-left"
-                >
-                  <span
-                    className={`grid w-full grid-cols-4 gap-0.5 rounded ${i === round ? RING : ''}`}
+          )}
+          {cur && !b.look && (
+            <>
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-4">
+                {cur.options.map((o, i) => (
+                  <button
+                    key={o.job_id}
+                    type="button"
+                    aria-pressed={pick === o.job_id}
+                    aria-label={`Option ${i + 1}`}
+                    disabled={o.status !== 'ready'}
+                    onClick={() => setPick(o.job_id)}
+                    className={`flex max-w-[400px] flex-col gap-2 rounded-lg text-left ${pick === o.job_id ? RING : ''}`}
                   >
-                    {r.options.map((o) => (
-                      <span key={o.job_id} className="block h-11 overflow-hidden bg-[#262837]">
-                        {o.url && <Pic src={o.url} alt="" className="h-full w-full object-cover" />}
+                    <Picture p={o} label="" />
+                    <span className="text-sm">Option {i + 1}</span>
+                  </button>
+                ))}
+              </div>
+              <HeldViews b={b} set={set} />
+            </>
+          )}
+          {b.look && (
+            <>
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))] gap-x-4 gap-y-5">
+                {b.views.map((v) => (
+                  <div key={v.name} className="flex max-w-[400px] flex-col gap-2">
+                    <Picture p={v} label={v.name} />
+                    <div className="flex min-h-11 items-center justify-between gap-2">
+                      <span className="flex min-w-0 flex-col">
+                        <span>{v.name}</span>
+                        {v.note && (
+                          <span className="truncate text-[13px] text-muted" title={v.note}>
+                            {v.note}
+                          </span>
+                        )}
                       </span>
-                    ))}
-                  </span>
-                  <span className="w-full truncate text-[13px] text-muted">{r.note}</span>
+                      <span className="flex items-center gap-1.5">
+                        {v.status === 'making' && (
+                          <span className="text-sm text-muted">Making it</span>
+                        )}
+                        {v.status === 'waiting' && (
+                          <Link
+                            to="/render"
+                            search={{ view: 'queue', group: 'waiting' }}
+                            className="text-sm text-muted"
+                          >
+                            Waiting for a pod
+                          </Link>
+                        )}
+                        {v.accepted && <span className="text-sm text-accent">Accepted</span>}
+                        {!saved && (
+                          <button
+                            type="button"
+                            className={btnLink}
+                            disabled={removeView.isPending}
+                            onClick={() => removeView.mutate(v.name)}
+                          >
+                            Remove
+                          </button>
+                        )}
+                        {!v.accepted && v.status !== 'making' && v.status !== 'waiting' && (
+                          <>
+                            <button
+                              type="button"
+                              className={btnLink}
+                              onClick={() => view.mutate({ name: v.name, retry: true })}
+                            >
+                              Try again
+                            </button>
+                            {v.status === 'ready' && (
+                              <button
+                                type="button"
+                                className={btnQuiet}
+                                onClick={() => view.mutate({ name: v.name })}
+                              >
+                                Accept
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {!saved && !adds && <AddView b={b} set={set} />}
+            </>
+          )}
+        </div>
+        {(b.rounds.length > 0 || b.look) && (
+          <div className={`${STAYS} gap-4 bg-ground`}>
+            {cur && !b.look && (
+              <div>
+                <button
+                  type="button"
+                  className={btnPrimary}
+                  disabled={!pick || !cur.options.some((o) => o.job_id === pick) || look.isPending}
+                  onClick={() => pick && look.mutate(pick)}
+                >
+                  {pick && cur.options.some((o) => o.job_id === pick)
+                    ? `Accept option ${cur.options.findIndex((o) => o.job_id === pick) + 1}`
+                    : 'Pick an option first'}
                 </button>
-              ))}
-            </div>
+              </div>
+            )}
+            {b.look && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={btnPrimary}
+                  disabled={!left}
+                  onClick={() => view.mutate({ name: 'all' })}
+                >
+                  {allOk ? 'All accepted' : left ? `Accept all ${left}` : 'Waiting for the views'}
+                </button>
+                <button
+                  type="button"
+                  className={btnLink}
+                  disabled={saved || drop.isPending}
+                  onClick={() => drop.mutate(false)}
+                >
+                  Pick a different look
+                </button>
+                {b.views_changed && (
+                  <>
+                    <button
+                      type="button"
+                      className={btnLink}
+                      disabled={reset.isPending}
+                      onClick={() => reset.mutate()}
+                    >
+                      Reset to the standard views
+                    </button>
+                    <button
+                      type="button"
+                      className={btnLink}
+                      disabled={drop.isPending}
+                      onClick={() => drop.mutate(true)}
+                    >
+                      Pick a different look, standard views only
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            <ErrorText
+              error={look.error ?? view.error ?? drop.error ?? removeView.error ?? reset.error}
+            />
+            {b.rounds.length > 0 && (
+              <div className="flex flex-col gap-2.5">
+                <h2 className="m-0 text-[15px] font-medium">Everything tried so far</h2>
+                <div className="flex gap-5 overflow-x-auto p-1 pb-2">
+                  {b.rounds.map((r, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      aria-pressed={i === round}
+                      onClick={() => !b.look && setRound(i)}
+                      className="flex w-[252px] flex-none flex-col gap-1.5 text-left"
+                    >
+                      <span
+                        className={`grid w-full grid-cols-4 gap-0.5 rounded ${i === round ? RING : ''}`}
+                      >
+                        {r.options.map((o) => (
+                          <span key={o.job_id} className="block h-11 overflow-hidden bg-[#262837]">
+                            {o.url && (
+                              <Pic src={o.url} alt="" className="h-full w-full object-cover" />
+                            )}
+                          </span>
+                        ))}
+                      </span>
+                      <span className="w-full truncate text-[13px] text-muted">{r.note}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>
 
       <aside
         aria-label="Details"
-        className="flex min-w-0 flex-[1_1_300px] flex-col gap-4.5 border-l border-line bg-[#1b1d2c] px-6 pt-5 pb-6"
+        className="flex min-w-0 flex-[1_1_300px] flex-col border-l border-line bg-[#1b1d2c] lg:min-h-0"
       >
-        <label className="flex flex-col gap-1.5 text-[13px] text-muted">
-          {adds ? 'Name of this view' : 'Name'}
-          <input
-            className={input}
-            value={name}
-            maxLength={adds ? 60 : 200}
-            disabled={adds && saved}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={() =>
-              name !== wasNamed && patch.mutate(adds ? { view_name: name.trim() } : { name })
-            }
-            placeholder={adds ? 'Dry clothes' : 'What you call it in the script'}
-          />
-        </label>
-        <label className="flex flex-col gap-1.5 text-[13px] text-muted">
-          {adds ? 'Exact words for shots that use this view' : 'Exact words used in every prompt'}
-          <textarea
-            rows={6}
-            value={words}
-            onChange={(e) => setWords(e.target.value)}
-            onBlur={() => words !== b.exact_words && patch.mutate({ exact_words: words })}
-            placeholder="Filled in from the chat. Edit it any time."
-            className="w-full resize-y rounded-lg border border-[#75798c] bg-ground px-3.5 py-3 text-[15px] leading-normal text-ink"
-          />
-        </label>
-        {wordsSha && !saved && (
-          <WordsCheck
-            kind={b.kind}
-            name={name}
-            words={words}
-            sha256={wordsSha}
-            auto={!!sheetSha && sheetSha !== openedWith && !!words.trim()}
-            onUse={(w) => {
-              setWords(w);
-              patch.mutate({ exact_words: w });
-            }}
-          />
-        )}
-        <div className="flex flex-col gap-2.5">
-          <h2 className="m-0 text-[15px] font-medium">Before it’s saved</h2>
-          {(
-            [
-              [!!b.look, 'Accept a look'],
-              [
-                allOk,
-                b.look && !b.views.length
-                  ? 'No views kept'
-                  : b.views.length === 1
-                    ? `Accept its ${b.views[0]!.name}`
-                    : b.views.length
-                      ? `Accept its ${b.views.length} views`
-                      : 'Accept its views',
-              ],
-              [named, 'Give it a name'],
-            ] as const
-          ).map(([ok, text]) => (
-            <div key={text} className={`flex gap-2.5 text-sm ${ok ? 'text-accent' : 'text-muted'}`}>
-              <span aria-hidden="true">{ok ? '✓' : '○'}</span>
-              <span>{text}</span>
-            </div>
-          ))}
-        </div>
-        {b.project_id && !adds && (
-          <label className="flex min-h-11 cursor-pointer items-center gap-3">
+        <div className={`${SCROLLS} gap-4.5`}>
+          <label className="flex flex-col gap-1.5 text-[13px] text-muted">
+            {adds ? 'Name of this view' : 'Name'}
             <input
-              type="checkbox"
-              checked={also}
-              onChange={() => setAlso((x) => !x)}
-              className="h-[18px] w-[18px] accent-accent"
+              className={input}
+              value={name}
+              maxLength={adds ? 60 : 200}
+              disabled={adds && saved}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={() =>
+                name !== wasNamed && patch.mutate(adds ? { view_name: name.trim() } : { name })
+              }
+              placeholder={adds ? 'Dry clothes' : 'What you call it in the script'}
             />
-            Also add it to {projectName ?? 'this project'}
           </label>
-        )}
-        {corrected.length > 0 && !saved && !adds && (
-          <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-            <legend className="p-0 pb-1.5 text-[13px] text-muted">
-              {corrected.map((v) => v.name).join(' and ')} changed after you accepted the look.
-              Which picture is the cover?
-            </legend>
-            {[{ name: LOOK_NAME, url: b.look?.url ?? null }, ...ready].map((v) => (
-              <label
-                key={v.name}
-                className="flex min-h-11 cursor-pointer items-center gap-3 text-sm"
+          <label className="flex flex-col gap-1.5 text-[13px] text-muted">
+            {adds ? 'Exact words for shots that use this view' : 'Exact words used in every prompt'}
+            <textarea
+              rows={6}
+              value={words}
+              onChange={(e) => setWords(e.target.value)}
+              onBlur={() => words !== b.exact_words && patch.mutate({ exact_words: words })}
+              placeholder="Filled in from the chat. Edit it any time."
+              className="w-full resize-y rounded-lg border border-[#75798c] bg-ground px-3.5 py-3 text-[15px] leading-normal text-ink"
+            />
+          </label>
+          {wordsSha && !saved && (
+            <WordsCheck
+              kind={b.kind}
+              name={name}
+              words={words}
+              sha256={wordsSha}
+              auto={!!sheetSha && sheetSha !== openedWith && !!words.trim()}
+              onUse={(w) => {
+                setWords(w);
+                patch.mutate({ exact_words: w });
+              }}
+            />
+          )}
+          <div className="flex flex-col gap-2.5">
+            <h2 className="m-0 text-[15px] font-medium">Before it’s saved</h2>
+            {(
+              [
+                [!!b.look, 'Accept a look'],
+                [
+                  allOk,
+                  b.look && !b.views.length
+                    ? 'No views kept'
+                    : b.views.length === 1
+                      ? `Accept its ${b.views[0]!.name}`
+                      : b.views.length
+                        ? `Accept its ${b.views.length} views`
+                        : 'Accept its views',
+                ],
+                [named, 'Give it a name'],
+              ] as const
+            ).map(([ok, text]) => (
+              <div
+                key={text}
+                className={`flex gap-2.5 text-sm ${ok ? 'text-accent' : 'text-muted'}`}
               >
-                <input
-                  type="radio"
-                  name="cover"
-                  className="size-[18px] flex-none accent-accent"
-                  checked={cover === v.name}
-                  onChange={() => setCover(v.name)}
-                />
-                {v.url && (
-                  <Pic
-                    src={v.url}
-                    alt=""
-                    className="h-10 w-16 rounded bg-[#262837] object-contain"
-                  />
-                )}
-                {v.name === LOOK_NAME ? 'The accepted look' : v.name}
-              </label>
+                <span aria-hidden="true">{ok ? '✓' : '○'}</span>
+                <span>{text}</span>
+              </div>
             ))}
-          </fieldset>
-        )}
-        <div className="mt-auto flex flex-col gap-2.5">
+          </div>
+          {b.project_id && !adds && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-3">
+              <input
+                type="checkbox"
+                checked={also}
+                onChange={() => setAlso((x) => !x)}
+                className="h-[18px] w-[18px] accent-accent"
+              />
+              Also add it to {projectName ?? 'this project'}
+            </label>
+          )}
+          {corrected.length > 0 && !saved && !adds && (
+            <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
+              <legend className="p-0 pb-1.5 text-[13px] text-muted">
+                {corrected.map((v) => v.name).join(' and ')} changed after you accepted the look.
+                Which picture is the cover?
+              </legend>
+              {[{ name: LOOK_NAME, url: b.look?.url ?? null }, ...ready].map((v) => (
+                <label
+                  key={v.name}
+                  className="flex min-h-11 cursor-pointer items-center gap-3 text-sm"
+                >
+                  <input
+                    type="radio"
+                    name="cover"
+                    className="size-[18px] flex-none accent-accent"
+                    checked={cover === v.name}
+                    onChange={() => setCover(v.name)}
+                  />
+                  {v.url && (
+                    <Pic
+                      src={v.url}
+                      alt=""
+                      className="h-10 w-16 rounded bg-[#262837] object-contain"
+                    />
+                  )}
+                  {v.name === LOOK_NAME ? 'The accepted look' : v.name}
+                </label>
+              ))}
+            </fieldset>
+          )}
+        </div>
+        <div className={`${STAYS} gap-2.5 bg-[#1b1d2c]`}>
           {saved ? (
             <>
               <p role="status" className="m-0">
