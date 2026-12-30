@@ -59,6 +59,18 @@ export function NewProjectScreen() {
       else n.add(id);
       return n;
     });
+  // The one box for everything on show: all of the library, or all of one kind.
+  const shown = assets.filter((a) => picked.has(a.id)).length;
+  const allShown = assets.length > 0 && shown === assets.length;
+  const toggleAll = () =>
+    setPicked((s) => {
+      const n = new Set(s);
+      for (const a of assets) {
+        if (allShown) n.delete(a.id);
+        else n.add(a.id);
+      }
+      return n;
+    });
   const made = create.data;
 
   return (
@@ -142,6 +154,22 @@ export function NewProjectScreen() {
               ))}
             </div>
           </div>
+          {assets.length > 0 && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 self-start text-sm font-medium">
+              <input
+                type="checkbox"
+                className="size-[18px] flex-none accent-accent"
+                checked={allShown}
+                ref={(el) => {
+                  if (el) el.indeterminate = shown > 0 && !allShown;
+                }}
+                onChange={toggleAll}
+              />
+              {kind
+                ? `Bring in all ${KIND_LABEL[kind].toLowerCase()} (${assets.length})`
+                : `Bring in everything (${assets.length})`}
+            </label>
+          )}
           {library.isPending ? (
             <Spinner label="Loading the library" />
           ) : assets.length === 0 ? (

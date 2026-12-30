@@ -12,12 +12,12 @@ afterEach(() => {
 
 const [first, second] = [LOOKS[0]!, LOOKS[1]!];
 
-async function open() {
+async function open(library: unknown[] = []) {
   const posted: Record<string, unknown>[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.startsWith('/api/library')) return Response.json([]);
+      if (url.startsWith('/api/library')) return Response.json(library);
       if (url === '/api/projects' && init?.method === 'POST')
         posted.push(JSON.parse(init.body as string));
       return Response.json({ detail: 'Not found' }, { status: 404 });
@@ -78,5 +78,53 @@ describe('Ready-made looks on New project', () => {
     fireEvent.click(badge('Put my own text back'));
     expect(box).toHaveValue('My own look');
     expect(screen.queryByRole('button', { name: 'Put my own text back' })).toBeNull();
+  });
+});
+
+describe('Bringing in the whole library', () => {
+  const at = '2026-12-30T00:00:00Z';
+  const asset = (id: string, kind: string, name: string) => ({
+    ...{ id, kind, name, notes: '', exact_words: '', current_version: 1 },
+    ...{ created_at: at, updated_at: at, projects: [], used_by: [] },
+    latest: {
+      ...{ version: 1, sha256: 'a'.repeat(64), filename: `${id}.png`, mime: 'image/png' },
+      ...{ bytes: 10, url: `/api/files/${id}`, created_at: at },
+    },
+  });
+  const LIBRARY = [
+    asset('a1', 'character', 'Kai'),
+    asset('a2', 'character', 'June'),
+    asset('a3', 'scene', 'Sewer'),
+  ];
+  const tick = (name: string | RegExp) => screen.getByRole<HTMLInputElement>('checkbox', { name });
+
+  it('picks everything with one box, and sends it with the new project', async () => {
+    const { posted } = await open(LIBRARY);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Bring in everything (3)' }));
+    expect(screen.getByText('3 picked')).toBeInTheDocument();
+
+    fireEvent.click(tick('June'));
+    const all = tick('Bring in everything (3)');
+    expect(all).not.toBeChecked();
+    expect(all.indeterminate).toBe(true);
+    fireEvent.click(all);
+    expect(all).toBeChecked();
+    expect(all.indeterminate).toBe(false);
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Countdown' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]!.asset_ids).toHaveLength(3);
+    expect(new Set(posted[0]!.asset_ids as string[])).toEqual(new Set(['a1', 'a2', 'a3']));
+  });
+
+  it('only touches the kind on show', async () => {
+    await open(LIBRARY);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Sewer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Characters' }));
+    fireEvent.click(tick('Bring in all characters (2)'));
+    expect(screen.getByText('3 picked')).toBeInTheDocument();
+    fireEvent.click(tick('Bring in all characters (2)'));
+    expect(screen.getByText('1 picked')).toBeInTheDocument();
   });
 });

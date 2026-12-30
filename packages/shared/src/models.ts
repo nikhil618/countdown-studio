@@ -244,7 +244,7 @@ export const CreateProjectBody = z.object({
   frame_shape: FrameShape.default('16:9'),
   pattern: ProjectPattern.default('cuts'),
   /** Library assets to bring in, pinned at their current version. */
-  asset_ids: z.array(z.string()).max(500).default([]),
+  asset_ids: z.array(z.string()).max(5000).default([]),
 });
 export type CreateProjectBody = z.input<typeof CreateProjectBody>;
 
