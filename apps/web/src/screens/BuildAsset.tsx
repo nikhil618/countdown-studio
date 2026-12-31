@@ -811,7 +811,7 @@ function Builder({
           {!b.rounds.length && (
             <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center gap-4 rounded-lg bg-[#1b1d2c] p-8">
               <p className="m-0 max-w-[420px] text-center text-[17px] text-[#cfd3e5]">
-                Describe the {what} in the chat. Four options show up here.
+                Describe the {what} in the chat. Two options show up here.
               </p>
               {from === 'direct' && b.project_id && !b.edit_asset_id && !b.saved_asset_id && (
                 <button type="button" className={btnQuiet} onClick={() => setPicking(true)}>

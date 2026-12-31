@@ -116,7 +116,7 @@ describe('conversations', () => {
     let l = await list(pid);
     expect(l.conversations).toHaveLength(1);
     expect(l.conversations[0]!.status).toMatch(/making|waiting/);
-    expect(l.conversations[0]!.pending).toBe(4);
+    expect(l.conversations[0]!.pending).toBe(2);
 
     await settleAll();
     l = await list(pid);
@@ -127,13 +127,13 @@ describe('conversations', () => {
       kind: 'character',
       title: 'Kai',
       status: 'needs_you',
-      status_text: 'Pick one of 4 options.',
+      status_text: 'Pick one of 2 options.',
       pending: 0,
-      done: 4,
+      done: 2,
       messages: 1,
     });
-    expect(c.options).toHaveLength(4);
-    expect(c.thumbs).toHaveLength(4);
+    expect(c.options).toHaveLength(2);
+    expect(c.thumbs).toHaveLength(2);
     expect(l.needs_you).toBe(1);
 
     // Whole film and each shot's own chat are separate, each with what it needs.
