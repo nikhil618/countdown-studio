@@ -182,6 +182,7 @@ export function createBuild(
     edit_asset_id?: string;
     edit_from_current?: boolean;
     view_name?: string;
+    hold_views?: boolean;
   },
 ) {
   if (b.project_id && !db.select().from(projects).where(eq(projects.id, b.project_id)).get())
@@ -215,6 +216,7 @@ export function createBuild(
       editAssetId: b.edit_asset_id ?? null,
       viewName: b.view_name ?? null,
       editFromCurrent: !!b.view_name || b.edit_from_current !== false,
+      holdViews: b.hold_views ?? false,
       messages: [],
       log: [{ you: false, text: first }],
       rounds: [],
@@ -249,11 +251,14 @@ export function patchBuild(
   if (b.refs) setRefs(db, id, b.refs);
   if (b.hold_views !== undefined && b.hold_views !== r.holdViews) {
     update(db, id, { holdViews: b.hold_views });
-    if (b.hold_views && r.rounds.length) holdViews(db, id);
-    if (!b.hold_views && !r.look) {
-      // Switched off before approval: drop what was lined up; views are made at approval.
-      for (const v of new Set(r.views.map((x) => x.job_id))) retire(db, v);
-      update(db, id, { views: [] });
+    if (!r.look && !r.savedAssetId) {
+      // Views asked for one by one stay. The usual ones join them, or go again.
+      const own = r.views.filter((v) => v.ask || v.note);
+      if (b.hold_views && r.rounds.length) addUsualViews(db, id);
+      if (!b.hold_views) {
+        for (const v of r.views) if (!own.includes(v)) retire(db, v.job_id);
+        update(db, id, { views: own });
+      }
     }
   }
   if (b.kind && b.kind !== r.kind) {
@@ -773,7 +778,7 @@ function sheetJob(
 
 /** Has the build any view beyond, besides or missing from the standard set, or a note? */
 function viewsChanged(db: Db, r: Row): boolean {
-  if (!r.views.length || r.savedAssetId) return false;
+  if (!r.views.length || r.savedAssetId || !r.holdViews) return false;
   if (r.views.some((v) => v.ask || v.note)) return true;
   const want = standardViews(db, r).map((v) => v.name.toLowerCase());
   const have = r.views.map((v) => v.name.toLowerCase());
@@ -786,13 +791,20 @@ function sheetViews(db: Db, r: Row) {
   return sheet ? SHEET_VIEWS.filter((v) => sheetMakes(db, sheet, v.output)) : [];
 }
 
-/** Views to offer as extras: the workflow makes them, and the build doesn't have them. */
+/** Views to offer in one press: ready-made ones the build doesn't have. */
 function moreViews(db: Db, r: Row): string[] {
-  if (r.savedAssetId || r.viewName !== null) return [];
-  return sheetViews(db, r)
+  if (r.savedAssetId) return [];
+  return readyMade(db, r)
     .map((v) => v.name)
+    .filter((n) => r.viewName === null || n === FULL_SHEET)
     .filter((n) => !r.views.some((v) => v.name === n));
 }
+
+/** Views that need no camera words: the character workflow's own, else the kind's usual ones. */
+const readyMade = (db: Db, r: Row): { name: string; output?: string }[] =>
+  sheetWorkflowFor(db, r)
+    ? sheetViews(db, r)
+    : BUILD_VIEWS[r.kind as BuildKind].map(({ name }) => ({ name }));
 
 /**
  * The standard views of a build, with no jobs yet. A character gets only its full sheet, the one
@@ -838,13 +850,20 @@ function holdAll(db: Db, r: Row, views: ViewRow[]): ViewRow[] {
 
 /**
  * Lines up the build's views on hold while its looks are made, so approving a look sends them
- * straight to the pods. Does nothing once views exist, or with the switch off.
+ * straight to the pods. Does nothing once views exist, or when the usual views aren't wanted.
  */
 function holdViews(db: Db, id: string) {
   const r = row(db, id);
   if (r.look || r.views.length || !r.holdViews) return;
+  addUsualViews(db, id);
+}
+
+/** Puts the usual views the build doesn't have on hold beside the ones it has. */
+function addUsualViews(db: Db, id: string) {
+  const r = row(db, id);
+  const missing = standardViews(db, r).filter((v) => !r.views.some((x) => x.name === v.name));
   try {
-    update(db, id, { views: holdAll(db, r, standardViews(db, r)) });
+    update(db, id, { views: inSheetOrder([...holdAll(db, r, missing), ...r.views]) });
   } catch {
     // A views workflow that can't run yet: the views are made, or refused, at approval as before.
   }
@@ -859,7 +878,8 @@ function startViews(db: Db, r: Row, look: ReturnType<typeof outputRef>, prompt: 
   const sheet = sheetWorkflowFor(db, r);
   // A view lined up for a workflow that made it is dropped when the one chosen now can't.
   const kept = r.views.filter((v) => !v.output || !sheet || sheetMakes(db, sheet, v.output));
-  const views = kept.some((v) => !v.ask) ? kept : [...standardViews(db, r), ...kept];
+  const views =
+    !r.holdViews || kept.some((v) => !v.ask) ? kept : [...standardViews(db, r), ...kept];
   const specs = BUILD_VIEWS[kind];
   const standard = views.filter((v) => !v.ask && !v.output);
   let wf: ReturnType<typeof viewWorkflowFor> | undefined;
@@ -920,9 +940,11 @@ export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
       { you: true, text: `Accept option ${round.job_ids.indexOf(jobId) + 1}` },
       {
         you: false,
-        text: held
-          ? 'Good. The views that were on hold are on their way to the pods now. Accept each one, or tell me what’s off.'
-          : 'Good. I’m making the views H3 needs to keep it the same in every shot. Accept each one, or tell me what’s off.',
+        text: !views.length
+          ? 'Good. You can save it now. If you want a view of it, such as another angle, add it first.'
+          : held
+            ? 'Good. The views that were on hold are on their way to the pods now. Accept each one, or tell me what’s off.'
+            : 'Good. I’m making the views H3 needs to keep it the same in every shot. Accept each one, or tell me what’s off.',
       },
     ],
   });
@@ -935,7 +957,7 @@ export function acceptLook(deps: BuilderDeps, id: string, jobId: string) {
 export function dropLook(db: Db, id: string) {
   const r = row(db, id);
   let views: ViewRow[] = [];
-  if (r.holdViews || r.views.some((v) => v.ask)) {
+  if (r.holdViews || r.views.length) {
     try {
       views = holdAll(db, r, r.views.length ? r.views : standardViews(db, r));
     } catch {
@@ -1021,8 +1043,8 @@ export function remakeView(deps: BuilderDeps, id: string, name: string, note: st
 }
 
 /**
- * Adds an extra view beyond the standard ones. Made now when a look is approved, else held
- * (with the standard views) until one is.
+ * Adds a view: a ready-made one by its name, or any other with its camera words. Made now when a
+ * look is approved, else held until one is.
  */
 export function addView(
   deps: BuilderDeps,
@@ -1043,8 +1065,8 @@ export function addView(
     });
   if (r0.views.some((v) => v.name.toLowerCase() === name.toLowerCase()))
     throw conflict({ code: 'VIEW_EXISTS', message: `There is already a ${name} view.` });
-  if (!r0.look && !r0.views.length) {
-    // Line up the standard views too, so approving a look makes all of them.
+  if (!r0.look && !r0.views.length && r0.holdViews) {
+    // Line up the usual views too, so approving a look makes all of them.
     try {
       update(deps.db, id, { views: holdAll(deps.db, r0, standardViews(deps.db, r0)) });
     } catch {
@@ -1080,6 +1102,16 @@ export function addView(
     return getBuild(deps.db, id);
   }
   const ask = b.ask?.trim();
+  const usual = readyMade(deps.db, r).find((v) => v.name.toLowerCase() === name.toLowerCase());
+  if (usual && !ask) {
+    // One of the kind's usual views: the studio has its camera words.
+    if (r.views.some((v) => v.name === usual.name)) return getBuild(deps.db, id);
+    const job_id = r.look ? '' : heldJob(deps.db, r, viewWorkflowFor(deps.db, r).id);
+    update(deps.db, id, {
+      views: [...r.views, { name: usual.name, job_id, accepted: false, ...(note && { note }) }],
+    });
+    return r.look ? remakeView(deps, id, usual.name, note) : getBuild(deps.db, id);
+  }
   if (!ask)
     throw badRequest({ code: 'NO_ASK', message: 'Say what the camera shows in this view.' });
   const wf = viewWorkflowFor(deps.db, r);
@@ -1120,9 +1152,9 @@ export function removeView(db: Db, id: string, name: string) {
 }
 
 /**
- * Back to the standard views: extra views go, notes are cleared and unfinished view jobs are
- * cancelled. With a look approved the standard views are made again from it; without one they
- * wait on hold (when "Line up the views now" is on) for the next look.
+ * Back to what the build makes by itself: extra views go, notes are cleared and unfinished view
+ * jobs are cancelled. With "Also make the usual views" on, those are made again from the approved
+ * look, or wait on hold for the next one.
  */
 export function resetViews(deps: BuilderDeps, id: string) {
   const { db } = deps;
@@ -1163,20 +1195,29 @@ export function acceptViews(db: Db, id: string, names: string[] | 'all') {
 }
 
 /**
- * Saves the look and its views to the library: a new asset, or a new version of the one edited.
+ * Saves the look and its accepted views to the library: a new asset, or a new version of the one
+ * edited. Views that aren't accepted are left out, and their unfinished jobs are cancelled.
  * `coverView` puts a view on the cover instead, when it was corrected after the look was accepted.
  */
 export function saveBuild(db: Db, id: string, addToProject: boolean, coverView?: string) {
-  const r = row(db, id);
+  let r = row(db, id);
   const dto = buildDto(db, r);
   const adds = r.viewName !== null;
   const missing = [
     !dto.look && 'accept a look',
-    dto.views.some((v) => !v.accepted) && 'accept every view (or remove it)',
     !(adds ? r.viewName : r.name)!.trim() && 'give it a name',
   ].filter(Boolean);
   if (missing.length) {
     throw conflict({ code: 'BUILD_NOT_READY', message: `First ${missing.join(', ')}.` });
+  }
+  if (coverView && !r.views.some((v) => v.name === coverView)) throw notFound('View');
+  // A view picked for the cover counts as accepted.
+  const kept = r.views.filter((v) => v.accepted || v.name === coverView);
+  if (kept.length < r.views.length) {
+    const jobsKept = new Set(kept.map((v) => v.job_id));
+    for (const j of new Set(r.views.map((v) => v.job_id))) if (!jobsKept.has(j)) retire(db, j);
+    update(db, id, { views: kept });
+    r = row(db, id);
   }
   const look = outputRef(db, r.look!.job_id, r.name.trim());
   const pictures = r.views.map((v) => ({
@@ -1202,7 +1243,6 @@ export function saveBuild(db: Db, id: string, addToProject: boolean, coverView?:
     return { build: getBuild(db, id), asset };
   }
   const chosen = pictures.find((v) => v.name === coverView);
-  if (coverView && !chosen) throw notFound('View');
   const main = chosen ?? look;
   const blob = db.select().from(blobs).where(eq(blobs.sha256, main.sha256)).get()!;
   const file = { sha256: main.sha256, filename: look.filename, mime: main.mime, bytes: blob.bytes };
@@ -1331,9 +1371,11 @@ const AddView = z.object({
   ask: z
     .string()
     .trim()
-    .min(1)
     .max(1000)
-    .describe('What the camera shows, e.g. "a close-up of the face, three-quarter angle"'),
+    .default('')
+    .describe(
+      'What the camera shows, e.g. "a close-up of the face, three-quarter angle". Leave it out for a ready-made name.',
+    ),
   note: z.string().max(1000).default(''),
 });
 
@@ -1363,7 +1405,7 @@ const TOOLS: ToolParam[] = [
   {
     name: 'add_view',
     description:
-      'Adds an extra reference view beyond the standard ones. Shots only ever send a character’s full sheet, so add one only when the filmmaker asks. For a person or creature, Turnaround, Bust and Face are ready-made names. Before a look is accepted it waits on hold and is made with the others once the filmmaker accepts one.',
+      'Adds a reference view. No views are made unless the filmmaker asks for one, so add one only then. Ready-made names that need no camera words: for a person or creature Full sheet, Turnaround, Bust and Face, for a place Reverse angle, From the left, From above and Close detail, for a prop Front, Back, "In a hand, for size" and Close detail. Before a look is accepted it waits on hold and is made with the others once the filmmaker accepts one.',
     input_schema: toolSchema(AddView),
   },
 ];

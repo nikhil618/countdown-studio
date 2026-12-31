@@ -104,7 +104,9 @@ const getAsset = async (a: { kind: string; id: string }) =>
 /** Goes from Add a view to a build whose pictures are all accepted. */
 async function build(a: AssetDetail, pid: string, view_name: string) {
   const body = { kind: a.kind, project_id: pid, edit_asset_id: a.id, view_name };
-  const { id } = AssetBuild.parse((await inject('POST', '/api/asset-builds', body)).json());
+  const { id } = AssetBuild.parse(
+    (await inject('POST', '/api/asset-builds', { hold_views: true, ...body })).json(),
+  );
   const get = async () => AssetBuild.parse((await inject('GET', `/api/asset-builds/${id}`)).json());
   await inject('POST', `/api/asset-builds/${id}/messages`, { text: 'Now dry' });
   await settle(async () => (await get()).rounds[0]!.options.every((o) => o.status === 'ready'));
@@ -201,7 +203,11 @@ describe('adding a view to a finished asset', () => {
 
     const redo = AssetBuild.parse(
       (
-        await inject('POST', '/api/asset-builds', { kind: 'scene', edit_asset_id: asset.id })
+        await inject('POST', '/api/asset-builds', {
+          hold_views: true,
+          kind: 'scene',
+          edit_asset_id: asset.id,
+        })
       ).json(),
     ).id;
     const get = async () =>
@@ -222,7 +228,7 @@ describe('adding a view to a finished asset', () => {
     app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS });
     const { asset, shotId } = await setUp('character', 'Kai');
     const start = (body: object) =>
-      inject('POST', '/api/asset-builds', { kind: 'character', ...body });
+      inject('POST', '/api/asset-builds', { hold_views: true, kind: 'character', ...body });
     expect((await start({ view_name: 'Dry' })).statusCode).toBe(400);
     const same = await start({ edit_asset_id: asset.id, view_name: 'full sheet' });
     expect(same.json().detail.code).toBe('VIEW_EXISTS');

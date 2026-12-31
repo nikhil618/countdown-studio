@@ -31,6 +31,14 @@ const build = (id: string) => ({
   updated_at: t,
 });
 
+const picture = (job_id: string) => ({
+  job_id,
+  status: 'ready',
+  url: `/api/files/${job_id.repeat(64)}`,
+  error: null,
+  waiting_for: null,
+});
+
 it('moves on to the latest build when the one in the address was deleted', async () => {
   const asked: string[] = [];
   vi.stubGlobal(
@@ -81,13 +89,6 @@ it('says which trigger word the workflow adds by itself', async () => {
 });
 
 it('asks which picture is the cover when a view was corrected after the look', async () => {
-  const picture = (job_id: string) => ({
-    job_id,
-    status: 'ready',
-    url: `/api/files/${job_id.repeat(64)}`,
-    error: null,
-    waiting_for: null,
-  });
   const june = {
     ...build('build_june'),
     kind: 'character',
@@ -198,4 +199,36 @@ it('adds a library picture as a reference, and says what to use from it', async 
   await waitFor(() =>
     expect(patches[1]).toEqual({ refs: [{ ...ref, keep: 'the same person, aged 8' }] }),
   );
+});
+
+it('saves an accepted look with views left out, and says which', async () => {
+  const kai = {
+    ...build('build_kai'),
+    kind: 'character',
+    name: 'Kai',
+    rounds: [{ note: '', prompt: '', description: '', options: [picture('a')] }],
+    look: { ...picture('a'), prompt: '' },
+    views: [{ ...picture('b'), name: 'Bust', accepted: false, note: '', extra: false }],
+    more_views: ['Full sheet'],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.split('?')[0] === '/api/asset-builds/build_kai'
+        ? Response.json(kai)
+        : Response.json({ detail: 'Not found' }, { status: 404 }),
+    ),
+  );
+  const router = createRouter({
+    routeTree: makeRouter().routeTree,
+    history: createMemoryHistory({ initialEntries: ['/library/build?build=build_kai'] }),
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole('button', { name: 'Save to the library' })).toBeEnabled();
+  expect(screen.getByText('Not accepted, so left out: Bust.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Add Full sheet' })).toBeInTheDocument();
 });

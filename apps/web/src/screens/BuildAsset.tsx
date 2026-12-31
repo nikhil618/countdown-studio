@@ -345,9 +345,11 @@ function AddView({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) {
               Add {v}
             </button>
           ))}
-          <button type="button" className={btnLink} onClick={() => setOpen(true)}>
-            {b.more_views.length ? 'Add another view' : 'Add a view'}
-          </button>
+          {b.view_name === null && (
+            <button type="button" className={btnLink} onClick={() => setOpen(true)}>
+              {b.more_views.length ? 'Add another view' : 'Add a view'}
+            </button>
+          )}
         </div>
         <ErrorText error={add.error} />
       </div>
@@ -442,7 +444,7 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
             onChange={(e) => hold.mutate(e.target.checked)}
             className="h-[18px] w-[18px] accent-accent"
           />
-          Line up the views now
+          Also make the usual views
         </label>
       </div>
       {b.views.length ? (
@@ -520,7 +522,7 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
         <p className="m-0 text-[13px] text-muted">
           {b.hold_views
             ? 'The views line up here as soon as the options start rendering.'
-            : 'Views are made after you approve a look.'}
+            : 'No views unless you add one. Accept a look and you can save it as it is.'}
         </p>
       )}
       {b.views_changed && (
@@ -531,14 +533,14 @@ function HeldViews({ b, set }: { b: AssetBuild; set: (x: AssetBuild) => void }) 
             disabled={reset.isPending}
             onClick={() => reset.mutate()}
           >
-            Reset to the standard views
+            Reset to the usual views
           </button>
           <span className="text-[13px] text-muted">
             Back to the usual views: extras go, notes clear, any missing view is added.
           </span>
         </div>
       )}
-      {b.view_name === null && <AddView b={b} set={set} />}
+      <AddView b={b} set={set} />
       <ErrorText error={hold.error ?? note.error ?? remove.error ?? reset.error} />
     </section>
   );
@@ -659,8 +661,9 @@ function Builder({
 
   const what = b.kind;
   const cur = b.rounds[round];
-  // Views are optional: remove any you don't want, and save with the rest (or none).
+  // Views are optional: saving takes the accepted ones and leaves the rest out.
   const allOk = !!b.look && b.views.every((v) => v.accepted);
+  const notKept = b.look ? b.views.filter((v) => !v.accepted).map((v) => v.name) : [];
   const left = b.views.filter((v) => v.status === 'ready' && !v.accepted).length;
   const named = !!name.trim();
   const saved = !!b.saved_asset_id;
@@ -669,9 +672,9 @@ function Builder({
       ? saved
         ? `Added to ${b.name}.`
         : `Ready. Add it to ${b.name}.`
-      : 'All views accepted. Name it and save it.'
+      : 'Ready. Name it and save it, or add a view first.'
     : b.look
-      ? 'Accept each view. The Director makes any of them again if you ask.'
+      ? 'Accept the views you want to keep, or save without them.'
       : making(b)
         ? b.views.length
           ? 'Making options. Meanwhile the views are lined up below; add notes or extra views now.'
@@ -928,7 +931,7 @@ function Builder({
                   </div>
                 ))}
               </div>
-              {!saved && !adds && <AddView b={b} set={set} />}
+              {!saved && <AddView b={b} set={set} />}
             </>
           )}
         </div>
@@ -950,14 +953,16 @@ function Builder({
             )}
             {b.look && (
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className={btnPrimary}
-                  disabled={!left}
-                  onClick={() => view.mutate({ name: 'all' })}
-                >
-                  {allOk ? 'All accepted' : left ? `Accept all ${left}` : 'Waiting for the views'}
-                </button>
+                {b.views.length > 0 && (
+                  <button
+                    type="button"
+                    className={btnPrimary}
+                    disabled={!left}
+                    onClick={() => view.mutate({ name: 'all' })}
+                  >
+                    {allOk ? 'All accepted' : left ? `Accept all ${left}` : 'Waiting for the views'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={btnLink}
@@ -974,7 +979,7 @@ function Builder({
                       disabled={reset.isPending}
                       onClick={() => reset.mutate()}
                     >
-                      Reset to the standard views
+                      Reset to the usual views
                     </button>
                     <button
                       type="button"
@@ -982,7 +987,7 @@ function Builder({
                       disabled={drop.isPending}
                       onClick={() => drop.mutate(true)}
                     >
-                      Pick a different look, standard views only
+                      Pick a different look, usual views only
                     </button>
                   </>
                 )}
@@ -1072,16 +1077,6 @@ function Builder({
             {(
               [
                 [!!b.look, 'Accept a look'],
-                [
-                  allOk,
-                  b.look && !b.views.length
-                    ? 'No views kept'
-                    : b.views.length === 1
-                      ? `Accept its ${b.views[0]!.name}`
-                      : b.views.length
-                        ? `Accept its ${b.views.length} views`
-                        : 'Accept its views',
-                ],
                 [named, 'Give it a name'],
               ] as const
             ).map(([ok, text]) => (
@@ -1160,7 +1155,7 @@ function Builder({
               <button
                 type="button"
                 className={btnPrimary}
-                disabled={!(allOk && named) || save.isPending}
+                disabled={!(b.look && named) || save.isPending}
                 onClick={() => save.mutate()}
               >
                 {adds
@@ -1169,6 +1164,11 @@ function Builder({
                     ? 'Save as a new version'
                     : 'Save to the library'}
               </button>
+              {notKept.length > 0 && (
+                <p className="m-0 text-[13px] text-muted">
+                  Not accepted, so left out: {notKept.join(', ')}.
+                </p>
+              )}
               <p className="m-0 text-[13px] text-muted">
                 {adds
                   ? `${b.name}’s other pictures stay as they are.`

@@ -663,7 +663,7 @@ export const assetBuilds = sqliteTable('asset_builds', {
       ask?: string;
     }[]
   >(),
-  /** Line up views on hold while looks are being made. */
+  /** Make the usual views without being asked for each one. */
   holdViews: integer('hold_views', { mode: 'boolean' }).notNull().default(true),
   /** A new version starts from the edited asset's current picture. */
   editFromCurrent: integer('edit_from_current', { mode: 'boolean' }).notNull().default(true),
