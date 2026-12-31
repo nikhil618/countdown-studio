@@ -132,6 +132,7 @@ describe('built-in picture workflows', () => {
     let b = AssetBuild.parse(
       (
         await inject('POST', '/api/asset-builds', {
+          hold_views: true,
           kind: 'character',
           name: 'Kai',
           project_id: pid,
@@ -320,7 +321,9 @@ describe('built-in picture workflows', () => {
     await addPod(builtinClasses());
 
     let b = AssetBuild.parse(
-      (await inject('POST', '/api/asset-builds', { kind: t.kind, name: 'Thing' })).json(),
+      (
+        await inject('POST', '/api/asset-builds', { hold_views: true, kind: t.kind, name: 'Thing' })
+      ).json(),
     );
     await inject('POST', `/api/asset-builds/${b.id}/messages`, { text: 'Make it' });
     await settleAll();

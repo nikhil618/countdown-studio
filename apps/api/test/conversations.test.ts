@@ -83,7 +83,13 @@ describe('conversations', () => {
 
     // A blank build changes kind in place and isn't listed: it's a blank page, not a chat.
     const blank = AssetBuild.parse(
-      (await inject('POST', '/api/asset-builds', { kind: 'character', project_id: pid })).json(),
+      (
+        await inject('POST', '/api/asset-builds', {
+          hold_views: true,
+          kind: 'character',
+          project_id: pid,
+        })
+      ).json(),
     );
     const prop = AssetBuild.parse(
       (await inject('PATCH', `/api/asset-builds/${blank.id}`, { kind: 'prop' })).json(),
@@ -95,6 +101,7 @@ describe('conversations', () => {
     const b = AssetBuild.parse(
       (
         await inject('POST', '/api/asset-builds', {
+          hold_views: true,
           kind: 'character',
           name: 'Kai',
           project_id: pid,

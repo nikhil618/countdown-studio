@@ -546,4 +546,22 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (project_id, part, asset_id)
   );
   `,
+  // Views are made when asked for. Ones lined up without being asked leave the builds that still
+  // wait for a look; views with a note or their own camera words stay.
+  `
+  CREATE TEMP TABLE unasked AS
+    SELECT b.id AS build_id, v.key AS at, json_extract(v.value, '$.job_id') AS job_id
+    FROM asset_builds b, json_each(b.views) v
+    WHERE b.saved_asset_id IS NULL AND (b.look IS NULL OR b.look = 'null') AND b.hold_views = 1
+      AND COALESCE(json_extract(v.value, '$.ask'), '') = ''
+      AND COALESCE(json_extract(v.value, '$.note'), '') = ''
+      AND (b.kind <> 'character' OR json_extract(v.value, '$.name') = 'Full sheet');
+  DELETE FROM jobs WHERE status = 'held' AND id IN (SELECT job_id FROM unasked);
+  UPDATE asset_builds SET views = (
+    SELECT COALESCE(json_group_array(json(v.value)), '[]') FROM json_each(asset_builds.views) v
+    WHERE NOT EXISTS (SELECT 1 FROM unasked u WHERE u.build_id = asset_builds.id AND u.at = v.key)
+  ) WHERE id IN (SELECT build_id FROM unasked);
+  DROP TABLE unasked;
+  UPDATE asset_builds SET hold_views = 0 WHERE saved_asset_id IS NULL;
+  `,
 ];

@@ -68,6 +68,7 @@ describe('asset builder', () => {
     let b = AssetBuild.parse(
       (
         await inject('POST', '/api/asset-builds', {
+          hold_views: true,
           kind: 'character',
           name: 'Kai',
           project_id: pid,
@@ -165,7 +166,11 @@ describe('asset builder', () => {
     // Editing makes a new version from the old picture.
     const edit = AssetBuild.parse(
       (
-        await inject('POST', '/api/asset-builds', { kind: 'character', edit_asset_id: asset.id })
+        await inject('POST', '/api/asset-builds', {
+          hold_views: true,
+          kind: 'character',
+          edit_asset_id: asset.id,
+        })
       ).json(),
     );
     expect(edit).toMatchObject({ name: 'Kai', exact_words: 'Kai, 12, yellow raincoat' });

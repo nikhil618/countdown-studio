@@ -472,14 +472,14 @@ export const AssetBuild = z.object({
       extra: z.boolean(),
     }),
   ),
-  /** Line up the views on hold as soon as looks are being made ("Make views when I approve"). */
+  /** Make the usual views without being asked for each one. Off for new builds. */
   hold_views: z.boolean(),
   /**
    * The views differ from today's standard set: an extra view, a note, or a standard view the
    * build doesn't have yet (one added to the studio after the build started). Reset fixes it.
    */
   views_changed: z.boolean(),
-  /** Views the character workflow can also make, that the build doesn't have. */
+  /** Views that need no camera words, that the build doesn't have. */
   more_views: z.array(z.string()).default([]),
   /** A new version starts from the asset's current picture (false: from scratch). */
   edit_from_current: z.boolean(),
@@ -500,6 +500,8 @@ export const CreateBuildBody = z.object({
   edit_from_current: z.boolean().default(true),
   /** With edit_asset_id: add one picture with this name instead of making a new version. */
   view_name: z.string().trim().min(1).max(60).optional(),
+  /** Make the usual views too, without being asked for each one. */
+  hold_views: z.boolean().default(false),
 });
 export const BuildMessageBody = z.object({
   text: z.string().trim().min(1).max(20_000),

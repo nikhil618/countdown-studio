@@ -62,9 +62,8 @@ export function buildState(
   const last = b.rounds.at(-1);
   const pickable = !b.look && !!last && last.options.some((o) => o.status === 'ready');
   const viewsToAccept = b.views.filter((v) => v.status === 'ready' && !v.accepted).length;
-  // A picture added to a place or prop is only its look.
-  const allViews =
-    (b.views.length > 0 || (b.view_name !== null && !!b.look)) && b.views.every((v) => v.accepted);
+  // Views are optional: an accepted look alone can be saved.
+  const allViews = !!b.look && b.views.every((v) => v.accepted);
   const readyToSave = !b.saved_asset_id && allViews;
 
   let status: Conversation['status'] = 'paused';
@@ -82,9 +81,7 @@ export function buildState(
     text = `Accept ${plural(viewsToAccept, 'view')}.`;
   } else if (readyToSave) {
     status = 'needs_you';
-    text = b.name.trim()
-      ? 'All views accepted. Save it to the library.'
-      : 'Give it a name and save it.';
+    text = b.name.trim() ? 'Ready. Save it to the library.' : 'Give it a name and save it.';
   } else if (making) {
     status = 'making';
     text = `Making ${plural(making + waiting, 'picture')}.`;

@@ -546,9 +546,11 @@ title card for its planned length, so you can judge the pace before everything i
 
 **Library → Build an asset** (or **Build something new** from a shot's references) talks a
 character, place or prop through with the Director, makes four options at a time on your
-pods with the default workflow for that purpose, then the views H3 needs (front, side, back
-and so on). Accept the views, check the exact words every prompt will use, and save it to the
-library. Set a default **Character**, **Scene** and **Prop** workflow in Settings first.
+pods with the default workflow for that purpose. Accept a look, check the exact words every prompt
+will use, and save it to the library. No other views are made unless you ask: **Add Full sheet**,
+**Add Reverse angle** and the like queue one in a press, before or after you accept a look. Turn on
+**Also make the usual views** to line them all up. Saving keeps the views you accepted and leaves
+the rest out. Set a default **Character**, **Scene** and **Prop** workflow in Settings first.
 
 When the Director asks for something the library already has under another name, choose **Use one
 from the library** on its card or in the builder. The project then calls that asset by the new
@@ -566,8 +568,8 @@ the picture and not only its words.
 
 **Add a view.** To give something finished one more picture, such as Kai in dry clothes, select it in
 the Library and press **Add a view**. Name it, say what is different, and press Send in the builder:
-the options are made from its current picture. Accept one (a character's is then made as a Full
-sheet too), check its exact words and press **Add it to Kai**. It joins the version Kai is on, so
+the options are made from its current picture. Accept one (for a character, **Add Full sheet**
+makes a sheet of it too), check its exact words and press **Add it to Kai**. It joins the version Kai is on, so
 nothing else changes. To use it, open a shot on Direct and choose it under the picture in
 **References**; the shot then sends that picture with its own words. You can also ask the Director for
 "Kai (Dry clothes)". Any other picture of an asset can be chosen the same way, including one you
@@ -587,7 +589,7 @@ Characters come with two built-in workflows, set as defaults when the studio sta
   Each is its own job in the Queue, so you can retake and accept them one by one. Without a Character views default, the builder makes the
   four separate views instead.
 
-Scenes and props get their four views from the accepted look with MiniMax H3 Image. The Qwen
+The four usual views of a scene or prop are made from the accepted look with MiniMax H3 Image. The Qwen
 versions of these workflows are still there to choose in Settings. Each view's prompt starts with
 where the camera goes and doesn't repeat the look's own description, because an edit model that is
 told "the same picture, unchanged" hands back the same picture.

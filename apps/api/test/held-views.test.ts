@@ -6,6 +6,8 @@ import { AssetBuild, AssetDetail, Job, ProjectDetail, QueueCounts } from '@studi
 import { fakeLlm } from './fake-llm.js';
 import { startFakeComfy, type FakeComfy } from './fake-comfy.js';
 import { makeApp } from './helpers.js';
+import Database from 'better-sqlite3';
+import { MIGRATIONS } from '../src/db/migrations.js';
 
 const BUILTINS = path.resolve(import.meta.dirname, '../../../workflows/builtin');
 
@@ -75,7 +77,12 @@ async function startCharacter(name = 'Kai', all = true) {
   ).project.id;
   const b = AssetBuild.parse(
     (
-      await inject('POST', '/api/asset-builds', { kind: 'character', name, project_id: pid })
+      await inject('POST', '/api/asset-builds', {
+        hold_views: true,
+        kind: 'character',
+        name,
+        project_id: pid,
+      })
     ).json(),
   );
   await inject('POST', `/api/asset-builds/${b.id}/messages`, { text: `${name}, hood up` });
@@ -86,7 +93,7 @@ async function startCharacter(name = 'Kai', all = true) {
 }
 
 describe('views on hold until a look is approved', () => {
-  it('lines up the views while looks render, and sends them with the approved look', async () => {
+  it('lines up the usual views while looks render, and sends them with the approved look', async () => {
     const fake = looksLlm('A teenage boy in a grey hoodie, hood up');
     app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
     const { id } = await startCharacter();
@@ -176,8 +183,7 @@ describe('views on hold until a look is approved', () => {
     expect(sent.some((g) => g.includes('Less smile') && g.includes('hood up'))).toBe(true);
     expect(sent.some((g) => g.includes('hood pushed back'))).toBe(true);
 
-    // Saving stays yours: accept every view, then save; the extra view is kept.
-    expect((await inject('POST', `/api/asset-builds/${id}/save`, {})).statusCode).toBe(409);
+    // Accept every view, then save; the extra view is kept.
     await inject('POST', `/api/asset-builds/${id}/views/all/accept`);
     const saved = await inject('POST', `/api/asset-builds/${id}/save`, { add_to_project: true });
     expect(saved.statusCode).toBe(200);
@@ -215,7 +221,7 @@ describe('views on hold until a look is approved', () => {
     const old = Job.parse((await inject('GET', `/api/jobs/${firstJob}`)).json());
     expect(old.status).toBe('canceled');
 
-    // Switched off: nothing is lined up, and approving makes the views as before.
+    // Switched off: the usual views go, and approving a look makes none.
     b = AssetBuild.parse(
       (await inject('PATCH', `/api/asset-builds/${id}`, { hold_views: false })).json(),
     );
@@ -229,8 +235,7 @@ describe('views on hold until a look is approved', () => {
         })
       ).json(),
     );
-    expect(b.views.map((v) => v.name)).toEqual(['Full sheet']);
-    expect(b.views[0]!.status).toBe('waiting');
+    expect(b.views).toEqual([]);
 
     // A held view dropped from the Queue comes back when you add a note to it.
     b = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${id}/look`)).json());
@@ -315,6 +320,7 @@ describe('redo a saved asset', () => {
       b = AssetBuild.parse(
         (
           await inject('POST', '/api/asset-builds', {
+            hold_views: true,
             kind: 'character',
             project_id: pid,
             edit_asset_id: asset.id,
@@ -530,7 +536,7 @@ describe('a character gets its full sheet', () => {
 });
 
 describe('saving with fewer views', () => {
-  it('any view can be removed, and the asset saves with the rest or with none', async () => {
+  it('takes the accepted views and leaves the rest out', async () => {
     const fake = looksLlm('A teenage boy in a grey hoodie');
     app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
     await addPod();
@@ -545,18 +551,124 @@ describe('saving with fewer views', () => {
     expect(b.views.map((v) => v.name)).toEqual(['Turnaround', 'Bust', 'Full sheet']);
     expect(b.views_changed).toBe(true);
     await post(`/api/asset-builds/${id}/views/Turnaround/accept`);
-    // The Bust isn't accepted yet: saving asks for it, or for it to go.
-    const early = await inject('POST', `/api/asset-builds/${id}/save`, {});
-    expect(early.statusCode).toBe(409);
-    expect(early.json().detail.message).toContain('or remove it');
-    for (const name of ['Bust', 'Turnaround', 'Full sheet'])
-      b = AssetBuild.parse(
-        (await inject('DELETE', `/api/asset-builds/${id}/views/${name}`)).json(),
-      );
-    expect(b.views).toEqual([]);
+    // The Bust is being made again and the Full sheet isn't accepted: neither is saved.
+    b = await post(`/api/asset-builds/${id}/views/Bust/retry`, { note: 'Closer' });
+    const bust = b.views.find((v) => v.name === 'Bust')!.job_id;
     const saved = await inject('POST', `/api/asset-builds/${id}/save`, {});
     expect(saved.statusCode).toBe(200);
+    const { latest } = AssetDetail.parse(saved.json().asset);
+    expect(latest.views.map((v) => v.name)).toEqual(['Turnaround']);
+    expect(Job.parse((await inject('GET', `/api/jobs/${bust}`)).json()).status).toBe('canceled');
+  });
+});
+
+describe('no views unless asked for', () => {
+  it('saves an accepted look at once, and makes a usual view when asked', async () => {
+    const fake = looksLlm('A brick alley at night');
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+    await addPod();
+    const post = async (url: string, body?: unknown) =>
+      AssetBuild.parse((await inject('POST', url, body)).json());
+    const start = async (kind: string, name: string) => {
+      const { id } = await post('/api/asset-builds', { kind, name });
+      await inject('POST', `/api/asset-builds/${id}/messages`, { text: name });
+      await settleAll();
+      return getBuild(id);
+    };
+    let kai = await start('character', 'Kai');
+    expect([kai.hold_views, kai.views, kai.more_views.includes('Full sheet')]).toEqual([
+      false,
+      [],
+      true,
+    ]);
+    const sent = pod!.prompts.length;
+    kai = await post(`/api/asset-builds/${kai.id}/look`, {
+      job_id: kai.rounds[0]!.options[0]!.job_id,
+    });
+    await settleAll();
+    expect(kai.views).toEqual([]);
+    expect(pod!.prompts).toHaveLength(sent);
+    const saved = await inject('POST', `/api/asset-builds/${kai.id}/save`, {});
     expect(AssetDetail.parse(saved.json().asset).latest.views).toEqual([]);
+
+    // One asked for before the look waits for it; one asked for after is made right away.
+    let alley = await start('scene', 'Alley');
+    alley = await post(`/api/asset-builds/${alley.id}/views`, { name: 'From above' });
+    expect(alley.views.map((v) => [v.name, v.status])).toEqual([['From above', 'held']]);
+    await post(`/api/asset-builds/${alley.id}/look`, {
+      job_id: alley.rounds[0]!.options[0]!.job_id,
+    });
+    alley = await post(`/api/asset-builds/${alley.id}/views`, { name: 'Close detail' });
+    expect(alley.more_views).toEqual(['Reverse angle', 'From the left']);
+    await settleAll();
+    alley = await getBuild(alley.id);
+    expect(alley.views.map((v) => [v.name, v.status, v.extra])).toEqual([
+      ['From above', 'ready', false],
+      ['Close detail', 'ready', false],
+    ]);
+    expect(JSON.stringify(pod!.prompts.at(-1)!.graph)).toContain('one telling detail');
+
+    // Going back to the options keeps what was asked for.
+    alley = AssetBuild.parse((await inject('DELETE', `/api/asset-builds/${alley.id}/look`)).json());
+    expect(alley.views.map((v) => v.status)).toEqual(['held', 'held']);
+  });
+
+  it('clears views older builds lined up without being asked', () => {
+    const db = new Database(':memory:');
+    const last = MIGRATIONS.length - 1;
+    for (const m of MIGRATIONS.slice(0, last)) db.exec(m);
+    db.pragma('foreign_keys = OFF');
+    const job = (id: string, status: string) => {
+      const cols = db.pragma('table_info(jobs)') as {
+        name: string;
+        notnull: number;
+        dflt_value: unknown;
+      }[];
+      const need = cols.filter((c) => c.notnull && c.dflt_value === null && c.name !== 'id');
+      db.prepare(
+        `INSERT INTO jobs (id, status${need
+          .filter((c) => c.name !== 'status')
+          .map((c) => `, ${c.name}`)
+          .join('')}) VALUES (?, ?${need
+          .filter((c) => c.name !== 'status')
+          .map(() => ", '1'")
+          .join('')})`,
+      ).run(id, status);
+    };
+    const build = (id: string, kind: string, look: string | null, views: unknown[]) =>
+      db
+        .prepare(
+          `INSERT INTO asset_builds (id, kind, look, views, created_at, updated_at)
+           VALUES (?, ?, ?, ?, '', '')`,
+        )
+        .run(id, kind, look, JSON.stringify(views));
+    for (const id of ['a', 'b', 'c', 'd']) job(id, 'held');
+    build('place', 'scene', null, [
+      { name: 'From above', job_id: 'a', accepted: false },
+      { name: 'Door', job_id: 'b', accepted: false, ask: 'the door' },
+    ]);
+    build('kai', 'character', null, [
+      { name: 'Turnaround', job_id: 'c', accepted: false },
+      { name: 'Full sheet', job_id: 'd', accepted: false, output: 'sheet' },
+    ]);
+    build('picked', 'prop', '{"job_id":"x","prompt":""}', [
+      { name: 'Front', job_id: 'y', accepted: true },
+    ]);
+    db.exec(MIGRATIONS[last]!);
+    const rows = db.prepare('SELECT id, views, hold_views FROM asset_builds').all() as {
+      id: string;
+      views: string;
+      hold_views: number;
+    }[];
+    expect(
+      rows.map((r) => [r.id, JSON.parse(r.views).map((v: { name: string }) => v.name)]),
+    ).toEqual([
+      ['place', ['Door']],
+      ['kai', ['Turnaround']],
+      ['picked', ['Front']],
+    ]);
+    expect(rows.every((r) => r.hold_views === 0)).toBe(true);
+    expect(db.prepare('SELECT id FROM jobs ORDER BY id').pluck().all()).toEqual(['b', 'c']);
   });
 });
 

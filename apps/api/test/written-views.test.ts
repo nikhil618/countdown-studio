@@ -70,7 +70,11 @@ async function corridor(write: (ask: string) => Reply | Promise<Reply>) {
     max_concurrent: 4,
   });
   const { id } = (
-    await inject('POST', '/api/asset-builds', { kind: 'scene', name: 'Lab Corridor' })
+    await inject('POST', '/api/asset-builds', {
+      hold_views: true,
+      kind: 'scene',
+      name: 'Lab Corridor',
+    })
   ).json() as { id: string };
   await inject('POST', `/api/asset-builds/${id}/messages`, { text: 'Make it' });
   await settleAll();
