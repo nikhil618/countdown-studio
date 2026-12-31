@@ -33,6 +33,8 @@ export function TakesScreen() {
     queryFn: () => api.project(shot.data!.project_id),
     enabled: !!shot.data,
   });
+  /** The button that opened this shot, so the keyboard stays on it. */
+  const [stepped, setStepped] = useState<Step>();
   const error = shot.error ?? (project.data ? null : project.error);
   if (error)
     return (
@@ -47,9 +49,14 @@ export function TakesScreen() {
       shot={shot.data}
       shots={project.data.shots}
       frame={project.data.project.frame_shape}
+      stepped={stepped}
+      onStep={setStepped}
     />
   );
 }
+
+/** To the shot before (-1) or the shot after (1). */
+type Step = -1 | 1;
 
 /** The shots a shot's next take is rendered onto. */
 function joinedWith(shots: Shot[], shot: Shot): Shot[] {
@@ -62,9 +69,6 @@ function joinedWith(shots: Shot[], shot: Shot): Shot[] {
 
 const upscaling = (u: TakeUpscale) => ACTIVE_JOB_STATUSES.includes(u.status);
 
-/** To the take before (-1) or the take after (1). */
-type Step = -1 | 1;
-
 function clipOf(j: Job) {
   return j.outputs.find((o) => o.mime.startsWith('video/')) ?? j.outputs[0];
 }
@@ -73,10 +77,14 @@ function Takes({
   shot,
   shots,
   frame,
+  stepped,
+  onStep,
 }: {
   shot: Shot;
   shots: Shot[];
   frame: keyof typeof SIZE_PRESETS;
+  stepped?: Step;
+  onStep: (by?: Step) => void;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -101,25 +109,11 @@ function Takes({
     .map((id) => list.find((t) => t.id === id))
     .filter((t): t is Job => !!t);
   const n = (j: Job) => list.length - list.findIndex((t) => t.id === j.id);
-  /** The pane that was just switched, so the keyboard stays on the button that was pressed. */
-  const [stepped, setStepped] = useState<{ id: string; by: Step }>();
-  const toggle = (id: string) => {
-    setStepped(undefined);
+  const toggle = (id: string) =>
     setPicked((p) => {
       const cur = chosen.length ? p : shown.map((t) => t.id);
       return cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2);
     });
-  };
-  /** The nearest older (-1) or newer (1) take that isn't already showing in the other pane. */
-  const beside = (t: Job, by: Step) => {
-    let i = list.indexOf(t) - by; // The list is newest first.
-    while (list[i] && shown.includes(list[i]!)) i -= by;
-    return list[i];
-  };
-  const step = (from: Job, to: Job, by: Step) => {
-    setStepped({ id: to.id, by });
-    setPicked(shown.map((t) => (t.id === from.id ? to.id : t.id)));
-  };
   const refresh = () => {
     const read = qc.invalidateQueries({ queryKey: ['shot', shot.id] });
     void qc.invalidateQueries({ queryKey: ['project', shot.project_id] });
@@ -127,6 +121,15 @@ function Takes({
     void qc.invalidateQueries({ queryKey: ['preflight', shot.id] });
     void qc.invalidateQueries({ queryKey: ['film', shot.project_id] });
     return read;
+  };
+
+  const at = shots.findIndex((s) => s.id === shot.id);
+  const before = shots[at - 1];
+  const after = shots[at + 1];
+  const open = (id: string, by?: Step) => {
+    onStep(by);
+    setShot(shot.project_id, id);
+    void navigate({ to: '/direct/$shotId/takes', params: { shotId: id } });
   };
 
   return (
@@ -140,10 +143,7 @@ function Takes({
           <select
             id="which"
             value={shot.id}
-            onChange={(e) => {
-              setShot(shot.project_id, e.target.value);
-              void navigate({ to: '/direct/$shotId/takes', params: { shotId: e.target.value } });
-            }}
+            onChange={(e) => open(e.target.value)}
             className="min-h-11 rounded-lg border border-line bg-[#232532] px-2.5 text-sm text-ink"
           >
             {shots.map((s) => (
@@ -153,9 +153,32 @@ function Takes({
             ))}
           </select>
         </div>
-        <Link to="/direct" className={btnLink}>
-          Back to Direct
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={btnQuiet}
+            disabled={!before}
+            title={before && `${before.code}, ${before.title}`}
+            // At either end the pressed button turns off, so the other one takes the focus.
+            autoFocus={!!before && (stepped === -1 || (stepped === 1 && !after))}
+            onClick={() => before && open(before.id, -1)}
+          >
+            <span aria-hidden="true">←</span> Previous shot
+          </button>
+          <button
+            type="button"
+            className={btnQuiet}
+            disabled={!after}
+            title={after && `${after.code}, ${after.title}`}
+            autoFocus={!!after && (stepped === 1 || (stepped === -1 && !before))}
+            onClick={() => after && open(after.id, 1)}
+          >
+            Next shot <span aria-hidden="true">→</span>
+          </button>
+          <Link to="/direct" className={btnLink}>
+            Back to Direct
+          </Link>
+        </div>
       </div>
 
       {list.length === 0 ? (
@@ -176,13 +199,6 @@ function Takes({
                 frame={frame}
                 partOf={t.part ? list.find((x) => x.id === t.part!.job_id) : undefined}
                 number={n}
-                steps={
-                  list.length > shown.length
-                    ? { previous: beside(t, -1), next: beside(t, 1) }
-                    : undefined
-                }
-                focus={stepped?.id === t.id ? stepped.by : undefined}
-                onStep={(to, by) => step(t, to, by)}
                 busy={shot.status === 'queued' || shot.status === 'running'}
                 onCut={refresh}
                 onDelete={() => setDeleting([t])}
@@ -267,9 +283,6 @@ function TakePane({
   frame,
   partOf,
   number,
-  steps,
-  focus,
-  onStep,
   busy,
   onCut,
   onDelete,
@@ -281,11 +294,6 @@ function TakePane({
   /** The take it keeps, when only part of it was made again. */
   partOf?: Job;
   number: (j: Job) => number;
-  /** The takes this pane can switch to; missing when every take is already showing. */
-  steps?: { previous?: Job; next?: Job };
-  /** The step that brought this take here, whose button keeps the focus. */
-  focus?: Step;
-  onStep: (to: Job, by: Step) => void;
   busy: boolean;
   onCut: () => void;
   onDelete: () => void;
@@ -321,27 +329,6 @@ function TakePane({
   ].filter(Boolean);
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {steps && (
-        <div className="flex justify-between gap-2">
-          <StepButton
-            to={steps.previous}
-            number={number}
-            // At either end the pressed button turns off, so the other one takes the focus.
-            autoFocus={focus === -1 || (focus === 1 && !steps.next)}
-            onClick={(to) => onStep(to, -1)}
-          >
-            <span aria-hidden="true">←</span> Previous take
-          </StepButton>
-          <StepButton
-            to={steps.next}
-            number={number}
-            autoFocus={focus === 1 || (focus === -1 && !steps.previous)}
-            onClick={(to) => onStep(to, 1)}
-          >
-            Next take <span aria-hidden="true">→</span>
-          </StepButton>
-        </div>
-      )}
       <div className="relative aspect-video overflow-hidden rounded-lg bg-[#262837]">
         {clip && (
           <video
@@ -446,33 +433,6 @@ function TakePane({
         />
       </label>
     </div>
-  );
-}
-
-function StepButton({
-  to,
-  number,
-  autoFocus,
-  onClick,
-  children,
-}: {
-  to?: Job;
-  number: (j: Job) => number;
-  autoFocus: boolean;
-  onClick: (to: Job) => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className={btnQuiet}
-      disabled={!to}
-      autoFocus={autoFocus && !!to}
-      title={to && `Show take ${number(to)}`}
-      onClick={() => to && onClick(to)}
-    >
-      {children}
-    </button>
   );
 }
 
