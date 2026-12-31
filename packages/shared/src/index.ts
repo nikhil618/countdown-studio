@@ -17,4 +17,5 @@ export * from './cards.js';
 export * from './clothes.js';
 export * from './clips.js';
 export * from './cast.js';
+export * from './voices.js';
 export * from './import.js';

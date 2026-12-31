@@ -81,6 +81,7 @@ function mount(codes: string[], takes: { id: string }[] = []) {
         },
         '/api/shots/shot_1/write-prompt': {
           prompt_sections: { refmap: 'Create a 6-second 16:9 video.', action: 'Fresh words.' },
+          revision: shot.revision,
           chars: 40,
           rewritten: false,
           problems: [],

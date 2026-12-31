@@ -43,3 +43,27 @@ export function missingCast(
 /** "June", "June and Kai", "June, Kai and Bo". */
 export const nameList = (names: readonly string[]) =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+/**
+ * A description with each of these people's names as a tag: <Subject 1> is the first of them.
+ * A first name counts when nobody else shares it. `things` are the names of places and props, so
+ * "June's Workshop" isn't June.
+ */
+export function tagPeople(text: string, people: readonly string[], things: readonly string[] = []) {
+  let out = text;
+  for (const t of things) if (words(t).length > 1) out = out.replace(whole(t, 'giu'), ' ');
+  const tag = (i: number) => `<Subject ${i + 1}>`;
+  const longest = people
+    .map((name, i) => ({ name, i }))
+    .sort((a, b) => b.name.length - a.name.length);
+  for (const { name, i } of longest) if (name) out = out.replace(whole(name, 'giu'), tag(i));
+  people.forEach((name, i) => {
+    const others = people
+      .filter((_, n) => n !== i)
+      .flatMap((n) => words(n).map((w) => w.toLowerCase()));
+    for (const w of words(name))
+      if (w.length > 2 && w.toLowerCase() !== 'subject' && !others.includes(w.toLowerCase()))
+        out = out.replace(whole(w, 'gu'), tag(i));
+  });
+  return out;
+}

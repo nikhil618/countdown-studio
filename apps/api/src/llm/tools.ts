@@ -33,6 +33,7 @@ import { systemPrompt } from '../store/prompts.js';
 import { projectPlaces } from '../store/places.js';
 import { joinedSides, setJoin, unpromptedJoins } from '../store/joins.js';
 import { castWithoutPicture } from '../store/cast.js';
+import { addVoices, lackingVoice } from '../store/voices.js';
 import { checkShotPrompt, guideShot } from '../store/promptguide.js';
 import { askText, clothesBrief, clothesToSettle, lookFor } from '../store/looks.js';
 import { sceneCard } from '../store/cards.js';
@@ -145,6 +146,9 @@ const refNames = (s: Shot) => ({
 
 /** Reminds the Director of the voices its characters have, when a shot speaks without them. */
 function voiceAdvice(env: ToolEnv, s: Shot, text = s.description): string {
+  const heard = lackingVoice(env.db, s).map((a) => a.name);
+  if (heard.length)
+    return ` ${nameList(heard)} ${heard.length === 1 ? 'is' : 'are'} heard in ${s.code}, so it needs the voice of ${nameList(heard)}. write_prompt adds it.`;
   if (!voiceWarning({ voices: [] }, text)) return '';
   const all = projectAssetList(env.db, env.projectId);
   const on = (id: string) => s.refs.some((r) => r.asset_id === id);
@@ -512,7 +516,7 @@ function addPictures(env: ToolEnv, s: Shot, pictures: string[], voices: string[]
 // ---------- Tools ----------
 
 const SPEAKERS =
-  'The voice of each character who speaks in the shot, if they have one. None for a silent shot';
+  'The voice of each character who is heard in the shot, if they have one: a line, a thought, or a sound like a scream, grunt, gasp or laugh. None when nobody is heard';
 
 const STYLE_ABOUT =
   'take: one unbroken camera take. cuts: one clip with a few timed cuts inside. action: one clip with quick cuts, rendered with the action workflow. Left out, the project decides';
@@ -828,7 +832,7 @@ export const TOOLS = [
         ),
     }),
     run: async (env, i) => {
-      const s = changeable(env, i.shot);
+      let s = changeable(env, i.shot);
       if (!s.staging) throw needsPlan(s);
       if (!i.keep_place) refuseWrongPlace(s, 'write the prompt');
       const unseen = nameList(castWithoutPicture(env.db, s));
@@ -836,6 +840,10 @@ export const TOOLS = [
         throw new ToolError(
           `The shot card of ${s.code} has ${unseen} in the frame, but no picture of ${unseen} is on the shot, so H3 would make up a stranger. Suggest refs that include ${unseen} with set_refs, and write the prompt after the filmmaker accepts.`,
         );
+      // Whoever is heard brings their own voice, or H3 makes one up.
+      const voiced = addVoices(env.db, s);
+      s = voiced.shot;
+      if (voiced.added.length) env.onShotsChanged();
       const written = await writePromptSections(env, s, i.notes);
       const sections = written.sections;
       const chars = joinPromptSections(sections).length;
@@ -845,6 +853,9 @@ export const TOOLS = [
       const warn =
         (chars > 7000 ? ` It is ${chars} characters, over H3's 7,000.` : '') +
         noRefs +
+        (voiced.added.length
+          ? ` Added the voice of ${nameList(voiced.added)} to the shot, because they are heard in it.`
+          : '') +
         guideNote(written);
       const has = !!joinPromptSections(s.prompt_sections);
       // Writing takes a while; don't suggest words for refs or a description that moved on.

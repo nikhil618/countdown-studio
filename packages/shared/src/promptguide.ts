@@ -11,7 +11,9 @@
  */
 
 import { bodyOf, clothesOff } from './clothes.js';
+import { nameList } from './cast.js';
 import { VIEW_SECONDS, clipViews, type ShotStyle } from './clips.js';
+import { heardIn } from './voices.js';
 
 /** The sections of a shot prompt, in the order they are sent. The header is H3's field name. */
 export const H3_SECTIONS = [
@@ -135,6 +137,8 @@ export type GuideRef = {
   exact_words: string;
   /** Its picture is a full sheet: the same character from every side, and the face. */
   sheet?: boolean;
+  /** A character's own voice in the library, by its name in `voices`. */
+  voice?: string;
 };
 
 export type GuideShot = {
@@ -469,6 +473,7 @@ export const REWRITE_CODES = new Set([
   'CUT_PACE',
   'PROMPT_TOO_LONG',
   'CLOTHES_MISMATCH',
+  'VOICE_NOT_USED',
 ]);
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -805,7 +810,8 @@ export function checkPrompt(
 
   // H3's layout tags every spoken line, so quotes there are on-screen text.
   const speaks = !r2v || /<d>/i.test(full);
-  const voice = speaks ? voiceWarning(shot, full) : undefined;
+  const missing = soundChecks(sections, shot, r2v, warnings);
+  const voice = speaks && !missing ? voiceWarning(shot, full) : undefined;
   if (voice) warnings.push(voice);
 
   // Length rules.
@@ -828,6 +834,49 @@ export function checkPrompt(
     });
 
   return { problems, warnings };
+}
+
+/** A character is heard while their own voice stays in the library. */
+export const lackedVoice = (names: string[]): GuideIssue => ({
+  code: 'SOUND_WITHOUT_VOICE',
+  message: `${nameList(names)} ${names.length === 1 ? 'is' : 'are'} heard in this shot, but the voice linked in the library isn't on it, so H3 makes one up. A scream, a laugh or a thought needs it as much as a spoken line. Add the voice of ${nameList(names)} to the shot, then write the prompt again.`,
+});
+
+/**
+ * Everyone who is heard, in a line or any other sound, has their voice on the shot, and the prompt
+ * says to use it. Returns whether a voice is missing.
+ */
+function soundChecks(
+  sections: Record<string, string>,
+  shot: GuideShot,
+  r2v: boolean,
+  warnings: GuideIssue[],
+): boolean {
+  const text = r2v
+    ? [sections.description, sections.soundscape].filter(Boolean).join('\n')
+    : Object.entries(sections)
+        .filter(([k]) => !['refmap', 'identity', 'characters', 'props'].includes(k))
+        .map(([, v]) => v)
+        .join('\n');
+  const heard = heardIn(
+    text,
+    shot.pictures.map((p) => ({ person: p.kind === 'character', voiced: !!p.voice, seen: true })),
+  );
+  const missing: string[] = [];
+  for (const [i, words] of heard) {
+    const { name, voice } = shot.pictures[i]!;
+    const at = shot.voices.findIndex((v) => v.name === voice);
+    if (at < 0) missing.push(name);
+    else if (r2v && !new RegExp(`<Audio\\s+${at + 1}>`, 'i').test(text))
+      warnings.push({
+        code: 'VOICE_NOT_USED',
+        section: 'description',
+        excerpt: words,
+        message: `<Subject ${i + 1}> is heard (${words}), but the description never says it is in the voice of ${name}. Write it where the sound happens, like "<Subject ${i + 1}> screams in the voice referenced from <Audio ${at + 1}>".`,
+      });
+  }
+  if (missing.length) warnings.push(lackedVoice(missing));
+  return missing.length > 0;
 }
 
 /** Garments the prompt puts on someone that their library look doesn't have. */

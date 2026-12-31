@@ -463,6 +463,8 @@ export const api = {
       `/api/shots/${id}/write-prompt`,
       z.object({
         prompt_sections: z.record(z.string(), z.string()),
+        /** The shot's revision it was written for: adding a voice moves it on. */
+        revision: z.number(),
         chars: z.number(),
         rewritten: z.boolean().optional(),
         problems: z.array(PreflightProblem).default([]),

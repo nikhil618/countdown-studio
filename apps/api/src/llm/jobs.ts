@@ -8,6 +8,7 @@ import { systemPrompt } from '../store/prompts.js';
 import { getShot } from '../store/shots.js';
 import { callModel, describeLlmError, textOf } from './call.js';
 import { getLlmSettings, type ClientFactory } from './settings.js';
+import { addVoices } from '../store/voices.js';
 import { ToolError, writePromptSections } from './tools.js';
 
 export type Deps = {
@@ -102,10 +103,13 @@ export const assistShot = (deps: Deps, shotId: string, request: string) =>
     });
   });
 
-/** Writes a shot's H3 prompt. Not saved; the screen saves what the filmmaker keeps. */
+/**
+ * Writes a shot's H3 prompt. Not saved; the screen saves what the filmmaker keeps. Only the voices
+ * of the people who are heard go on the shot right away, so the prompt can use them.
+ */
 export const writeShotPrompt = (deps: Deps, shotId: string, notes: string) =>
   guard(async () => {
-    const s = getShot(deps.db, shotId);
+    const { shot: s } = addVoices(deps.db, getShot(deps.db, shotId));
     const written = await writePromptSections(
       {
         db: deps.db,
@@ -122,6 +126,7 @@ export const writeShotPrompt = (deps: Deps, shotId: string, notes: string) =>
     );
     return {
       prompt_sections: written.sections,
+      revision: s.revision,
       chars: joinPromptSections(written.sections).length,
       rewritten: written.rewritten,
       problems: written.check.problems,
