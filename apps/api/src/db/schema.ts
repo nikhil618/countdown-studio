@@ -432,6 +432,8 @@ export const jobs = sqliteTable('jobs', {
       /** Everything the shot loads, in order, until all of it is in the library. */
       needs: HoldNeed[];
       input: Pick<SubmitShotBody, 'size' | 'workflow_id' | 'fast' | 'draft'>;
+      /** Also waits for what the project's other held shots need. */
+      together?: true;
       /** A person did this, so only a person ends it. */
       manual?: true;
       reason: string;

@@ -118,11 +118,30 @@ function load(db: Db, shotId: string, found: Found[]) {
   });
 }
 
+const listed = (names: string[]) => {
+  const rest = names.length - 4;
+  return nameList(rest > 1 ? [...names.slice(0, 4), `${rest} more`] : names);
+};
+
+/** What the project's shots on hold still miss in the library, each thing once. */
+function missingFor(db: Db, projectId: string, find: ReturnType<typeof finder>) {
+  const needs = heldShots(db)
+    .filter((r) => r.projectId === projectId)
+    .flatMap((r) => r.inputs.hold!.needs);
+  return [...new Set(needs.filter((n) => !find(projectId, n)).map(label))];
+}
+
 /**
  * Moves a held shot on as far as it can: its pictures onto the shot, then into the queue. `force`
  * is a person asking, so it says why not and overrules their own hold.
  */
-function advance(db: Db, r: JobRow, find: ReturnType<typeof finder>, force = false): Job | null {
+function advance(
+  db: Db,
+  r: JobRow,
+  find: ReturnType<typeof finder>,
+  force = false,
+  others = () => missingFor(db, r.projectId!, find),
+): Job | null {
   let hold = r.inputs.hold!;
   const waits = (reason: string) => {
     setHold(db, r.id, { ...hold, reason });
@@ -138,9 +157,7 @@ function advance(db: Db, r: JobRow, find: ReturnType<typeof finder>, force = fal
     const found = hold.needs.map((n) => find(r.projectId!, n));
     const missing = hold.needs.filter((_, i) => !found[i]).map(label);
     if (missing.length) {
-      const rest = missing.length - 4;
-      const names = rest > 1 ? [...missing.slice(0, 4), `${rest} more`] : missing;
-      return waits(`Waiting for ${nameList(names)} in the Library.`);
+      return waits(`Waiting for ${listed(missing)} in the Library.`);
     }
     try {
       db.transaction((tx) => load(tx as unknown as Db, r.shotId!, found as Found[]));
@@ -149,6 +166,13 @@ function advance(db: Db, r: JobRow, find: ReturnType<typeof finder>, force = fal
     }
     hold = { ...hold, needs: [] };
     setHold(db, r.id, hold);
+  }
+  if (hold.together && !force) {
+    const missing = others();
+    if (missing.length)
+      return waits(
+        `Ready. It starts once the other shots on hold have ${listed(missing)} in the Library.`,
+      );
   }
   const input = { ...hold.input, seed: r.seed };
   const pf = preflight(db, r.shotId, input);
@@ -172,7 +196,7 @@ const heldShots = (db: Db) =>
 
 /** Queues a shot's next render on hold. Doing it again changes what it waits for. */
 export function holdShot(db: Db, shotId: string, input: HoldShotBody): Job {
-  const { needs, ...rest } = HoldSchema.parse(input);
+  const { needs, together, ...rest } = HoldSchema.parse(input);
   const shot = getShot(db, shotId);
   const workflowId = rest.workflow_id ?? shotWorkflowId(db, shot);
   if (!workflowId)
@@ -202,7 +226,10 @@ export function holdShot(db: Db, shotId: string, input: HoldShotBody): Job {
   const size = rest.size ?? SIZE_PRESETS[shape][usualSize(shape, !!rest.draft)]!;
   const { seed, ...how } = rest;
   const old = heldShots(db).find((r) => r.shotId === shotId);
-  const hold: Hold = { needs, input: how, reason: '' };
+  const hold: Hold = {
+    ...{ needs, input: how, reason: '' },
+    ...(together && { together: true }),
+  };
   const id = old?.id ?? newId('job');
   const set = {
     workflowId,
@@ -226,7 +253,13 @@ export function holdShot(db: Db, shotId: string, input: HoldShotBody): Job {
         ...set,
       })
       .run();
-  return advance(db, jobRow(db, id), finder(db)) ?? getJob(db, id);
+  const find = finder(db);
+  if (together && needs.every((n) => find(shot.project_id, n))) {
+    // The shots it waits with may still be on their way here, so the next round looks at it.
+    setHold(db, id, { ...hold, reason: 'Waiting for the other shots on hold.' });
+    return getJob(db, id);
+  }
+  return advance(db, jobRow(db, id), find) ?? getJob(db, id);
 }
 
 /** Keeps a waiting render from going to a pod until someone lets it go. */
@@ -291,6 +324,8 @@ export class HoldKeeper {
   constructor(
     private db: Db,
     private perRound = 3,
+    /** How long shots that go together wait for the next one to be queued beside them. */
+    private settleMs = 30_000,
   ) {}
 
   round() {
@@ -307,19 +342,31 @@ export class HoldKeeper {
     const find = finder(this.db);
     const at = (r: JobRow) => this.checked.get(r.id) ?? 0;
     const ready: JobRow[] = [];
+    const arriving = new Set(
+      list
+        .filter((r) => r.inputs.hold!.together)
+        .filter((r) => Date.now() - Date.parse(r.createdAt) < this.settleMs)
+        .map((r) => r.projectId),
+    );
     for (const r of list) {
       if (r.shotId && r.inputs.hold!.needs.some((n) => !find(r.projectId!, n)))
         advance(this.db, r, find);
-      else ready.push(r);
+      else if (!r.inputs.hold!.together || !arriving.has(r.projectId)) ready.push(r);
     }
     ready.sort(
       (a, b) =>
         at(a) - at(b) || (place.get(a.shotId ?? '') ?? 0) - (place.get(b.shotId ?? '') ?? 0),
     );
     this.turn++;
+    // Saving a picture is what changes this, so once a round is enough.
+    const missing = new Map<string, string[]>();
+    const others = (id: string) => () => {
+      if (!missing.has(id)) missing.set(id, missingFor(this.db, id, find));
+      return missing.get(id)!;
+    };
     for (const r of ready.slice(0, this.perRound)) {
       this.checked.set(r.id, this.turn);
-      advance(this.db, r, find);
+      advance(this.db, r, find, false, others(r.projectId!));
     }
   }
 }
