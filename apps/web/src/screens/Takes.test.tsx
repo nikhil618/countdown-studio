@@ -280,3 +280,9 @@ it('renders a draft, and upscales the picked take', async () => {
     size: { width: 960, height: 544 },
   });
 });
+
+it('queues a shot that can’t render yet on hold', async () => {
+  const sent = mount(['NO_PICTURE']);
+  fireEvent.click(await screen.findByRole('button', { name: 'Queue it on hold' }));
+  await vi.waitFor(() => expect(sent.map((s) => s.call)).toEqual(['POST /api/shots/shot_1/hold']));
+});

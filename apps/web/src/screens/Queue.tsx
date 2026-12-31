@@ -73,7 +73,10 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
     mutationFn: (id: string) => api.moveJob(id, null),
     onSuccess: refresh,
   });
-  const busy = cancel.isPending || again.isPending || move.isPending;
+  const hold = useMutation({ mutationFn: api.holdJob, onSuccess: refresh });
+  // One that still can't go says why in its row.
+  const release = useMutation({ mutationFn: api.releaseJob, onSettled: refresh });
+  const busy = [cancel, again, move, hold, release].some((m) => m.isPending);
 
   const go = (s: { group?: JobGroup; type?: JobType | null }) => {
     setLimit(PAGE);
@@ -91,8 +94,8 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
   const podList = pods.data ?? [];
   const up = podList.filter(podIsUp);
   const rows = list.data ?? [];
-  // The next to go first while waiting; newest first everywhere else.
-  const shown = group === 'waiting' ? [...rows].reverse() : rows;
+  // The next to go first while waiting or on hold; newest first everywhere else.
+  const shown = group === 'waiting' || group === 'held' ? [...rows].reverse() : rows;
   const c = counts.data;
 
   return (
@@ -138,7 +141,9 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
         </div>
       </div>
 
-      <ErrorText error={list.error ?? cancel.error ?? again.error ?? move.error} />
+      <ErrorText
+        error={list.error ?? [cancel, again, move, hold, release].find((m) => m.error)?.error}
+      />
 
       {list.isPending && <Spinner label="Loading the queue" />}
       {list.isSuccess && shown.length === 0 && (
@@ -172,6 +177,8 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
                 cancel={(id) => cancel.mutate(id)}
                 again={(id) => again.mutate(id)}
                 move={(id) => move.mutate(id)}
+                hold={(id) => hold.mutate(id)}
+                release={(id) => release.mutate(id)}
               />
               <button
                 type="button"
@@ -206,7 +213,7 @@ export function QueueView({ group, type }: { group: JobGroup; type?: JobType }) 
 }
 
 const EMPTY: Record<JobGroup, string> = {
-  held: 'Nothing is on hold. Views wait here while a build’s looks are made, until you approve one.',
+  held: 'Nothing is on hold. Views wait here until you approve a look, and shots until their pictures are in the Library and they pass the checks.',
   waiting: 'Nothing is waiting for a pod.',
   sending: 'Nothing is on a pod right now.',
   done: 'Nothing has come back yet.',
@@ -236,6 +243,10 @@ function Thumb({ j }: { j: Job }) {
   );
 }
 
+/** Jobs that go on hold by themselves or by hand. An asset's views are held by their build. */
+const onShot = (j: Job) => j.kind === 'shot_video' || j.kind === 'music';
+const byHand = (j: Job) => !!j.held_by_hand;
+
 const STEP: Record<string, string> = {
   uploading: 'Sending its files to',
   running: 'Rendering on',
@@ -249,7 +260,13 @@ function Status({ j, now }: { j: Job; now: number }) {
       return (
         <p className={`${line} text-muted`}>
           {j.waiting_reason ?? 'On hold until you approve a look.'}{' '}
-          <span className="text-faint">It goes to the Queue then, never before.</span>
+          {onShot(j) ? (
+            !byHand(j) && (
+              <span className="text-faint">It joins the queue by itself once it can render.</span>
+            )
+          ) : (
+            <span className="text-faint">It goes to the Queue then, never before.</span>
+          )}
         </p>
       );
     case 'queued':
@@ -306,12 +323,16 @@ function Actions({
   cancel,
   again,
   move,
+  hold,
+  release,
 }: {
   j: Job;
   busy: boolean;
   cancel: (id: string) => void;
   again: (id: string) => void;
   move: (id: string) => void;
+  hold: (id: string) => void;
+  release: (id: string) => void;
 }) {
   const open =
     j.shot_id && (j.status === 'succeeded' || j.status === 'failed') ? (
@@ -331,6 +352,17 @@ function Actions({
     case 'held':
       return (
         <>
+          {onShot(j) && (
+            <button
+              type="button"
+              className={btnQuiet}
+              disabled={busy}
+              onClick={() => release(j.id)}
+              aria-label={`${byHand(j) ? 'Release' : 'Check'} ${j.label}`}
+            >
+              {byHand(j) ? 'Release it' : 'Check it now'}
+            </button>
+          )}
           {open}
           <button
             type="button"
@@ -345,15 +377,28 @@ function Actions({
       );
     case 'queued':
       return (
-        <button
-          type="button"
-          className={btnLink}
-          disabled={busy}
-          onClick={() => cancel(j.id)}
-          aria-label={`Take ${j.label} out of the queue`}
-        >
-          Take it out
-        </button>
+        <>
+          {onShot(j) && (
+            <button
+              type="button"
+              className={btnLink}
+              disabled={busy}
+              onClick={() => hold(j.id)}
+              aria-label={`Put ${j.label} on hold`}
+            >
+              Put on hold
+            </button>
+          )}
+          <button
+            type="button"
+            className={btnLink}
+            disabled={busy}
+            onClick={() => cancel(j.id)}
+            aria-label={`Take ${j.label} out of the queue`}
+          >
+            Take it out
+          </button>
+        </>
       );
     case 'uploading':
     case 'running':

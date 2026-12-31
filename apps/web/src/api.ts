@@ -74,6 +74,7 @@ import {
   QueueCounts,
   type CreateWorkflowBody,
   type PatchPodBody,
+  type HoldShotBody,
   type SubmitShotBody,
   type TestWorkflowBody,
   type MakeMusicBody,
@@ -314,6 +315,11 @@ export const api = {
     call('GET', `/api/queue/counts${type ? `?type=${type}` : ''}`, QueueCounts),
   submitShot: (shotId: string, body: SubmitShotBody = {}) =>
     call('POST', `/api/shots/${shotId}/submit`, Job, body),
+  /** Queues the shot on hold until it can render. */
+  holdShot: (shotId: string, body: HoldShotBody = {}) =>
+    call('POST', `/api/shots/${shotId}/hold`, Job, body),
+  holdJob: (id: string) => call('POST', `/api/jobs/${id}/hold`, Job),
+  releaseJob: (id: string) => call('POST', `/api/jobs/${id}/release`, Job),
   submitRun: (shotId: string) => call('POST', `/api/shots/${shotId}/submit-run`, z.array(Job)),
   redoPart: (id: string, body: RedoPartBody) =>
     call('POST', `/api/jobs/${id}/redo-part`, Job, body),

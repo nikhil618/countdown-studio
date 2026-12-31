@@ -315,7 +315,8 @@ export const JobStatus = z.enum([
   'staged',
   /**
    * An asset build's next step, lined up before you approve the look it needs. Never goes to a
-   * pod; approving the look moves it to queued.
+   * pod; approving the look moves it to queued. Or a shot that can't render yet, or a job a
+   * person put on hold.
    */
   'held',
   'queued',
@@ -430,6 +431,8 @@ export const Job = z.object({
   /** Only this pod may take it (after a move). */
   pinned_pod_id: z.string().nullable(),
   batch_id: z.string().nullable(),
+  /** A person put it on hold, so it stays there until a person releases it. */
+  held_by_hand: z.boolean().optional(),
   /** What the job makes, for people: "S03, The bridge", "Character look: Mira". */
   label: z.string(),
   /** Shot, test, or the kind of asset a Build an asset picture is for. */
@@ -524,7 +527,7 @@ export const JOB_GROUP_STATUSES: Record<JobGroup, JobStatus[]> = {
 
 /** How many jobs each Queue filter holds. */
 export const QueueCounts = z.object({
-  /** Build steps on hold until you approve a look. */
+  /** Build steps, shots and music on hold. */
   held: z.number().int(),
   waiting: z.number().int(),
   sending: z.number().int(),
@@ -586,6 +589,24 @@ export const SubmitShotBody = z.object({
   draft: z.boolean().optional(),
 });
 export type SubmitShotBody = z.input<typeof SubmitShotBody>;
+
+/** A picture or voice a shot on hold waits for: this one, or the library's one with this name. */
+export const HoldNeed = z.object({
+  asset_id: z.string().optional(),
+  kind: z.enum(['character', 'scene', 'prop', 'voice']),
+  name: z.string().trim().min(1).max(200),
+  /** Another picture of it than the usual one, by name. */
+  picture: z.string().max(200).optional(),
+});
+export type HoldNeed = z.infer<typeof HoldNeed>;
+
+/**
+ * Queue a shot that can't render yet. `needs` lists everything the shot loads, in order. Once all
+ * of it is in the library it goes on the shot, in place of what the shot had. Left out, the shot
+ * keeps its pictures and only waits to pass the checks.
+ */
+export const HoldShotBody = SubmitShotBody.extend({ needs: z.array(HoldNeed).max(20).default([]) });
+export type HoldShotBody = z.input<typeof HoldShotBody>;
 
 export const TestWorkflowBody = z.object({
   prompt: z.string().trim().min(1).max(20_000),

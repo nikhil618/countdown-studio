@@ -119,7 +119,7 @@ export const otherPictures = (
 ): AssetPicture[] => version.views.filter((v) => v !== fullSheet(asset, version));
 
 /** The picture picked for a shot, while the asset still has it. */
-const pickedPicture = (
+export const pickedPicture = (
   asset: { kind: string },
   version: Pick<Version, 'cover' | 'sha256' | 'views'>,
   name: string,
