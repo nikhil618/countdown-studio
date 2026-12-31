@@ -564,4 +564,21 @@ export const MIGRATIONS: string[] = [
   DROP TABLE unasked;
   UPDATE asset_builds SET hold_views = 0 WHERE saved_asset_id IS NULL;
   `,
+  // Two options for a look instead of four. Third and fourth ones that no pod has started leave the
+  // builds that aren't saved yet.
+  `
+  CREATE TEMP TABLE spare AS
+    SELECT b.id AS build_id, r.key AS round, j.value AS job_id
+    FROM asset_builds b, json_each(b.rounds) r, json_each(r.value, '$.job_ids') j
+    WHERE b.saved_asset_id IS NULL AND j.key >= 2
+      AND j.value IN (SELECT id FROM jobs WHERE status = 'queued');
+  DELETE FROM jobs WHERE id IN (SELECT job_id FROM spare);
+  UPDATE asset_builds SET rounds = (
+    SELECT json_group_array(json_set(r.value, '$.job_ids', json((
+      SELECT json_group_array(j.value) FROM json_each(r.value, '$.job_ids') j
+      WHERE j.value NOT IN (SELECT job_id FROM spare)
+    )))) FROM json_each(asset_builds.rounds) r
+  ) WHERE id IN (SELECT build_id FROM spare);
+  DROP TABLE spare;
+  `,
 ];

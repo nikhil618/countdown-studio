@@ -153,18 +153,13 @@ describe('built-in picture workflows', () => {
     // No pod yet: the options wait, grouped by the models they need.
     await settleAll();
     b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
-    expect(b.rounds[0]!.options.map((o) => o.status)).toEqual([
-      'waiting',
-      'waiting',
-      'waiting',
-      'waiting',
-    ]);
+    expect(b.rounds[0]!.options.map((o) => o.status)).toEqual(['waiting', 'waiting']);
     const groups = (await inject('GET', '/api/queue/groups'))
       .json()
       .map((g: unknown) => QueueGroup.parse(g));
     expect(groups).toHaveLength(1);
     expect(groups[0]).toMatchObject({
-      queued: 4,
+      queued: 2,
       staged: 0,
       models: [
         'minimax_h3_image_pruned_int8_convrot.safetensors',
@@ -178,7 +173,7 @@ describe('built-in picture workflows', () => {
     await addPod(builtinClasses());
     await settleAll();
     b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
-    expect(b.rounds[0]!.options.map((o) => o.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
+    expect(b.rounds[0]!.options.map((o) => o.status)).toEqual(['ready', 'ready']);
     const lookGraph = pod!.prompts[0]!.graph;
     expect(lookGraph['4']!.inputs.string_a).toBe(
       'A 12-year-old boy in a yellow raincoat and red rubber boots, no hat',
@@ -192,7 +187,7 @@ describe('built-in picture workflows', () => {
       await inject('POST', `/api/asset-builds/${b.id}/views`, { name });
 
     // Accepting a look makes one job per view; each runs only its own pass of the sheet.
-    const pick = b.rounds[0]!.options[2]!.job_id;
+    const pick = b.rounds[0]!.options[1]!.job_id;
     b = AssetBuild.parse(
       (await inject('POST', `/api/asset-builds/${b.id}/look`, { job_id: pick })).json(),
     );

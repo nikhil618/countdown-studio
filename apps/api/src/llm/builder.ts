@@ -65,7 +65,7 @@ import { writeViews } from './viewwriter.js';
 type Row = typeof assetBuilds.$inferSelect;
 export type BuilderDeps = { db: Db; llm: ClientFactory; kick: () => void };
 
-const OPTIONS = 4;
+const OPTIONS = 2;
 const MAX_STEPS = 6;
 const busy = new Set<string>();
 /** Is the builder still answering in this build? */

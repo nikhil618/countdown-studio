@@ -108,7 +108,7 @@ describe('views on hold until a look is approved', () => {
     ]);
     expect(new Set(b.views.map((v) => v.job_id)).size).toBe(4);
     expect(b.views[0]!.waiting_for).toBe('Made once you approve a look.');
-    expect(await counts()).toMatchObject({ held: 4, waiting: 4 });
+    expect(await counts()).toMatchObject({ held: 4, waiting: 2 });
 
     // The Queue shows it on hold, with the build's name.
     const held = (await inject('GET', '/api/jobs?group=held'))
@@ -152,7 +152,7 @@ describe('views on hold until a look is approved', () => {
     // A pod comes up: only the looks go; held views never reach it.
     await addPod();
     await settleAll();
-    expect(pod!.prompts).toHaveLength(4);
+    expect(pod!.prompts).toHaveLength(2);
     b = await getBuild(id);
     expect(b.views.every((v) => v.status === 'held')).toBe(true);
 
@@ -178,7 +178,7 @@ describe('views on hold until a look is approved', () => {
     await settleAll();
     b = await getBuild(id);
     expect(b.views.map((v) => v.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready']);
-    const sent = pod!.prompts.slice(4).map((p) => JSON.stringify(p.graph));
+    const sent = pod!.prompts.slice(2).map((p) => JSON.stringify(p.graph));
     expect(sent).toHaveLength(5);
     expect(sent.some((g) => g.includes('Less smile') && g.includes('hood up'))).toBe(true);
     expect(sent.some((g) => g.includes('hood pushed back'))).toBe(true);
@@ -231,7 +231,7 @@ describe('views on hold until a look is approved', () => {
     b = AssetBuild.parse(
       (
         await inject('POST', `/api/asset-builds/${id}/look`, {
-          job_id: b.rounds[0]!.options[2]!.job_id,
+          job_id: b.rounds[0]!.options[1]!.job_id,
         })
       ).json(),
     );
@@ -562,6 +562,32 @@ describe('saving with fewer views', () => {
   });
 });
 
+/** A studio from just before the given upgrade, to run that one on. */
+function oldStudio(marker: string) {
+  const at = MIGRATIONS.findIndex((m) => m.includes(marker));
+  const db = new Database(':memory:');
+  for (const m of MIGRATIONS.slice(0, at)) db.exec(m);
+  db.pragma('foreign_keys = OFF');
+  const job = (id: string, status: string) => {
+    const cols = db.pragma('table_info(jobs)') as {
+      name: string;
+      notnull: number;
+      dflt_value: unknown;
+    }[];
+    const need = cols.filter((c) => c.notnull && c.dflt_value === null && c.name !== 'id');
+    db.prepare(
+      `INSERT INTO jobs (id, status${need
+        .filter((c) => c.name !== 'status')
+        .map((c) => `, ${c.name}`)
+        .join('')}) VALUES (?, ?${need
+        .filter((c) => c.name !== 'status')
+        .map(() => ", '1'")
+        .join('')})`,
+    ).run(id, status);
+  };
+  return { db, job, upgrade: () => db.exec(MIGRATIONS[at]!) };
+}
+
 describe('no views unless asked for', () => {
   it('saves an accepted look at once, and makes a usual view when asked', async () => {
     const fake = looksLlm('A brick alley at night');
@@ -614,27 +640,7 @@ describe('no views unless asked for', () => {
   });
 
   it('clears views older builds lined up without being asked', () => {
-    const db = new Database(':memory:');
-    const last = MIGRATIONS.length - 1;
-    for (const m of MIGRATIONS.slice(0, last)) db.exec(m);
-    db.pragma('foreign_keys = OFF');
-    const job = (id: string, status: string) => {
-      const cols = db.pragma('table_info(jobs)') as {
-        name: string;
-        notnull: number;
-        dflt_value: unknown;
-      }[];
-      const need = cols.filter((c) => c.notnull && c.dflt_value === null && c.name !== 'id');
-      db.prepare(
-        `INSERT INTO jobs (id, status${need
-          .filter((c) => c.name !== 'status')
-          .map((c) => `, ${c.name}`)
-          .join('')}) VALUES (?, ?${need
-          .filter((c) => c.name !== 'status')
-          .map(() => ", '1'")
-          .join('')})`,
-      ).run(id, status);
-    };
+    const { db, job, upgrade } = oldStudio('CREATE TEMP TABLE unasked');
     const build = (id: string, kind: string, look: string | null, views: unknown[]) =>
       db
         .prepare(
@@ -654,7 +660,7 @@ describe('no views unless asked for', () => {
     build('picked', 'prop', '{"job_id":"x","prompt":""}', [
       { name: 'Front', job_id: 'y', accepted: true },
     ]);
-    db.exec(MIGRATIONS[last]!);
+    upgrade();
     const rows = db.prepare('SELECT id, views, hold_views FROM asset_builds').all() as {
       id: string;
       views: string;
@@ -669,6 +675,37 @@ describe('no views unless asked for', () => {
     ]);
     expect(rows.every((r) => r.hold_views === 0)).toBe(true);
     expect(db.prepare('SELECT id FROM jobs ORDER BY id').pluck().all()).toEqual(['b', 'c']);
+  });
+
+  it('drops the third and fourth options no pod has started, and keeps the rest', () => {
+    const { db, job, upgrade } = oldStudio('CREATE TEMP TABLE spare');
+    const build = (id: string, ids: string[], saved: string | null = null) =>
+      db
+        .prepare(
+          `INSERT INTO asset_builds (id, kind, messages, log, rounds, views, saved_asset_id, created_at, updated_at)
+           VALUES (?, 'prop', '[]', '[]', ?, '[]', ?, '', '')`,
+        )
+        .run(id, JSON.stringify([{ note: 'n', prompt: 'p', job_ids: ids }]), saved);
+    for (const id of ['a1', 'a2', 'a3', 'a4', 'b4', 'c3']) job(id, 'queued');
+    for (const id of ['b1', 'b2', 'b3']) job(id, 'succeeded');
+    build('new', ['a1', 'a2', 'a3', 'a4']);
+    build('begun', ['b1', 'b2', 'b3', 'b4']);
+    build('saved', ['c1', 'c2', 'c3'], 'asset');
+    upgrade();
+    const rounds = db.prepare('SELECT rounds FROM asset_builds ORDER BY rowid').pluck().all();
+    expect(rounds.map((r) => JSON.parse(r as string))).toEqual([
+      [{ note: 'n', prompt: 'p', job_ids: ['a1', 'a2'] }],
+      [{ note: 'n', prompt: 'p', job_ids: ['b1', 'b2', 'b3'] }],
+      [{ note: 'n', prompt: 'p', job_ids: ['c1', 'c2', 'c3'] }],
+    ]);
+    expect(db.prepare('SELECT id FROM jobs ORDER BY id').pluck().all()).toEqual([
+      'a1',
+      'a2',
+      'b1',
+      'b2',
+      'b3',
+      'c3',
+    ]);
   });
 });
 

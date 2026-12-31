@@ -548,7 +548,7 @@ title card for its planned length, so you can judge the pace before everything i
 ### Build an asset
 
 **Library → Build an asset** (or **Build something new** from a shot's references) talks a
-character, place or prop through with the Director, makes four options at a time on your
+character, place or prop through with the Director, makes two options at a time on your
 pods with the default workflow for that purpose. Accept a look, check the exact words every prompt
 will use, and save it to the library. No other views are made unless you ask: **Add Full sheet**,
 **Add Reverse angle** and the like queue one in a press, before or after you accept a look. Turn on
@@ -580,7 +580,7 @@ upload with **Edit**, and Edit is where a picture's own words are changed. A red
 
 Characters come with two built-in workflows, set as defaults when the studio starts:
 
-- **Character look (MiniMax H3 Image)** makes the four options from the builder's prompt as
+- **Character look (MiniMax H3 Image)** makes the two options from the builder's prompt as
   clean full-body reference pictures.
 - **Character turnaround (MiniMax H3 Image)** (purpose **Character views**) turns the
   accepted look into a three-figure turnaround sheet (front, three-quarter, back), a Bust
@@ -734,7 +734,7 @@ each pod on the models it has loaded:
   without reading the files from disk again. Check warns below 48 GB.
 
 With H3 Image, options and views use the same models, so building assets swaps nothing. Building
-with the Qwen workflows swaps by nature: the four options use
+with the Qwen workflows swaps by nature: the two options use
 Qwen-Image 2512, the views use Edit 2511, and the next asset's options go back to 2512. **Render → Queue** marks each job that
 had to load other models first ("loaded its models first"). Those are the slow ones; the jobs
 after them on the same models should take well under a minute on a 5090. If the marked jobs

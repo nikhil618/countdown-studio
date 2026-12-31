@@ -122,7 +122,7 @@ describe('asset builder', () => {
 
     await settleAll();
     b = AssetBuild.parse((await inject('GET', `/api/asset-builds/${b.id}`)).json());
-    expect(b.rounds[0]!.options.map((o) => o.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
+    expect(b.rounds[0]!.options.map((o) => o.status)).toEqual(['ready', 'ready']);
 
     const early = await inject('POST', `/api/asset-builds/${b.id}/save`, {});
     expect(early.json().detail.code).toBe('BUILD_NOT_READY');
