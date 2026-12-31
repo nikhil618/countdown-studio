@@ -92,6 +92,28 @@ async function startCharacter(name = 'Kai', all = true) {
   return { pid, id: b.id };
 }
 
+describe('exact words from the chat', () => {
+  it('come with the first round, and a later round leaves them alone', async () => {
+    let n = 0;
+    const fake = fakeLlm((p) => {
+      if (JSON.stringify(p.messages.at(-1)!.content).includes('tool_result'))
+        return { content: [{ type: 'text', text: 'Pick one.' }] };
+      const input = { prompt: 'A boy', note: 'Round', words: `Kai, take ${++n}` };
+      return { content: [{ type: 'tool_use', id: `a${n}`, name: 'make_looks', input }] };
+    });
+    app = await makeApp({ BUILTIN_WORKFLOWS_DIR: BUILTINS }, { llm: () => fake.client });
+    const { id } = await startCharacter('Kai', false);
+    expect((await getBuild(id)).exact_words).toBe('Kai, take 1');
+    const tools = fake.requests[0]!.tools as { name: string }[];
+    const tool = tools.find((t) => t.name === 'make_looks');
+    expect(tool).toMatchObject({ input_schema: { required: ['prompt', 'note', 'words'] } });
+    await inject('POST', `/api/asset-builds/${id}/messages`, { text: 'Older' });
+    const b = await getBuild(id);
+    expect(b.rounds).toHaveLength(2);
+    expect(b.exact_words).toBe('Kai, take 1');
+  });
+});
+
 describe('views on hold until a look is approved', () => {
   it('lines up the usual views while looks render, and sends them with the approved look', async () => {
     const fake = looksLlm('A teenage boy in a grey hoodie, hood up');

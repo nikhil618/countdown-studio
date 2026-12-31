@@ -44,7 +44,7 @@ differences: one entry for each thing you can clearly see in the picture that th
       : 'shape, materials, colours, markings and wear'
 }. "picture" says in a few plain words what the picture shows. "words" says what the words have instead, or "not mentioned". Skip anything you are not sure of, and anything the picture can't show or is too small to see: that stays in the words and is not a difference. An empty list when they agree.
 
-suggestion: the words with only those differences put right. Keep every other phrase exactly as it is, in the same order and style, and about as short. With no differences, return the words unchanged. When there are no words yet, write them: one short, visual sentence that starts with the name.
+suggestion: the words with only those differences put right. Keep every other phrase exactly as it is, in the same order and style, and about as short. With no differences, return the words unchanged. When there are no words yet, write them: one visual sentence of 25 to 60 words that starts with the name, if there is one, specific enough to tell it apart from everything else in a film. You may get the request the picture was made from: take from it what the picture bears out, and go by the picture where they disagree.
 
 The words describe ${kind === 'scene' ? 'the place' : kind === 'prop' ? 'the object' : 'the person or creature'} only. Never mention the picture, a sheet, panels, views, the pose, the backdrop or the studio light: the video model would copy them into the shot. Say what is there, never what is missing.`;
 
@@ -62,7 +62,7 @@ export async function checkWords(
   const content = [
     {
       type: 'text',
-      text: `Name: ${b.name || '(not named yet)'}\nWords: ${b.words.trim() || '(none yet)'}`,
+      text: `Name: ${b.name || '(not named yet)'}\nWords: ${b.words.trim() || '(none yet)'}${!b.words.trim() && b.about?.trim() ? `\nThe picture was made from this request: ${b.about.trim()}` : ''}`,
     },
     attachmentBlock({
       sha256: picture.sha256,

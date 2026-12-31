@@ -221,6 +221,17 @@ describe('checking the words against the picture', () => {
     const sent = JSON.stringify(fake.requests[0]!.messages);
     expect(sent).toContain('Words: June, a red scarf in her hair');
     expect(sent).toContain('"type":"image"');
+    expect(sent).not.toContain('made from this request');
+    // With no words yet, what the picture was made from helps to write them.
+    await inject('POST', '/api/library/check-words', {
+      ...body,
+      words: '',
+      about: 'A nurse at a workbench',
+      sha256: a.latest.sha256,
+    });
+    expect(JSON.stringify(fake.requests[1]!.messages)).toContain(
+      'made from this request: A nurse at a workbench',
+    );
     // Nothing changes until someone saves it.
     expect((await inject('GET', `/api/library/character/${a.id}`)).json().exact_words).toBe('');
     const gone = await inject('POST', '/api/library/check-words', {

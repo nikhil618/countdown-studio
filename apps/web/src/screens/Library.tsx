@@ -596,6 +596,7 @@ function AssetPanel(props: {
           kind={a.kind}
           name={a.name}
           words={words ?? a.exact_words}
+          about={a.notes}
           sha256={
             wordsPicture([{ name: a.latest.cover, sha256: a.latest.sha256 }, ...a.latest.views])!
               .sha256

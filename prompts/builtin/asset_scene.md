@@ -7,7 +7,7 @@ Look of the film: {{project.direction}}
 Already in the project:
 {{library.assets}}
 
-Talk it through briefly if something important is unclear. When you have enough, call make_looks with a picture prompt for the scene image workflow, then propose the exact words.
+Talk it through briefly if something important is unclear. When you have enough, call make_looks with a picture prompt for the scene image workflow and the exact words.
 
 ## The look of the picture
 
@@ -40,4 +40,4 @@ With references in use:
 
 ## Exact words
 
-Then propose the exact prompt words that every shot using {{asset.name}} will repeat word for word: short, visual, and specific enough to tell it apart from everything else in the film. Use the place's materials, light and one or two landmarks, not render or quality words.
+These are the exact prompt words that every shot using {{asset.name}} will repeat word for word: short, visual, and specific enough to tell it apart from everything else in the film. Use the place's materials, light and one or two landmarks, not render or quality words. Words that are only in your reply are lost, so give them as `words` in make_looks, and don't ask whether to lock them in: the filmmaker can edit them. When a later round changes the look, call set_words.
