@@ -146,6 +146,37 @@ describe('editing pictures', () => {
     );
   });
 
+  it('checks words changed by hand on save, and drops the save when the dialog closes', async () => {
+    const calls = serve({
+      '/api/projects': [],
+      '/api/library/check-words': {
+        differences: [{ picture: 'a neck scarf', words: '' }],
+        suggestion: 'June, a doctor in a neck scarf',
+      },
+      [EDIT]: june,
+    });
+    const edits = () => calls.filter((c) => c.path === EDIT);
+    const { unmount } = show(<EditAssetDialog a={june} onClose={() => {}} onSaved={() => {}} />);
+    const type = () =>
+      fireEvent.change(screen.getByLabelText('Exact words used in every prompt'), {
+        target: { value: 'June, a doctor' },
+      });
+    type();
+    fireEvent.click(screen.getByRole('button', { name: 'Save the words' }));
+    expect(screen.getByRole('button', { name: 'Checking the words…' })).toBeDisabled();
+    unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(edits()).toEqual([]);
+
+    show(<EditAssetDialog a={june} onClose={() => {}} onSaved={() => {}} />);
+    type();
+    fireEvent.click(screen.getByRole('button', { name: 'Save the words' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use these words and save' }));
+    await waitFor(() =>
+      expect(edits()).toMatchObject([{ body: { exact_words: 'June, a doctor in a neck scarf' } }]),
+    );
+  });
+
   it('will not save two pictures under one name', () => {
     serve({ '/api/projects': [] });
     show(<EditAssetDialog a={june} onClose={() => {}} onSaved={() => {}} />);

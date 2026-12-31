@@ -53,4 +53,4 @@ With references in use:
 
 ## Exact words
 
-Then propose the exact prompt words that every shot using {{asset.name}} will repeat word for word: short, visual, and specific enough to tell it apart from everything else in the film. For a creature, lead with its body plan and most unusual features, never an animal name or an animal's size, and keep "original" or "fictional" out of them.
+These are the exact prompt words that every shot using {{asset.name}} will repeat word for word: short, visual, and specific enough to tell it apart from everything else in the film. For a creature, lead with its body plan and most unusual features, never an animal name or an animal's size, and keep "original" or "fictional" out of them. Words that are only in your reply are lost, so give them as `words` in make_looks, and don't ask whether to lock them in: the filmmaker can edit them. When a later round changes the look, call set_words.

@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -93,6 +94,7 @@ it('asks which picture is the cover when a view was corrected after the look', a
     ...build('build_june'),
     kind: 'character',
     name: 'June',
+    exact_words: 'June, a nurse',
     rounds: [{ note: '', prompt: '', description: '', options: [picture('a')] }],
     look: { ...picture('a'), prompt: '' },
     views: [
@@ -104,6 +106,8 @@ it('asks which picture is the cover when a view was corrected after the look', a
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/check-words'))
+        return Response.json({ differences: [], suggestion: 'June, a nurse' });
       if (url.endsWith('/save') || url.endsWith('/views')) saved.push(JSON.parse(`${init!.body}`));
       return url.split('?')[0] === '/api/asset-builds/build_june'
         ? Response.json(june)
@@ -231,4 +235,118 @@ it('saves an accepted look with views left out, and says which', async () => {
   expect(await screen.findByRole('button', { name: 'Save to the library' })).toBeEnabled();
   expect(screen.getByText('Not accepted, so left out: Bust.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Add Full sheet' })).toBeInTheDocument();
+});
+
+/** A build with an accepted look, a studio that answers the words check, and what was sent. */
+async function wordsBuild(words: string, answer: object | null) {
+  let now = {
+    ...build('build_shop'),
+    name: 'Shop Rooftop',
+    exact_words: words,
+    rounds: [{ note: '', prompt: 'A night rooftop', description: '', options: [picture('a')] }],
+    look: { ...picture('a'), prompt: 'A night rooftop' },
+    more_views: [],
+  };
+  const sent: { what: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = url.split('?')[0]!;
+      const body = init?.body ? JSON.parse(`${init.body}`) : {};
+      if (path.endsWith('/check-words')) {
+        sent.push({ what: 'check', body });
+        return answer
+          ? Response.json(answer)
+          : Response.json(
+              { detail: { code: 'LLM_FAILED', message: 'The model is down.' } },
+              { status: 502 },
+            );
+      }
+      if (path === '/api/asset-builds/build_shop/save') {
+        sent.push({ what: 'save', body });
+        return Response.json({ detail: 'Enough for the test' }, { status: 409 });
+      }
+      if (path !== '/api/asset-builds/build_shop')
+        return Response.json({ detail: 'Not found' }, { status: 404 });
+      if (init?.method === 'PATCH') {
+        sent.push({ what: 'patch', body });
+        now = { ...now, ...body };
+      }
+      return Response.json(now);
+    }),
+  );
+  const router = createRouter({
+    routeTree: makeRouter().routeTree,
+    history: createMemoryHistory({ initialEntries: ['/library/build?build=build_shop'] }),
+  });
+  render(
+    <StrictMode>
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+  const box = await screen.findByLabelText('Exact words used in every prompt');
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  return { sent, box, press, of: (what: string) => sent.filter((s) => s.what === what) };
+}
+
+it('fills in empty words from the accepted picture, and keeps them', async () => {
+  const w = await wordsBuild('', { differences: [], suggestion: 'Shop Rooftop, wet gravel' });
+  await waitFor(() => expect(w.box).toHaveValue('Shop Rooftop, wet gravel'));
+  expect(w.of('check')).toMatchObject([{ body: { words: '', about: 'A night rooftop' } }]);
+  expect(w.of('patch')).toMatchObject([{ body: { exact_words: 'Shop Rooftop, wet gravel' } }]);
+  w.press('Save to the library');
+  await waitFor(() => expect(w.of('save')).toHaveLength(1));
+  expect(w.of('check')).toHaveLength(1);
+});
+
+it('checks the words on save, and saves at once when they match', async () => {
+  const w = await wordsBuild('Dry gravel', { differences: [], suggestion: 'Dry gravel' });
+  expect(w.sent).toEqual([]);
+  w.press('Save to the library');
+  await waitFor(() => expect(w.sent.map((s) => s.what)).toEqual(['check', 'save']));
+});
+
+const wet = {
+  differences: [{ picture: 'wet gravel', words: 'dry gravel' }],
+  suggestion: 'Wet gravel',
+};
+
+it('asks before it saves when the words and the picture differ', async () => {
+  const w = await wordsBuild('Dry gravel', wet);
+  w.press('Save to the library');
+  await screen.findByRole('button', { name: 'Use these words and save' });
+  expect(w.of('save')).toEqual([]);
+  expect(w.box).toHaveValue('Dry gravel');
+  w.press('Use these words and save');
+  await waitFor(() => expect(w.of('save')).toHaveLength(1));
+  expect(w.of('patch')).toMatchObject([{ body: { exact_words: 'Wet gravel' } }]);
+});
+
+it('saves the person’s own words when they say so, and asks again only after a change', async () => {
+  const w = await wordsBuild('Dry gravel', wet);
+  w.press('Save to the library');
+  fireEvent.click(await screen.findByRole('button', { name: 'Save with mine' }));
+  await waitFor(() => expect(w.of('save')).toHaveLength(1));
+  expect(w.of('patch')).toEqual([]);
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save to the library' })).toBeEnabled(),
+  );
+  w.press('Save to the library');
+  await waitFor(() => expect(w.of('save')).toHaveLength(2));
+  expect(w.of('check')).toHaveLength(1);
+  fireEvent.change(w.box, { target: { value: 'Grey gravel' } });
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save to the library' })).toBeEnabled(),
+  );
+  w.press('Save to the library');
+  await waitFor(() => expect(w.of('check')).toHaveLength(2));
+});
+
+it('still saves when the check can’t run', async () => {
+  const w = await wordsBuild('Dry gravel', null);
+  w.press('Save to the library');
+  fireEvent.click(await screen.findByRole('button', { name: 'Save without checking' }));
+  await waitFor(() => expect(w.of('save')).toHaveLength(1));
 });

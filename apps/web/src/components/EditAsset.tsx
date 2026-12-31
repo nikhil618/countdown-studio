@@ -11,7 +11,7 @@ import {
 import { api } from '../api';
 import { Modal } from './ProjectDialogs';
 import { Pic } from './Pic';
-import { WordsCheck, wordsPicture } from './WordsCheck';
+import { WordsCheckPanel, useWordsCheck, wordsPicture } from './WordsCheck';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, field, input, label } from './ui';
 
 const IMAGES = 'image/png,image/jpeg,image/webp,image/gif';
@@ -95,7 +95,7 @@ export function EditAssetDialog({
     ...pictures.filter((p) => p.key !== cover),
   ];
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (exact_words: string) =>
       api.editAsset(a.kind, a.id, {
         base_version: a.current_version,
         pictures: ordered.map((p) => ({
@@ -103,7 +103,7 @@ export function EditAssetDialog({
           sha256: p.sha256,
           ...(p.words !== undefined && { words: p.words.trim() }),
         })),
-        exact_words: words,
+        exact_words,
         project_ids: chosen,
       }),
     onSuccess: () => {
@@ -127,6 +127,21 @@ export function EditAssetDialog({
   const next = Math.max(...a.versions.map((v) => v.version)) + 1;
   const sheet = pictures.find(isSheet);
   const read = wordsPicture(ordered)!;
+  const pictured = (['character', 'scene', 'prop'] as string[]).includes(a.kind);
+  const otherPicture = read.sha256 !== wordsPicture(was)!.sha256;
+  const check = useWordsCheck({
+    kind: a.kind as BuildKind,
+    name: a.name,
+    words,
+    sha256: pictured ? read.sha256 : undefined,
+    about: a.notes,
+    auto: otherPicture,
+    onUse: setWords,
+  });
+  const saveWith = (w: string) => {
+    setWords(w);
+    save.mutate(w);
+  };
   const change = (key: string, to: Partial<Picture>) =>
     setPictures((ps) => ps.map((p) => (p.key === key ? { ...p, ...to } : p)));
   const pick = (replaces?: string) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -246,16 +261,7 @@ export function EditAssetDialog({
           onChange={(e) => setWords(e.target.value)}
         />
       </label>
-      {(['character', 'scene', 'prop'] as string[]).includes(a.kind) && (
-        <WordsCheck
-          kind={a.kind as BuildKind}
-          name={a.name}
-          words={words}
-          sha256={read.sha256}
-          auto={read.sha256 !== wordsPicture(was)!.sha256 && !!words.trim()}
-          onUse={setWords}
-        />
-      )}
+      {pictured && <WordsCheckPanel c={check} />}
       {newPictures && ticks}
       {problem && <p className="m-0 text-sm text-warn">{problem}</p>}
       <ErrorText error={save.error} />
@@ -267,11 +273,24 @@ export function EditAssetDialog({
           type="button"
           className={btnPrimary}
           disabled={
-            !!problem || uploading.isPending || save.isPending || (!newPictures && !newWords)
+            !!problem ||
+            uploading.isPending ||
+            save.isPending ||
+            check.waiting ||
+            (!newPictures && !newWords)
           }
-          onClick={() => save.mutate()}
+          onClick={() =>
+            // Words and picture that both stay as they were need no check.
+            otherPicture || words !== a.exact_words || !words.trim()
+              ? check.beforeSave(saveWith)
+              : save.mutate(words)
+          }
         >
-          {newPictures ? `Save as version ${next}` : 'Save the words'}
+          {check.waiting
+            ? 'Checking the words…'
+            : newPictures
+              ? `Save as version ${next}`
+              : 'Save the words'}
         </button>
       </div>
     </Modal>

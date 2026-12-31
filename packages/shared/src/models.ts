@@ -149,10 +149,12 @@ export const CheckWordsBody = z.object({
   kind: z.enum(['character', 'scene', 'prop']),
   name: z.string().trim().max(200).default(''),
   words: z.string().max(10_000),
+  /** What the picture was made from; used only when there are no words yet. */
+  about: z.string().max(20_000).default(''),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   project_id: z.string().optional(),
 });
-export type CheckWordsBody = z.infer<typeof CheckWordsBody>;
+export type CheckWordsBody = z.input<typeof CheckWordsBody>;
 export const WordsCheck = z.object({
   /** What the picture shows that the words leave out or say differently. */
   differences: z.array(z.object({ picture: z.string(), words: z.string() })),

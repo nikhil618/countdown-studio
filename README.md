@@ -550,7 +550,11 @@ title card for its planned length, so you can judge the pace before everything i
 **Library → Build an asset** (or **Build something new** from a shot's references) talks a
 character, place or prop through with the Director, makes two options at a time on your
 pods with the default workflow for that purpose. Accept a look, check the exact words every prompt
-will use, and save it to the library. No other views are made unless you ask: **Add Full sheet**,
+will use, and save it to the library. The exact words are filled in with the first
+options; if they are still empty when you accept a look, the studio writes them from that picture.
+When you save, it compares the words with the picture you chose. If they match, it saves. If they
+differ, it shows what differs and suggests new words: press **Use these words and save** or **Save
+with mine**. **Edit** in the Library does the same when you change the picture or the words. No other views are made unless you ask: **Add Full sheet**,
 **Add Reverse angle** and the like queue one in a press, before or after you accept a look. Turn on
 **Also make the usual views** to line them all up. Saving keeps the views you accepted and leaves
 the rest out. Set a default **Character**, **Scene** and **Prop** workflow in Settings first.

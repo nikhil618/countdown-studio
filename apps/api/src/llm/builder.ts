@@ -1350,7 +1350,20 @@ const MakeLooks = z.object({
     .describe(
       'Only with reference pictures: what the new picture takes from each and what it changes, naming each by its <Picture N> tag',
     ),
+  words: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .describe(
+      'The exact words every shot prompt will repeat for this asset: short, visual, specific. Saved at once when it has none yet; to change words it has, call set_words.',
+    ),
 });
+/** `words` is asked for every time, but a round without it is still made. */
+const looksSchema = () => {
+  const s = toolSchema(MakeLooks) as ToolParam['input_schema'] & { required?: string[] };
+  return { ...s, required: [...(s.required ?? []), 'words'] };
+};
 const UseReference = z.object({
   name: z
     .string()
@@ -1383,7 +1396,7 @@ const TOOLS: ToolParam[] = [
   {
     name: 'make_looks',
     description: `Makes ${OPTIONS} picture options on the pods from one prompt. They show to the filmmaker together; they pick one or ask for changes.`,
-    input_schema: toolSchema(MakeLooks),
+    input_schema: looksSchema(),
   },
   {
     name: 'use_reference',
@@ -1479,7 +1492,10 @@ function runTool(
     const desc = i.description ? describeCharacter(i.description) : '';
     const n = makeLooks(deps, id, i.prompt, i.note, desc || undefined, i.references);
     const cur = row(db, id);
-    update(db, id, { log: [...cur.log, { you: false, text: '', round: n - 1 }] });
+    update(db, id, {
+      log: [...cur.log, { you: false, text: '', round: n - 1 }],
+      ...(i.words && !cur.exactWords.trim() && { exactWords: i.words }),
+    });
     return `Round ${n}: ${OPTIONS} options are being made. The filmmaker sees them when they're done.`;
   }
   if (tool === 'set_words') {

@@ -22,7 +22,7 @@ import { UseFromLibrary } from '../components/UseFromLibrary';
 import { ErrorText, btnLink, btnPrimary, btnQuiet, input } from '../components/ui';
 import { Pic } from '../components/Pic';
 import { Spinner } from '../components/Spinner';
-import { WordsCheck } from '../components/WordsCheck';
+import { WordsCheckPanel, useWordsCheck } from '../components/WordsCheck';
 
 const KINDS: [BuildKind, string][] = [
   ['character', 'Character'],
@@ -627,11 +627,11 @@ function Builder({
     onSuccess: set,
   });
   const save = useMutation({
-    mutationFn: async () => {
-      if (name !== wasNamed || words !== b.exact_words)
+    mutationFn: async (exact_words: string) => {
+      if (name !== wasNamed || exact_words !== b.exact_words)
         await api.patchBuild(b.id, {
           ...(adds ? { view_name: name } : { name }),
-          exact_words: words,
+          exact_words,
         });
       return api.saveBuild(b.id, also, adds || cover === LOOK_NAME ? undefined : cover);
     },
@@ -653,11 +653,25 @@ function Builder({
     : ready.some((v) => v.name === chosenCover) || chosenCover === LOOK_NAME
       ? chosenCover!
       : (ready.find((v) => v.name === FULL_SHEET) ?? corrected[0]!).name;
-  // The words are held against the accepted full sheet; without one, against the accepted look.
+  // The words are held against the accepted full sheet; without one, against the cover.
   const accepted = b.views.find((v) => v.name === FULL_SHEET && v.accepted && v.url);
   const sheetSha = shaOf(accepted?.url);
-  const [openedWith] = useState(sheetSha);
-  const wordsSha = sheetSha ?? shaOf(b.look?.url);
+  const coverUrl = cover === LOOK_NAME ? b.look?.url : ready.find((v) => v.name === cover)?.url;
+  const wordsSha = sheetSha ?? shaOf(coverUrl);
+  const [openedWith] = useState(wordsSha);
+  const check = useWordsCheck({
+    kind: b.kind,
+    name,
+    words,
+    sha256: wordsSha,
+    about: b.look?.prompt,
+    // As soon as a picture is accepted, so that Save rarely has to wait. Save checks the rest.
+    auto: !b.saved_asset_id && (wordsSha !== openedWith || !words.trim()),
+    onUse: (w) => {
+      setWords(w);
+      patch.mutate({ exact_words: w });
+    },
+  });
 
   const what = b.kind;
   const cur = b.rounds[round];
@@ -1055,23 +1069,11 @@ function Builder({
               value={words}
               onChange={(e) => setWords(e.target.value)}
               onBlur={() => words !== b.exact_words && patch.mutate({ exact_words: words })}
-              placeholder="Filled in from the chat. Edit it any time."
+              placeholder="Filled in from the chat or the picture. Edit it any time."
               className="w-full resize-y rounded-lg border border-[#75798c] bg-ground px-3.5 py-3 text-[15px] leading-normal text-ink"
             />
           </label>
-          {wordsSha && !saved && (
-            <WordsCheck
-              kind={b.kind}
-              name={name}
-              words={words}
-              sha256={wordsSha}
-              auto={!!sheetSha && sheetSha !== openedWith && !!words.trim()}
-              onUse={(w) => {
-                setWords(w);
-                patch.mutate({ exact_words: w });
-              }}
-            />
-          )}
+          {wordsSha && !saved && <WordsCheckPanel c={check} />}
           <div className="flex flex-col gap-2.5">
             <h2 className="m-0 text-[15px] font-medium">Before it’s saved</h2>
             {(
@@ -1155,14 +1157,21 @@ function Builder({
               <button
                 type="button"
                 className={btnPrimary}
-                disabled={!(b.look && named) || save.isPending}
-                onClick={() => save.mutate()}
+                disabled={!(b.look && named) || save.isPending || check.waiting}
+                onClick={() =>
+                  check.beforeSave((w) => {
+                    setWords(w);
+                    save.mutate(w);
+                  })
+                }
               >
-                {adds
-                  ? `Add it to ${b.name}`
-                  : b.edit_asset_id
-                    ? 'Save as a new version'
-                    : 'Save to the library'}
+                {check.waiting
+                  ? 'Checking the words…'
+                  : adds
+                    ? `Add it to ${b.name}`
+                    : b.edit_asset_id
+                      ? 'Save as a new version'
+                      : 'Save to the library'}
               </button>
               {notKept.length > 0 && (
                 <p className="m-0 text-[13px] text-muted">
