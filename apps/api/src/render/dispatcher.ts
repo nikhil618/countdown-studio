@@ -67,6 +67,8 @@ export type DispatcherOptions = {
   nodeCheckMs?: number;
   /** How often to look whether shots on hold can go. */
   holdsMs?: number;
+  /** How long shots on hold together wait for more of them. */
+  holdSettleMs?: number;
   /** How long a pod may stay silent before its jobs move on or are marked lost. */
   lostAfterMs?: number;
   /** Times a job is put back in the queue after pods go away, before it fails. */
@@ -117,7 +119,7 @@ export class Dispatcher {
     private log: Log,
     private opts: DispatcherOptions = {},
   ) {
-    this.holds = new HoldKeeper(db);
+    this.holds = new HoldKeeper(db, undefined, opts.holdSettleMs);
   }
 
   private get lostAfterMs() {

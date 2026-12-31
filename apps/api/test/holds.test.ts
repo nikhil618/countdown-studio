@@ -25,7 +25,7 @@ const call = async (method: string, url: string, payload?: unknown) => {
   return { status: r.statusCode, body: r.json() };
 };
 
-async function setup(shots = 1) {
+async function setup(shots = 1, holdSettleMs = 0) {
   const builtins = await mkdtemp(path.join(os.tmpdir(), 'builtin-'));
   await writeFile(
     path.join(builtins, 'v.json'),
@@ -35,7 +35,7 @@ async function setup(shots = 1) {
   const db = openDb(path.join(data, 'studio.db'));
   app = await makeApp(
     { BUILTIN_WORKFLOWS_DIR: builtins, DATA_DIR: data },
-    { db, dispatcher: { autostart: false, holdsMs: 0 } },
+    { db, dispatcher: { autostart: false, holdsMs: 0, holdSettleMs } },
   );
   const pid = ProjectDetail.parse((await call('POST', '/projects', { name: 'S1' })).body).project
     .id;
@@ -171,5 +171,40 @@ describe('shots on hold', () => {
       status: 'queued',
     });
     expect((await call('POST', `/jobs/${job.id}/release`)).status).toBe(409);
+  });
+
+  it('waits with the other shots when they go together, until all their pictures are in', async () => {
+    const s = await setup(3, 1500);
+    const [a, b, c] = s.ids as [string, string, string];
+    for (const id of s.ids) await writePrompt(app, id, '<Subject 1> runs.');
+    await s.save('scene', 'Boss Cave');
+    const cave = [{ kind: 'scene', name: 'Boss Cave' }];
+    const gym = [{ kind: 'scene', name: 'Gym' }];
+    // The ready one comes first and still doesn't slip out before the rest is here.
+    for (const [id, needs] of [
+      [a, cave],
+      [b, gym],
+      [c, cave],
+    ] as const) {
+      const r = await call('POST', `/shots/${id}/hold`, { needs, together: true });
+      expect(r.body.status).toBe('held');
+    }
+    await new Promise((r) => setTimeout(r, 1600));
+    await s.tick();
+    await s.tick();
+    expect((await s.shotJobs(a))[0]).toMatchObject({
+      status: 'held',
+      waiting_reason: 'Ready. It starts once the other shots on hold have Gym in the Library.',
+    });
+    // One can still be sent by hand.
+    const [early] = await s.shotJobs(c);
+    expect((await call('POST', `/jobs/${early!.id}/release`)).body.status).toBe('queued');
+    expect((await s.shotJobs(a))[0]!.status).toBe('held');
+
+    await s.save('scene', 'Gym');
+    await s.tick();
+    await s.tick();
+    expect((await s.shotJobs(a))[0]!.status).toBe('queued');
+    expect((await s.shotJobs(b))[0]!.status).toBe('queued');
   });
 });

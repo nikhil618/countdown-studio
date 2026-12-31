@@ -605,7 +605,14 @@ export type HoldNeed = z.infer<typeof HoldNeed>;
  * of it is in the library it goes on the shot, in place of what the shot had. Left out, the shot
  * keeps its pictures and only waits to pass the checks.
  */
-export const HoldShotBody = SubmitShotBody.extend({ needs: z.array(HoldNeed).max(20).default([]) });
+export const HoldShotBody = SubmitShotBody.extend({
+  needs: z.array(HoldNeed).max(20).default([]),
+  /**
+   * Wait until everything the project's held shots need is in the library, so pods make all the
+   * pictures first and don't swap between picture and video models.
+   */
+  together: z.boolean().optional(),
+});
 export type HoldShotBody = z.input<typeof HoldShotBody>;
 
 export const TestWorkflowBody = z.object({

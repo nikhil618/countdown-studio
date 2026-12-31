@@ -466,7 +466,10 @@ it passes the checks, and then renders on the next pod that is free. Drop it the
 Through the API, `POST /api/shots/:id/hold` also takes `needs`: the pictures and voices the shot
 loads, in order, by kind and name, including ones that aren't built yet. Once you have saved all of
 them in the Library, the studio brings them into the project and puts them on the shot, then runs
-the checks. `picture` names another view than the usual one.
+the checks. `picture` names another view than the usual one. With `together: true` the shot also
+waits until every other held shot of the project has its pictures, so a pod makes all the pictures
+first and doesn't swap between picture and video models. **Check it now** in the
+Queue sends one earlier.
 
 **Put on hold** on a waiting shot or track keeps it from going to a pod until you release it.
 
