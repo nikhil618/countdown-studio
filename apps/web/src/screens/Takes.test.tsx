@@ -50,7 +50,7 @@ const project = {
 };
 
 /** Opens the screen with renders refused for the given reasons. */
-function mount(codes: string[], takes: { id: string }[] = []) {
+function mount(codes: string[], takes: { id: string }[] = [], shots = [shot]) {
   const sent: { call: string; body: string }[] = [];
   const problems = codes.map((code) => ({ code, message: `Refused: ${code}` }));
   vi.stubGlobal(
@@ -70,7 +70,7 @@ function mount(codes: string[], takes: { id: string }[] = []) {
         return Response.json({ detail: { ...problems[0], problems } }, { status: 400 });
       const routes: Record<string, unknown> = {
         '/api/shots/shot_1': shot,
-        '/api/projects/prj_1': project,
+        '/api/projects/prj_1': { ...project, shots },
         '/api/shots/shot_1/takes': takes,
         '/api/shots/shot_1/preflight': {
           shot_id: 'shot_1',
@@ -90,7 +90,11 @@ function mount(codes: string[], takes: { id: string }[] = []) {
       };
       return path in routes
         ? Response.json(routes[path])
-        : Response.json({ detail: 'Not found' }, { status: 404 });
+        : shots.some((s) => path === `/api/shots/${s.id}`)
+          ? Response.json(shots.find((s) => path === `/api/shots/${s.id}`))
+          : path.endsWith('/takes')
+            ? Response.json([])
+            : Response.json({ detail: 'Not found' }, { status: 404 });
     }),
   );
   const router = createRouter({
@@ -288,33 +292,20 @@ it('queues a shot that can’t render yet on hold', async () => {
   await vi.waitFor(() => expect(sent.map((s) => s.call)).toEqual(['POST /api/shots/shot_1/hold']));
 });
 
-it('switches a take for the one before or after, past the take beside it', async () => {
-  mount([], ['job_4', 'job_3', 'job_2', 'job_1'].map(take));
-  const showing = () =>
-    screen.getAllByRole('heading', { name: /^Take \d$/ }).map((h) => h.textContent);
-  const press = (name: string, pane: number) =>
-    screen.getAllByRole('button', { name: new RegExp(name) })[pane]!;
-  await screen.findByRole('group', { name: 'All takes' });
-  expect(showing()).toEqual(['Take 4', 'Take 3']);
-  expect(press('Next take', 0)).toBeDisabled();
-  fireEvent.click(press('Previous take', 0));
-  expect(showing()).toEqual(['Take 2', 'Take 3']);
-  expect(press('Previous take', 0)).toHaveFocus();
-  // At the first take the pressed button turns off, so the other one gets the focus.
-  fireEvent.click(press('Previous take', 0));
-  expect(showing()).toEqual(['Take 1', 'Take 3']);
-  expect(press('Previous take', 0)).toBeDisabled();
-  expect(press('Next take', 0)).toHaveFocus();
-  fireEvent.click(press('Next take', 1));
-  expect(showing()).toEqual(['Take 1', 'Take 4']);
-});
-
-it('leaves the take buttons out while every take is showing', async () => {
-  mount([], ['job_2', 'job_1'].map(take));
-  const all = within(await screen.findByRole('group', { name: 'All takes' }));
-  expect(screen.queryByRole('button', { name: /Previous take/ })).toBeNull();
-  fireEvent.click(all.getByRole('button', { name: 'Take 1' }));
-  fireEvent.click(screen.getByRole('button', { name: /Previous take/ }));
-  expect(screen.getByRole('heading', { name: 'Take 1' })).toBeInTheDocument();
-  expect(screen.queryByRole('heading', { name: 'Take 2' })).toBeNull();
+it('goes to the shot before or after, and stops at both ends', async () => {
+  const second = { ...shot, id: 'shot_2', code: 'S1-C2', position: 1, title: 'The grab' };
+  mount([], [], [shot, second]);
+  const previous = () => screen.getByRole('button', { name: /Previous shot/ });
+  const next = () => screen.getByRole('button', { name: /Next shot/ });
+  await screen.findByText(/S1-C1 has no takes yet/);
+  expect(previous()).toBeDisabled();
+  fireEvent.click(next());
+  await screen.findByText(/S1-C2 has no takes yet/);
+  expect(screen.getByLabelText('Choose a shot')).toHaveValue('shot_2');
+  expect(next()).toBeDisabled();
+  // The pressed button turned off, so the other one has the focus.
+  expect(previous()).toHaveFocus();
+  fireEvent.click(previous());
+  await screen.findByText(/S1-C1 has no takes yet/);
+  expect(next()).toHaveFocus();
 });

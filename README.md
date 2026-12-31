@@ -124,8 +124,7 @@ The studio never stores or shows the password itself, only the variable's name.
    time, dollars (for pods with an hourly rate) and Director tokens per shot. **Stop the batch**
    lets renders already on pods finish and holds the rest until **Keep going**.
 4. On **Takes and prompt**, compare takes, note them, and choose **Use in the cut** for the
-   one you want. **Previous take** and **Next take** above a take switch it for the one before or
-   after, and leave the take beside it alone.
+   one you want. **Previous shot** and **Next shot** at the top move through the film.
 
 The screens update live from one event stream (`GET /api/events`).
 
