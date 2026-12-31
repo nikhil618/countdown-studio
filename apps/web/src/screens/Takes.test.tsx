@@ -287,3 +287,34 @@ it('queues a shot that can’t render yet on hold', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Queue it on hold' }));
   await vi.waitFor(() => expect(sent.map((s) => s.call)).toEqual(['POST /api/shots/shot_1/hold']));
 });
+
+it('switches a take for the one before or after, past the take beside it', async () => {
+  mount([], ['job_4', 'job_3', 'job_2', 'job_1'].map(take));
+  const showing = () =>
+    screen.getAllByRole('heading', { name: /^Take \d$/ }).map((h) => h.textContent);
+  const press = (name: string, pane: number) =>
+    screen.getAllByRole('button', { name: new RegExp(name) })[pane]!;
+  await screen.findByRole('group', { name: 'All takes' });
+  expect(showing()).toEqual(['Take 4', 'Take 3']);
+  expect(press('Next take', 0)).toBeDisabled();
+  fireEvent.click(press('Previous take', 0));
+  expect(showing()).toEqual(['Take 2', 'Take 3']);
+  expect(press('Previous take', 0)).toHaveFocus();
+  // At the first take the pressed button turns off, so the other one gets the focus.
+  fireEvent.click(press('Previous take', 0));
+  expect(showing()).toEqual(['Take 1', 'Take 3']);
+  expect(press('Previous take', 0)).toBeDisabled();
+  expect(press('Next take', 0)).toHaveFocus();
+  fireEvent.click(press('Next take', 1));
+  expect(showing()).toEqual(['Take 1', 'Take 4']);
+});
+
+it('leaves the take buttons out while every take is showing', async () => {
+  mount([], ['job_2', 'job_1'].map(take));
+  const all = within(await screen.findByRole('group', { name: 'All takes' }));
+  expect(screen.queryByRole('button', { name: /Previous take/ })).toBeNull();
+  fireEvent.click(all.getByRole('button', { name: 'Take 1' }));
+  fireEvent.click(screen.getByRole('button', { name: /Previous take/ }));
+  expect(screen.getByRole('heading', { name: 'Take 1' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Take 2' })).toBeNull();
+});
