@@ -9,6 +9,7 @@ import {
 import { promptStyle } from './clipstyle.js';
 import { heldSeconds } from './joins.js';
 import { wordsFor } from './shots.js';
+import { voiceNames } from './voices.js';
 import type { Db } from '../db/index.js';
 import { assetVersions, projectAssets, projects } from '../db/schema.js';
 
@@ -39,6 +40,7 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
           .map((a) => [a.id, a.version])
       : [],
   );
+  const own = voiceNames(db, shot);
   return {
     duration_s: shot.duration_s,
     frame_shape: project?.frameShape ?? '16:9',
@@ -49,6 +51,7 @@ export function guideShot(db: Db, shot: Shot): GuideShot {
         kind: r.kind,
         exact_words: versions.has(r.asset_id) ? wordsFor(versions.get(r.asset_id)!, r.picture) : '',
         ...(r.sheet && { sheet: true }),
+        ...(own.has(r.asset_id) && { voice: own.get(r.asset_id)! }),
       })),
     voices: shot.refs
       .filter((r) => r.role === 'voice')

@@ -104,11 +104,12 @@ function Takes({
       return cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2);
     });
   const refresh = () => {
-    void qc.invalidateQueries({ queryKey: ['shot', shot.id] });
+    const read = qc.invalidateQueries({ queryKey: ['shot', shot.id] });
     void qc.invalidateQueries({ queryKey: ['project', shot.project_id] });
     void qc.invalidateQueries({ queryKey: ['takes', shot.id] });
     void qc.invalidateQueries({ queryKey: ['preflight', shot.id] });
     void qc.invalidateQueries({ queryKey: ['film', shot.project_id] });
+    return read;
   };
 
   return (
@@ -508,20 +509,25 @@ function PromptBox({
 }: {
   shot: Shot;
   refused: number;
-  onSaved: () => void;
+  onSaved: () => unknown;
 }) {
   const [draft, setEdit] = useState<Record<string, string> | null>(null);
   const [ask, setAsk] = useState('');
   const write = useMutation({
     /** The shot's revision when a refused render asked for it; 'asked' for a click. */
     mutationFn: (_why: 'asked' | number) => api.writePrompt(shot.id),
-    onSuccess: (r) => setEdit(r.prompt_sections),
+    onSuccess: async (r) => {
+      // The voice of someone who is heard may have gone on the shot: read it again before a save.
+      if (r.revision !== shot.revision) await onSaved();
+      setEdit(r.prompt_sections);
+    },
   });
   // A render was refused because the prompt doesn't fit the shot: write a new one to look over.
   const answered = useRef(0);
   const stale = typeof write.variables === 'number';
   // A replacement is out of date once the saved prompt changes somewhere else, like the chat.
-  const outdated = stale && !write.isPending && write.variables !== shot.revision;
+  const outdated =
+    stale && !write.isPending && (write.data?.revision ?? write.variables) !== shot.revision;
   const edit = outdated ? null : draft;
   const replacing = stale && !outdated && (write.isPending || !!edit);
   const writeNew = write.mutate;

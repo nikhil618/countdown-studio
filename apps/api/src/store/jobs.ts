@@ -33,6 +33,7 @@ import {
   FILM_FPS,
   JOIN_FRAMES,
   MAX_FRAMES,
+  lackedVoice,
   voiceWarning,
   nameList,
   upscaleSize,
@@ -81,6 +82,7 @@ import {
 } from './joins.js';
 import { fileUrl, importAsset } from './library.js';
 import { castWithoutPicture } from './cast.js';
+import { lackingVoice } from './voices.js';
 import { cardsChanged, getShot, promptRepairs } from './shots.js';
 import { checkShotPrompt } from './promptguide.js';
 import { cardClothes, lookProblems } from './looks.js';
@@ -706,7 +708,8 @@ export function preflight(
         : 'No H3 prompt is written yet. Write it before rendering.',
     });
     // Said before the prompt is written, because the prompt has to name the voice.
-    const voice = voiceWarning({ voices }, shot.description);
+    const heard = lackingVoice(db, shot).map((a) => a.name);
+    const voice = heard.length ? lackedVoice(heard) : voiceWarning({ voices }, shot.description);
     if (voice) warnings.push(voice);
   }
   const sides = joinedSides(db, shot);

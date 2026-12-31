@@ -326,11 +326,62 @@ describe('a character’s voice', () => {
     await inject('PATCH', `/api/library/character/${june.id}`, { voice_id: voice.id });
     const p = await newProject('One', [june.id]);
     await inject('POST', `/api/projects/${p.project.id}/chat/stream`, { text: 'Go' });
-    expect(results[0]).toContain('June Mercer (VOICE_june)');
-    expect(results[1]).not.toContain('spoken line');
+    expect(results[0]).toContain('needs the voice of June Mercer');
+    expect(results[1]).not.toContain('needs the voice');
     const { shots } = await project(p.project.id);
     // Her own name picks her voice.
     expect(shots.map((s) => s.refs.length)).toEqual([1, 2]);
     expect(JSON.stringify(fake.requests[0]!.system)).toContain('whose voice is VOICE_june');
+  });
+
+  it('puts it on a shot where they only scream, before the prompt is written', async () => {
+    const written = {
+      summary: '[reference generation] <Subject 1> screams.',
+      retention: '',
+      description: 'Film look. [Shot 1] <Subject 1> throws her head back in a scream.',
+      soundscape: 'A scream.',
+      music: 'N/A',
+    };
+    const fake = fakeLlm(() => ({ content: [{ type: 'text', text: JSON.stringify(written) }] }));
+    app = await makeApp({}, { llm: () => fake.client });
+    const june = await importFile('character', 'June Mercer', 'june');
+    const voice = await importFile('voice', 'VOICE_june', 'june speaks');
+    await inject('PATCH', `/api/library/character/${june.id}`, { voice_id: voice.id });
+    const p = await newProject('One', [june.id]);
+    const add = async (description: string) => {
+      const made = await inject('POST', `/api/projects/${p.project.id}/shots`, {
+        request_id: description,
+        shots: [{ title: 'Bite', description, duration_s: 6 }],
+      });
+      const s = Shot.parse(made.json().shots.at(-1));
+      const refs = [{ asset_id: june.id, role: 'picture' }];
+      const r = await inject('PUT', `/api/shots/${s.id}/materials`, {
+        expected_revision: s.revision,
+        refs,
+      });
+      return Shot.parse(r.json());
+    };
+    const codes = async (id: string) =>
+      (await inject('GET', `/api/shots/${id}/preflight`))
+        .json()
+        .warnings.map((w: { code: string }) => w.code);
+
+    const loud = await add('Close on June, screaming. No dialogue.');
+    expect(await codes(loud.id)).toContain('SOUND_WITHOUT_VOICE');
+    const r = (await inject('POST', `/api/shots/${loud.id}/write-prompt`, {})).json();
+    const now = Shot.parse((await inject('GET', `/api/shots/${loud.id}`)).json());
+    expect(now.refs.map((x) => x.name)).toEqual(['June Mercer', 'VOICE_june']);
+    expect(r.revision).toBe(now.revision);
+    // The writer hears of the voice, and is told when it leaves it out.
+    expect(JSON.stringify(fake.requests[0]!.system)).toContain(
+      '<Audio 1> the voice of June Mercer',
+    );
+    expect(JSON.stringify(fake.requests[1]!.messages)).toContain('in the voice referenced from');
+    expect(r.warnings.map((w: { code: string }) => w.code)).toContain('VOICE_NOT_USED');
+
+    const quiet = await add('June waits. A siren screams outside.');
+    expect(await codes(quiet.id)).not.toContain('SOUND_WITHOUT_VOICE');
+    await inject('POST', `/api/shots/${quiet.id}/write-prompt`, {});
+    expect(Shot.parse((await inject('GET', `/api/shots/${quiet.id}`)).json()).refs).toHaveLength(1);
   });
 });
