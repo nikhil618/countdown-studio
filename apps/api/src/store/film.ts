@@ -25,7 +25,7 @@ import { jobs, shots, takeLog, type EndTake, type StartTake } from '../db/schema
 import type { BlobStore } from '../lib/blobs.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { clipSeconds } from '../render/ffmpeg.js';
-import { jobRow, upscalePlan, upscaleTake, type JobRow } from './jobs.js';
+import { jobRow, setCut, upscalePlan, upscaleTake, type JobRow } from './jobs.js';
 import { fileUrl } from './library.js';
 import { getProject } from './projects.js';
 
@@ -91,6 +91,7 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
             join_end: null,
           }
         : null;
+    const latest = await latestPlayable(db, blobs, mine);
     joins.push(clip ? take!.inputs.joins : undefined);
     out.push({
       shot_id: s.id,
@@ -99,6 +100,10 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
       description: s.description,
       takes: mine.length,
       clip,
+      ...(latest &&
+        latest.id !== s.cut_job_id && {
+          latest: { job_id: latest.id, draft: !!latest.inputs.draft },
+        }),
       length_s: Math.max(1 / FILM_FPS, onFrame(s.duration_s)),
     });
   }
@@ -111,6 +116,25 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
     length_s: out.reduce((a, s) => a + s.length_s, 0),
     record: takeRecord(db, projectId),
   };
+}
+
+/** The newest of a shot's takes, given oldest first, whose clip can be read. */
+async function latestPlayable(db: Db, blobs: BlobStore, takes: JobRow[]) {
+  for (const t of takes.toReversed()) {
+    const file = videoOf(t);
+    if (file && (await lengthOf(db, blobs, t, file.sha256))) return t;
+  }
+  return undefined;
+}
+
+/** Puts every shot's newest take in the cut. Shots without a take that plays stay as they are. */
+export async function cutLatest(db: Db, blobs: BlobStore, projectId: string): Promise<Film> {
+  const film = await getFilm(db, blobs, projectId);
+  db.transaction((tx) => {
+    for (const s of film.shots)
+      if (s.latest) setCut(tx as unknown as Db, s.shot_id, s.latest.job_id);
+  });
+  return getFilm(db, blobs, projectId);
 }
 
 function clipUpscale(

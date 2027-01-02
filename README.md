@@ -555,6 +555,9 @@ haven't chosen one, its newest take plays, marked "not chosen yet". A shot with 
 title card for its planned length, so you can judge the pace before everything is rendered.
 
 - Click a shot in the strip to play from there. Its panel links to its takes and to Direct.
+- **Use all latest takes** puts the newest finished take of every shot in the cut at once. It first
+  lists the shots where that replaces a take you chose. Shots without a finished take stay as they
+  are, and no take is deleted.
 - To trim a clip, pause at the right moment and press **Start here** or **End here**, or type the
   seconds to cut. Each take keeps its own trim, and the clip file is never changed.
 - The take record at the bottom counts every take ever finished here, deleted ones too, so you can

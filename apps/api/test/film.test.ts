@@ -39,6 +39,47 @@ it('plays the chosen take, else the newest, else a card for the planned length',
   expect(f.length_s).toBeCloseTo(53 / 24 + 1.5 + 4, 5);
 });
 
+it('puts the newest take that plays of every shot in the cut', async () => {
+  s = await filmApp(['One', 'Two', 'Three', 'Four', 'Five']);
+  const old = await s.take(0, clip);
+  const draft = await s.take(0, other);
+  s.db
+    .update(jobs)
+    .set({ inputs: { pictures: [], audios: [], draft: true } })
+    .where(eq(jobs.id, draft))
+    .run();
+  const only = await s.take(1, clip);
+  // The newest of this shot can't be read, so the one before it is used.
+  const plays = await s.take(3, clip);
+  await s.take(3, Buffer.from('not a clip'));
+  const kept = await s.take(4, clip);
+  await s.inject('PUT', `/shots/${s.shots[0]!.id}/cut`, { job_id: old });
+  await s.inject('PUT', `/shots/${s.shots[4]!.id}/cut`, { job_id: kept });
+  expect((await film()).shots.map((x) => x.latest)).toEqual([
+    { job_id: draft, draft: true },
+    { job_id: only, draft: false },
+    undefined,
+    { job_id: plays, draft: false },
+    undefined,
+  ]);
+
+  const r = await s.inject('POST', `/projects/${s.project.id}/cut/latest`);
+  expect(r.statusCode).toBe(200);
+  const f = Film.parse(r.json());
+  expect(f.shots.map((x) => x.clip && [x.clip.job_id, x.clip.chosen])).toEqual([
+    [draft, true],
+    [only, true],
+    null,
+    [plays, true],
+    [kept, true],
+  ]);
+  expect(f.shots.some((x) => x.latest)).toBe(false);
+  expect(f.record.shots_chosen).toBe(4);
+  const log = s.db.select().from(takeLog).all();
+  expect(log.find((x) => x.jobId === old)!.chosenAt).toBeNull();
+  expect(log.find((x) => x.jobId === draft)!.chosenAt).toBeTruthy();
+});
+
 it('trims a take to whole frames, keeps the file, and refuses to trim it all away', async () => {
   s = await filmApp(['One']);
   const id = await s.take(0, clip);
