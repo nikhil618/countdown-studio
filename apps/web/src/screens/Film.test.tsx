@@ -61,6 +61,13 @@ beforeEach(() => {
         film.shots[1]!.clip!.upscale = { state: 'busy', note: null };
         return Response.json([]);
       }
+      if (path.endsWith('/cut/latest')) {
+        for (const s of film.shots) {
+          if (s.latest) Object.assign(s.clip!, { job_id: s.latest.job_id, chosen: true });
+          delete s.latest;
+        }
+        return Response.json(film);
+      }
       if (path.endsWith('/film')) return Response.json(film);
       if (path === '/api/jobs/job_b/trim') {
         const t = sent.at(-1)!.body as { trim_start_s: number; trim_end_s: number };
@@ -160,6 +167,22 @@ it('leaves the ends a join cuts alone, and saves only the user’s own trims', a
   fireEvent.change(end, { target: { value: '0.25' } });
   fireEvent.blur(end);
   await waitFor(() => expect(sent[0]?.body).toEqual({ trim_start_s: 0.5, trim_end_s: 0.25 }));
+});
+
+it('puts all latest takes in the cut, after showing which choices it replaces', async () => {
+  const b = film.shots[1]!;
+  b.clip!.chosen = true;
+  b.latest = { job_id: 'job_b2', draft: true };
+  fireEvent.click(await screen.findByRole('button', { name: 'Use all latest takes' }));
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent('replaces the take you chose for 1 shot');
+  expect(dialog).toHaveTextContent('S1-C2');
+  expect(dialog).toHaveTextContent('1 of the latest takes is a draft');
+  expect(sent).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Use 1 latest take' }));
+  expect(await screen.findByText('Every take in the cut is the latest')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(sent).toEqual([{ call: 'POST /api/projects/prj_1/cut/latest', body: null }]);
 });
 
 it('upscales every clip once you confirm', async () => {

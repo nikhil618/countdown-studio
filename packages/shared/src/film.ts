@@ -65,6 +65,8 @@ export const FilmShot = z.object({
   takes: z.number().int(),
   /** null plays as a title card for the shot's planned length. */
   clip: FilmClip.nullable(),
+  /** The newest take that plays, when it isn't the one in the cut. */
+  latest: z.object({ job_id: z.string(), draft: z.boolean() }).optional(),
   /** How long it plays: the trimmed clip, or the planned length. */
   length_s: z.number(),
 });

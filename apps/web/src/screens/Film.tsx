@@ -13,6 +13,7 @@ import {
 } from '@studio/shared';
 import { api } from '../api';
 import { useCurrent } from '../state';
+import { CutLatest } from '../components/CutLatest';
 import { FilmExports } from '../components/FilmExports';
 import { FilmUpscale } from '../components/FilmUpscale';
 import { FilmPlayer, clock, type At } from '../components/FilmPlayer';
@@ -70,6 +71,7 @@ function FilmView({ film }: { film: Film }) {
       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
         <h1 className="m-0 text-2xl font-medium tracking-tight">Film</h1>
         <Summary film={film} />
+        <CutLatest film={film} />
       </div>
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <FilmPlayer shots={shots} frame={film.frame_shape} at={at} onAt={setAt} />

@@ -7,7 +7,7 @@ import { parse } from '../lib/http.js';
 import { sendClip } from './files.js';
 import type { Dispatcher } from '../render/dispatcher.js';
 import type { FilmExporter } from '../render/exporter.js';
-import { activeUpscales, getFilm, setTrim, upscaleFilm } from '../store/film.js';
+import { activeUpscales, cutLatest, getFilm, setTrim, upscaleFilm } from '../store/film.js';
 
 const Id = z.object({ id: z.string() });
 
@@ -18,6 +18,10 @@ export async function filmRoutes(
   const { db, blobs, exporter, dispatcher } = opts;
   /** Every shot in order with the clip it plays, and how many takes it took to get here. */
   app.get('/projects/:id/film', async (req) => getFilm(db, blobs, parse(Id, req.params).id));
+  /** Puts the newest take of every shot in the cut. */
+  app.post('/projects/:id/cut/latest', async (req) =>
+    cutLatest(db, blobs, parse(Id, req.params).id),
+  );
   app.put('/jobs/:id/trim', async (req) =>
     setTrim(db, blobs, parse(Id, req.params).id, parse(Trim, req.body)),
   );

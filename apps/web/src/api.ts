@@ -441,6 +441,8 @@ export const api = {
   deleteTakes: (shotId: string, job_ids: string[], reason?: TakeReason) =>
     call('DELETE', `/api/shots/${shotId}/takes`, Shot, { job_ids, reason }),
   film: (projectId: string) => call('GET', `/api/projects/${projectId}/film`, Film),
+  /** Puts the newest take of every shot in the cut. */
+  cutLatest: (projectId: string) => call('POST', `/api/projects/${projectId}/cut/latest`, Film),
   /** What the film leaves out at each end of a take. The clip file never changes. */
   trimTake: (jobId: string, trim: Trim) => call('PUT', `/api/jobs/${jobId}/trim`, Trim, trim),
   exports: (projectId: string) =>
