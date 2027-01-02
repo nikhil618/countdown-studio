@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { FILM_FPS } from './fps.js';
 import { FrameShape } from './models.js';
+import { EXPORT_SIZES, HD_SIZES, QHD_SIZES } from './render.js';
 
 /** The shortest a trimmed clip may be, in seconds. */
 export const MIN_CLIP_S = 0.25;
@@ -24,14 +25,22 @@ export const ClipUpscale = z.object({
   state: z.enum(['full', 'busy', 'can', 'cannot']),
   /** Why it can't be upscaled, or why the last try failed. */
   note: z.string().nullable(),
+  /** FlashVSR can upscale it, which needs only its video. */
+  flash: z.boolean().optional(),
 });
 export type ClipUpscale = z.infer<typeof ClipUpscale>;
+
+/** Would Upscale the film make this clip, with FlashVSR or with H3? */
+export const upscalable = (u: ClipUpscale, flash: boolean) =>
+  flash ? !!u.flash && (u.state === 'can' || u.state === 'cannot') : u.state === 'can';
 
 export const FilmClip = Trim.extend({
   job_id: z.string(),
   url: z.string(),
   /** Plays the take's upscaled copy. */
   upscaled: z.boolean().optional(),
+  /** That copy fills a 1440p film. */
+  qhd: z.boolean().optional(),
   /** Where it stands on the way to full HD. */
   upscale: ClipUpscale.optional(),
   /** Marked "Use in the cut". When false it is only the newest take. */
@@ -98,9 +107,25 @@ export type Film = z.infer<typeof Film>;
 export const ExportStatus = z.enum(['queued', 'running', 'done', 'failed']);
 export type ExportStatus = z.infer<typeof ExportStatus>;
 
+/** `usual` is 720p, `hd` full HD and `qhd` 1440p, in the film's own shape. */
+export const ExportSize = z.enum(['usual', 'hd', 'qhd']);
+export type ExportSize = z.infer<typeof ExportSize>;
+export const EXPORT_SIZE: Record<ExportSize, typeof HD_SIZES> = {
+  usual: EXPORT_SIZES,
+  hd: HD_SIZES,
+  qhd: QHD_SIZES,
+};
+
+/** The size that fits a film's takes: 1440p once most fill it, full HD once one is upscaled. */
+export function filmExportSize(film: Film): ExportSize {
+  const clips = film.shots.flatMap((s) => s.clip ?? []);
+  if (clips.filter((c) => c.qhd).length * 2 > clips.length) return 'qhd';
+  return clips.some((c) => c.upscaled) ? 'hd' : 'usual';
+}
+
 export const ExportBody = z.object({
-  /** Full HD. Left out: when the film has an upscaled take. */
-  hd: z.boolean().optional(),
+  /** Left out: the one that fits the film's takes. */
+  size: ExportSize.optional(),
 });
 export type ExportBody = z.input<typeof ExportBody>;
 
@@ -117,8 +142,7 @@ export const FilmExport = z.object({
   shots: z.number().int(),
   /** Shots that are title cards in it. */
   cards: z.number().int(),
-  /** Made in full HD (HD_SIZES) instead of the usual size. */
-  hd: z.boolean().optional(),
+  size: ExportSize.optional(),
   bytes: z.number().int().nullable(),
   error: z.string().nullable(),
   created_at: z.string(),

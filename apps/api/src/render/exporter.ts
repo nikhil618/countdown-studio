@@ -2,7 +2,13 @@ import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
-import { EXPORT_SIZES, FILM_FPS, HD_SIZES, type ExportBody, type FilmExport } from '@studio/shared';
+import {
+  EXPORT_SIZE,
+  FILM_FPS,
+  filmExportSize,
+  type ExportBody,
+  type FilmExport,
+} from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { exports, type FilmPiece } from '../db/schema.js';
 import type { BlobStore } from '../lib/blobs.js';
@@ -19,7 +25,7 @@ type Row = typeof exports.$inferSelect;
 const RATE = 48_000;
 /** Bytes of sound (16-bit stereo) that go with one frame of picture. */
 const FRAME_BYTES = (RATE / FILM_FPS) * 4;
-const sizeOf = (r: Row) => (r.hd ? HD_SIZES : EXPORT_SIZES)[r.frameShape];
+const sizeOf = (r: Row) => EXPORT_SIZE[r.size][r.frameShape];
 /** The share of the work done when every piece is ready to join. */
 const PIECES_SHARE = 0.6;
 const WORK = '.working';
@@ -112,7 +118,7 @@ export class FilmExporter {
       .insert(exports)
       .values({
         ...{ id, projectId, pieces, frameShape: film.frame_shape, createdAt: now() },
-        hd: body.hd ?? film.shots.some((s) => s.clip?.upscaled),
+        size: body.size ?? filmExportSize(film),
         name: this.freeName(getProject(this.db, projectId).project.name),
       })
       .run();
@@ -288,7 +294,7 @@ export class FilmExporter {
       length_s: r.pieces.reduce((a, p) => a + p.frames, 0) / FILM_FPS,
       shots: r.pieces.length,
       cards: r.pieces.filter((p) => !p.sha256).length,
-      hd: r.hd,
+      size: r.size,
       bytes: r.bytes,
       error: r.error,
       created_at: r.createdAt,

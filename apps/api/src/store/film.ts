@@ -6,6 +6,8 @@ import {
   MIN_CLIP_S,
   onFrame,
   soundShift,
+  flashSize,
+  upscalable,
   type ClipUpscale,
   type Film,
   type FrameShape,
@@ -16,6 +18,7 @@ import {
   type TakeReason,
   type TakeRecord,
   type Trim,
+  type UpscaleBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { jobs, shots, takeLog, type EndTake, type StartTake } from '../db/schema.js';
@@ -75,6 +78,8 @@ export async function getFilm(db: Db, blobs: BlobStore, projectId: string): Prom
             job_id: take.id,
             url: fileUrl((biggerOf(take) ?? file).sha256),
             ...(biggerOf(take) && { upscaled: true }),
+            ...(biggerOf(take) &&
+              !flashSize(upscales.get(take.id)!, project.frame_shape) && { qhd: true }),
             upscale: clipUpscale(db, take, upscales.get(take.id), project.frame_shape),
             chosen: take.id === s.cut_job_id,
             clip_s,
@@ -117,14 +122,16 @@ function clipUpscale(
   if (made?.status === 'succeeded') return { state: 'full', note: null };
   if (made && ACTIVE_JOB_STATUSES.includes(made.status as JobStatus))
     return { state: 'busy', note: null };
+  const flash = !!videoOf(take) && !!flashSize(take, shape);
+  const failed = made?.status === 'failed' ? made.error : null;
   try {
     upscalePlan(db, take, shape);
-    return { state: 'can', note: made?.status === 'failed' ? made.error : null };
+    return { state: 'can', note: failed, flash };
   } catch (e) {
     const d = (e as { detail?: { code?: string; message?: string } }).detail;
     if (!d?.code) throw e;
     if (d.code === 'BIG_ENOUGH') return { state: 'full', note: null };
-    return { state: 'cannot', note: d.message ?? d.code };
+    return { state: 'cannot', note: failed ?? d.message ?? d.code, flash };
   }
 }
 
@@ -132,10 +139,18 @@ function clipUpscale(
  * Upscales every clip the film plays that isn't full HD yet. A clip made from another comes after
  * it and waits for its copy, so joined shots still play as one take.
  */
-export async function upscaleFilm(db: Db, blobs: BlobStore, projectId: string): Promise<Job[]> {
+export async function upscaleFilm(
+  db: Db,
+  blobs: BlobStore,
+  projectId: string,
+  body: UpscaleBody = {},
+): Promise<Job[]> {
+  const withFlash = !!body.method && body.method !== 'h3';
   const film = await getFilm(db, blobs, projectId);
   const can = new Set(
-    film.shots.flatMap((s) => (s.clip?.upscale?.state === 'can' ? s.clip.job_id : [])),
+    film.shots.flatMap(({ clip }) =>
+      clip?.upscale && upscalable(clip.upscale, withFlash) ? clip.job_id : [],
+    ),
   );
   if (!can.size)
     throw conflict({
@@ -153,7 +168,7 @@ export async function upscaleFilm(db: Db, blobs: BlobStore, projectId: string): 
     order.add(id);
   };
   for (const id of can) visit(id);
-  return db.transaction((tx) => [...order].map((id) => upscaleTake(tx as unknown as Db, id)));
+  return db.transaction((tx) => [...order].map((id) => upscaleTake(tx as unknown as Db, id, body)));
 }
 
 /** The project's upscales that haven't finished. */

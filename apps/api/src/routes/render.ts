@@ -24,6 +24,7 @@ import {
   SubmitShotBody,
   TestWorkflowBody,
   WorkflowPurpose,
+  UpscaleBody,
 } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import { parse } from '../lib/http.js';
@@ -270,7 +271,7 @@ export async function renderRoutes(
 
   /** Draws a finished take bigger, with the same action and sound. */
   app.post('/jobs/:id/upscale', async (req, reply) => {
-    const job = upscaleTake(db, parse(Id, req.params).id);
+    const job = upscaleTake(db, parse(Id, req.params).id, parse(UpscaleBody, req.body ?? {}));
     kick();
     return reply.status(202).send(job);
   });

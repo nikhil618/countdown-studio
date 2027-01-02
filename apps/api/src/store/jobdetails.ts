@@ -2,6 +2,7 @@ import type { JobDetails, JobSentFile } from '@studio/shared';
 import { nodeTitle, type ComfyGraph } from '../comfy/graph.js';
 import { namedTakes } from '../comfy/joins.js';
 import { needsBlank, placements, runInputsFor } from '../comfy/mapping.js';
+import { flashGraph } from '../comfy/flashvsr.js';
 import { shotGraph } from '../comfy/shotgraph.js';
 import { namedUpscale } from '../comfy/upscale.js';
 import type { Db } from '../db/index.js';
@@ -44,10 +45,12 @@ export async function jobDetails(db: Db, id: string): Promise<JobDetails> {
       pod_filename: names[i] ?? null,
       node_title: slots[i] ? title(slots[i].node_id) : null,
     }));
+  const { file: video, flash } = r.inputs.upscale ?? {};
   const held = await namedTakes(r.inputs, podName);
   const guide = r.inputs.guide && podName(r.inputs.guide);
   const graph: ComfyGraph =
     (r.sentGraph as ComfyGraph | null) ??
+    (flash && flashGraph({ ...flash, video: podName(video!), seed: r.seed })) ??
     shotGraph(w, values, {
       ...{ guide, held, sparse: r.inputs.fast },
       lora: r.inputs.draft ? 'the pod’s speed LoRA' : undefined,
@@ -75,7 +78,9 @@ export async function jobDetails(db: Db, id: string): Promise<JobDetails> {
         }
       : null,
     only: r.inputs.only ?? null,
-    placements: placements(w.mapping, values).map((p) => ({ ...p, node_title: title(p.node_id) })),
+    placements: flash
+      ? []
+      : placements(w.mapping, values).map((p) => ({ ...p, node_title: title(p.node_id) })),
     graph,
     graph_source: r.sentGraph ? 'sent' : 'rebuilt',
   };

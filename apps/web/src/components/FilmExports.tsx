@@ -1,12 +1,20 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { EXPORT_SIZES, HD_SIZES, type Film, type FilmExport } from '@studio/shared';
+import {
+  EXPORT_SIZE,
+  ExportSize,
+  filmExportSize,
+  type Film,
+  type FilmExport,
+} from '@studio/shared';
 import { api } from '../api';
 import { clock } from './FilmPlayer';
 import { Modal } from './ProjectDialogs';
 import { ErrorText, btnLink, btnPrimary, btnQuiet } from './ui';
 
 const busy = (e: FilmExport) => e.status === 'queued' || e.status === 'running';
+
+const SIZE_NAMES = { usual: 'HD', hd: 'Full HD', qhd: '1440p' };
 
 const size = (bytes: number) =>
   bytes < 1e9 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
@@ -21,11 +29,11 @@ export function FilmExports({ film }: { film: Film }) {
     refetchInterval: (q) => (q.state.data?.some(busy) ? 1000 : false),
   });
   const refresh = () => qc.invalidateQueries({ queryKey: key });
-  const sharp = film.shots.filter((s) => s.clip?.upscaled).length;
-  const [picked, setPicked] = useState<boolean>();
-  const hd = picked ?? sharp > 0;
+  const [picked, setPicked] = useState<ExportSize>();
+  const to = picked ?? filmExportSize(film);
+  const sharp = film.shots.filter((s) => (to === 'qhd' ? s.clip?.qhd : s.clip?.upscaled)).length;
   const make = useMutation({
-    mutationFn: () => api.exportFilm(film.project_id, { hd }),
+    mutationFn: () => api.exportFilm(film.project_id, { size: to }),
     onSettled: refresh,
   });
   const [playing, setPlaying] = useState<FilmExport>();
@@ -46,22 +54,23 @@ export function FilmExports({ film }: { film: Film }) {
         </button>
         <select
           aria-label="Export size"
-          value={hd ? 'hd' : 'usual'}
-          onChange={(e) => setPicked(e.target.value === 'hd')}
+          value={to}
+          onChange={(e) => setPicked(ExportSize.parse(e.target.value))}
           className="min-h-11 rounded-lg border border-line bg-[#232532] px-2.5 text-sm text-ink"
         >
-          {(['usual', 'hd'] as const).map((k) => {
-            const { width, height } = (k === 'hd' ? HD_SIZES : EXPORT_SIZES)[film.frame_shape];
+          {ExportSize.options.map((k) => {
+            const { width, height } = EXPORT_SIZE[k][film.frame_shape];
             return (
               <option key={k} value={k}>
-                {k === 'hd' ? 'Full HD' : 'HD'}, {width}×{height}
+                {SIZE_NAMES[k]}, {width}×{height}
               </option>
             );
           })}
         </select>
         <span className="text-[13px] text-muted">
           One file, {clock(film.length_s)} long
-          {hd && `, ${sharp} of ${film.shots.length} shots upscaled`}
+          {to !== 'usual' &&
+            `, ${sharp} of ${film.shots.length} shots upscaled${to === 'qhd' ? ' to 1440p or more' : ''}`}
           {cards > 0 && `, with ${cards} title card${cards === 1 ? '' : 's'} for missing shots`}
         </span>
       </div>

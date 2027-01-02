@@ -11,6 +11,7 @@ import {
 import { namedTakes } from '../comfy/joins.js';
 import { shotGraph } from '../comfy/shotgraph.js';
 import { usesMtVae } from '../comfy/speed.js';
+import { FLASH_OUTPUT, flashGraph } from '../comfy/flashvsr.js';
 import { namedUpscale } from '../comfy/upscale.js';
 import { createHash } from 'node:crypto';
 import { needsBlank, outputsFor, runInputsFor } from '../comfy/mapping.js';
@@ -300,7 +301,8 @@ export class Dispatcher {
     for (const p of podsWithRoom(this.db)) {
       const again =
         Date.now() - (this.lastNodeCheck.get(p.id) ?? 0) >= (this.opts.nodeCheckMs ?? 60_000);
-      const lacks = (j: JobRow) => !hasStudioNodes(p, j.workflowId) || !hasNodesFor(p, j);
+      const lacks = (j: JobRow) =>
+        (!j.inputs.upscale?.flash && !hasStudioNodes(p, j.workflowId)) || !hasNodesFor(p, j);
       const need = workflowIds.filter(
         (w) =>
           podFitsWorkflow(p, w) === undefined ||
@@ -354,7 +356,7 @@ export class Dispatcher {
       if (v === undefined) {
         v = queued.some(
           (q) =>
-            (key.get(q.workflowId) ?? '') === group &&
+            key(q) === group &&
             (!q.pinnedPodId || q.pinnedPodId === p.id) &&
             q.avoidPodId !== p.id &&
             podFitsJob(p, q) === true,
@@ -365,10 +367,10 @@ export class Dispatcher {
     };
     for (const j of queued) {
       if (jobRow(this.db, j.id).status !== 'queued') continue;
-      const pod = this.pickPod(j, key.get(j.workflowId) ?? '', wanted);
+      const pod = this.pickPod(j, key(j), wanted);
       if (!pod) continue;
       // Remember when the pod has to load other models for this job: those runs are the slow ones.
-      const group = key.get(j.workflowId) ?? '';
+      const group = key(j);
       const load = podLoads(this.db, [pod.id]).get(pod.id);
       const switched = !(load?.busy.has(group) || (load?.busy.size === 0 && load.last === group));
       this.db
@@ -383,7 +385,7 @@ export class Dispatcher {
         .where(and(eq(jobs.id, j.id), eq(jobs.status, 'queued')))
         .run();
       if (j.shotId) refreshShotStatus(this.db, j.shotId);
-      this.lastGroup = key.get(j.workflowId);
+      this.lastGroup = group;
       this.track(j.id, () => this.launch(jobRow(this.db, j.id)));
     }
   }
@@ -411,7 +413,7 @@ export class Dispatcher {
     // Say why it waits when no pod could ever take it as things stand.
     const ready = this.db.select().from(pods).where(eq(pods.state, 'ready')).all().filter(allowed);
     if (ready.length && ready.every((p) => podFitsJob(p, j) === false)) {
-      if (ready.some((p) => podFitsWorkflow(p, j.workflowId))) {
+      if (j.inputs.upscale?.flash || ready.some((p) => podFitsWorkflow(p, j.workflowId))) {
         const error = nodesMissing(ready, j);
         if (j.error !== error) this.db.update(jobs).set({ error }).where(eq(jobs.id, j.id)).run();
         return undefined;
@@ -501,6 +503,7 @@ export class Dispatcher {
     const client = this.client(podId);
     if (!client) return this.requeue(j.id);
     const w = loadWorkflow(this.db, j.workflowId);
+    const flash = j.inputs.upscale?.flash;
     let usedCache = false;
     try {
       const upload = async (
@@ -533,32 +536,36 @@ export class Dispatcher {
       for (const f of j.inputs.pictures) pictures.push(await upload(f));
       const audios: string[] = [];
       for (const f of j.inputs.audios) audios.push(await upload(f));
-      const blank = needsBlank(w.mapping, pictures.length)
-        ? await upload(
-            { sha256: BLANK_SHA, filename: 'studio_blank_1x1.png', mime: 'image/png' },
-            BLANK_PNG,
-          )
-        : undefined;
+      const blank =
+        !flash && needsBlank(w.mapping, pictures.length)
+          ? await upload(
+              { sha256: BLANK_SHA, filename: 'studio_blank_1x1.png', mime: 'image/png' },
+              BLANK_PNG,
+            )
+          : undefined;
       const held = await namedTakes(j.inputs, (f) => upload(f));
       const guide = j.inputs.guide && (await upload(j.inputs.guide));
-      const upscale = await namedUpscale(j, podSpeed(podRow(this.db, podId), w.id).upscaler, (f) =>
-        upload(f),
-      );
+      const upscale = flash
+        ? undefined
+        : await namedUpscale(j, podSpeed(podRow(this.db, podId), w.id).upscaler, (f) => upload(f));
+      const video = flash && (await upload(j.inputs.upscale!.file));
       if (!this.still(j.id, 'uploading', podId)) return;
       const pod = podRow(this.db, podId);
       const speed = podSpeed(pod, w.id);
       const shot = j.kind === 'shot_video' || j.kind === 'upscale';
-      const graph = shotGraph(w, runInputsFor(j, w.purpose, { pictures, audios, blank }), {
-        guide,
-        save: shot && hasStudioNodes(pod, w.id),
-        ...(shot && {
-          held,
-          upscale,
-          lora: j.inputs.draft ? (speed.lora ?? undefined) : undefined,
-          sparse: j.inputs.fast && speed.sparse,
-          vae: this.fitsMtVae(j) ? speed.mtVae : null,
-        }),
-      });
+      const graph = video
+        ? flashGraph({ ...flash!, video, seed: j.seed })
+        : shotGraph(w, runInputsFor(j, w.purpose, { pictures, audios, blank }), {
+            guide,
+            save: shot && hasStudioNodes(pod, w.id),
+            ...(shot && {
+              held,
+              upscale,
+              lora: j.inputs.draft ? (speed.lora ?? undefined) : undefined,
+              sparse: j.inputs.fast && speed.sparse,
+              vae: this.fitsMtVae(j) ? speed.mtVae : null,
+            }),
+          });
       const promptId = await client.queuePrompt(graph, CLIENT_ID);
       if (!this.still(j.id, 'uploading', podId)) {
         await client.cancel(promptId).catch(() => {});
@@ -643,7 +650,9 @@ export class Dispatcher {
     if (!h.status?.completed && h.status?.status_str !== 'success') return;
 
     const w = loadWorkflow(this.db, j.workflowId);
-    const files = outputFiles(h, w.mapping.output_node_id, outputsFor(w.mapping, j.inputs.only));
+    const files = j.inputs.upscale?.flash
+      ? outputFiles(h, FLASH_OUTPUT)
+      : outputFiles(h, w.mapping.output_node_id, outputsFor(w.mapping, j.inputs.only));
     if (files.length === 0) {
       return finishJob(this.db, j.id, 'failed', {
         error: 'The workflow finished but saved no files. Check its output node.',

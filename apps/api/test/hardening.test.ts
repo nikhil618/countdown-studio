@@ -358,7 +358,7 @@ describe('backups', () => {
       DROP TABLE scene_looks;
       DROP INDEX jobs_upscale_of;
       ALTER TABLE jobs DROP COLUMN upscale_of;
-      ALTER TABLE exports DROP COLUMN hd;
+      ALTER TABLE exports DROP COLUMN size;
       ALTER TABLE shot_refs DROP COLUMN picture;
       ALTER TABLE asset_builds DROP COLUMN view_name;
       ALTER TABLE asset_builds DROP COLUMN refs;

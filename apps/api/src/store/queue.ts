@@ -3,10 +3,24 @@ import type { QueueGroup, WorkflowCheck } from '@studio/shared';
 import { modelFiles, type ComfyGraph } from '../comfy/graph.js';
 import type { Db } from '../db/index.js';
 import { jobs, pods, workflows } from '../db/schema.js';
-import { podFitsWorkflow } from './pods.js';
+import { podFitsJob, podFitsWorkflow } from './pods.js';
+
+type Grouped = Pick<typeof jobs.$inferSelect, 'workflowId' | 'inputs'>;
+/** FlashVSR loads its own models, whatever workflow made the take. */
+const FLASH_GROUP = 'FlashVSR';
+const isFlash = (j: Pick<Grouped, 'inputs'>) => !!j.inputs.upscale?.flash;
+
+/** Gives the group each of these jobs belongs to. */
+function groupOf(db: Db, list: Grouped[]): (j: Grouped) => string {
+  const key = groupKeys(
+    db,
+    list.map((j) => j.workflowId),
+  );
+  return (j) => (isFlash(j) ? FLASH_GROUP : (key.get(j.workflowId) ?? ''));
+}
 
 /** The group a workflow's jobs belong to: the model files it loads. */
-export function groupKeys(db: Db, workflowIds: string[]): Map<string, string> {
+function groupKeys(db: Db, workflowIds: string[]): Map<string, string> {
   const ids = [...new Set(workflowIds)];
   const rows = ids.length
     ? db
@@ -23,25 +37,22 @@ export function groupKeys(db: Db, workflowIds: string[]): Map<string, string> {
  * last handed to a pod first (so it finishes before the pod switches models), then groups in
  * the order their oldest job came in, and jobs within a group oldest first.
  */
-export function inGroups<T extends { workflowId: string; createdAt: string }>(
+export function inGroups<T extends Grouped & { createdAt: string }>(
   db: Db,
   waiting: T[],
   prefer?: string,
-): { jobs: T[]; key: Map<string, string> } {
-  const key = groupKeys(
-    db,
-    waiting.map((j) => j.workflowId),
-  );
+): { jobs: T[]; key: (j: Grouped) => string } {
+  const key = groupOf(db, waiting);
   const first = new Map<string, string>();
   for (const j of waiting) {
-    const k = key.get(j.workflowId) ?? '';
+    const k = key(j);
     const t = first.get(k);
     if (t === undefined || j.createdAt < t) first.set(k, j.createdAt);
   }
   const rank = (k: string) => (prefer !== undefined && k === prefer ? '' : first.get(k)!);
   const jobs = [...waiting].sort((a, b) => {
-    const ka = key.get(a.workflowId) ?? '';
-    const kb = key.get(b.workflowId) ?? '';
+    const ka = key(a);
+    const kb = key(b);
     return (
       rank(ka).localeCompare(rank(kb)) ||
       ka.localeCompare(kb) ||
@@ -64,26 +75,23 @@ export function podLoads(db: Db, podIds: string[]): Map<string, PodLoad> {
   const out = new Map<string, PodLoad>();
   if (podIds.length === 0) return out;
   const active = db
-    .select({ podId: jobs.podId, workflowId: jobs.workflowId })
+    .select({ podId: jobs.podId, workflowId: jobs.workflowId, inputs: jobs.inputs })
     .from(jobs)
     .where(and(inArray(jobs.podId, podIds), inArray(jobs.status, ['uploading', 'running'])))
     .all();
   const lastRows = podIds.flatMap((id) =>
     db
-      .select({ podId: jobs.podId, workflowId: jobs.workflowId })
+      .select({ podId: jobs.podId, workflowId: jobs.workflowId, inputs: jobs.inputs })
       .from(jobs)
       .where(and(eq(jobs.podId, id), isNotNull(jobs.startedAt)))
       .orderBy(desc(jobs.startedAt))
       .limit(1)
       .all(),
   );
-  const key = groupKeys(
-    db,
-    [...active, ...lastRows].map((r) => r.workflowId),
-  );
+  const key = groupOf(db, [...active, ...lastRows]);
   for (const id of podIds) out.set(id, { busy: new Set() });
-  for (const r of active) out.get(r.podId!)!.busy.add(key.get(r.workflowId) ?? '');
-  for (const r of lastRows) out.get(r.podId!)!.last = key.get(r.workflowId);
+  for (const r of active) out.get(r.podId!)!.busy.add(key(r));
+  for (const r of lastRows) out.get(r.podId!)!.last = key(r);
   return out;
 }
 
@@ -117,17 +125,20 @@ export function podsForGroup<P extends { id: string }>(
 
 /** Jobs not yet on a pod, grouped by the models they need, with which pods can take them. */
 export function queueGroups(db: Db): QueueGroup[] {
-  const waiting = db
+  const all = db
     .select({
       id: jobs.id,
       status: jobs.status,
       workflowId: jobs.workflowId,
       createdAt: jobs.createdAt,
+      inputs: jobs.inputs,
     })
     .from(jobs)
     .where(inArray(jobs.status, ['staged', 'queued']))
     .all();
-  if (waiting.length === 0) return [];
+  if (all.length === 0) return [];
+  const waiting = all.filter((j) => !isFlash(j));
+  const flash = all.filter(isFlash);
   const wfIds = [...new Set(waiting.map((j) => j.workflowId))];
   const wfs = db.select().from(workflows).where(inArray(workflows.id, wfIds)).all();
   const allPods = db.select().from(pods).all();
@@ -140,13 +151,33 @@ export function queueGroups(db: Db): QueueGroup[] {
     g.jobs.push(...waiting.filter((j) => j.workflowId === w.id));
     groups.set(k, g);
   }
+  const counts = (list: typeof all) => ({
+    queued: list.filter((j) => j.status === 'queued').length,
+    staged: list.filter((j) => j.status === 'staged').length,
+    oldest_at: list.map((j) => j.createdAt).sort()[0]!,
+  });
+  const flashGroup: QueueGroup[] = flash.length
+    ? [
+        {
+          models: [FLASH_GROUP],
+          workflows: [],
+          ...counts(flash),
+          pods: allPods.map((p) => {
+            const fits = podFitsJob(p, flash[0]!) ?? null;
+            const state = p.state as QueueGroup['pods'][number]['state'];
+            return {
+              ...{ id: p.id, name: p.name, state, fits },
+              missing: fits === false ? [FLASH_GROUP] : [],
+            };
+          }),
+        },
+      ]
+    : [];
   return [...groups.values()]
     .map((g) => ({
       models: g.models,
       workflows: g.wfs.map((w) => ({ id: w.id, name: w.name, version: w.version })),
-      queued: g.jobs.filter((j) => j.status === 'queued').length,
-      staged: g.jobs.filter((j) => j.status === 'staged').length,
-      oldest_at: g.jobs.map((j) => j.createdAt).sort()[0]!,
+      ...counts(g.jobs),
       pods: allPods.map((p) => {
         const fits = g.wfs.map((w) => podFitsWorkflow(p, w.id));
         const checks = ((p.checks as WorkflowCheck[] | null) ?? []).filter((c) =>
@@ -164,5 +195,6 @@ export function queueGroups(db: Db): QueueGroup[] {
         };
       }),
     }))
+    .concat(flashGroup)
     .sort((a, b) => a.oldest_at.localeCompare(b.oldest_at));
 }

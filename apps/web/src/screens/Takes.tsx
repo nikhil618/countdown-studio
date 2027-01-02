@@ -13,6 +13,9 @@ import {
   type Preflight,
   type Shot,
   type TakeUpscale,
+  UPSCALE_NAMES,
+  UpscaleMethod,
+  flashSize,
   upscaleSize,
   usualSize,
 } from '@studio/shared';
@@ -22,7 +25,7 @@ import { DeleteTakesDialog } from '../components/DeleteTakesDialog';
 import { ClipFlag, ClipReport } from '../components/ClipCheck';
 import { RedoPart } from '../components/RedoPart';
 import { PromptSections } from '../components/PromptSections';
-import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono } from '../components/ui';
+import { ErrorText, btnLink, btnPrimary, btnQuiet, input, mono, select } from '../components/ui';
 import { PageSpinner } from '../components/Spinner';
 
 export function TakesScreen() {
@@ -450,8 +453,16 @@ function Upscale({
   onOriginal: (on: boolean) => void;
   onChanged: () => void;
 }) {
+  const up = take.upscaled;
+  // H3 draws it from the saved latent. FlashVSR needs only the video.
+  const h3 = take.has_data ? upscaleSize(take, frame) : undefined;
+  const flash = flashSize(take, frame);
+  const methods = UpscaleMethod.options.filter((m) => (m === 'h3' ? h3 : flash));
+  const [picked, setPicked] = useState(up?.method);
+  const method = picked && methods.includes(picked) ? picked : methods[0];
+  const size = method === 'h3' ? h3 : flash;
   const start = useMutation({
-    mutationFn: () => api.upscaleTake(take.id),
+    mutationFn: () => api.upscaleTake(take.id, { method }),
     onSuccess: onChanged,
   });
   const cancel = useMutation({
@@ -465,14 +476,14 @@ function Upscale({
       onChanged();
     },
   });
-  const up = take.upscaled;
-  const size = upscaleSize(take, frame);
+  const by = up?.method && up.method !== 'h3' ? ` with ${UPSCALE_NAMES[up.method]}` : '';
   const error = <ErrorText error={start.error ?? cancel.error ?? remove.error} />;
   if (up && upscaling(up))
     return (
       <div className="flex flex-wrap items-center gap-x-3 text-[13px]">
         <span role="status">
-          Upscaling to {up.width}×{up.height}.{' '}
+          Upscaling to {up.width}×{up.height}
+          {by}.{' '}
           <span className="text-muted">
             {up.waiting_reason ?? 'The action and the sound stay as they are.'}
           </span>
@@ -493,6 +504,7 @@ function Upscale({
       <div className="flex flex-wrap items-center gap-x-3 text-[13px]">
         <span>
           Upscaled to {up.width}×{up.height}
+          {by}
           {up.cost != null && ` for $${up.cost.toFixed(2)}`}. The film plays it.
         </span>
         <button
@@ -515,14 +527,20 @@ function Upscale({
       </div>
     );
   if (!size) return null;
-  if (!take.has_data)
-    return (
-      <p className="m-0 text-[13px] text-muted">
-        It can’t be upscaled without its saved latent. Render it again with the same seed first.
-      </p>
-    );
   return (
-    <div className="flex flex-wrap items-center gap-x-3 text-[13px]">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px]">
+      <select
+        aria-label="Upscale with"
+        className={`${select} w-auto!`}
+        value={method}
+        onChange={(e) => setPicked(UpscaleMethod.parse(e.target.value))}
+      >
+        {methods.map((m) => (
+          <option key={m} value={m}>
+            {UPSCALE_NAMES[m]}
+          </option>
+        ))}
+      </select>
       <button
         type="button"
         className={btnQuiet}
@@ -532,9 +550,11 @@ function Upscale({
         {up ? 'Try the upscale again' : `Upscale to ${size.width}×${size.height}`}
       </button>
       <span className="text-muted">
-        {take.joins
-          ? 'Upscale the take it is joined to first, so the join stays clean.'
-          : 'Made from the saved latent with the same prompt and seed. The sound stays.'}
+        {method !== 'h3'
+          ? 'Made from the finished video, sharp enough for a 1440p film. The sound stays.'
+          : take.joins
+            ? 'Upscale the take it is joined to first, so the join stays clean.'
+            : 'Made from the saved latent with the same prompt and seed. The sound stays.'}
       </span>
       {up?.error && <span className="text-warn">The upscale failed: {up.error}</span>}
       {error}

@@ -231,6 +231,7 @@ describe('pods', () => {
         speed_lora: null,
         upscaler: null,
         upscale_lacks: 'comfyui',
+        flashvsr: false,
         in_use: true,
       },
     ]);

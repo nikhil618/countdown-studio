@@ -66,7 +66,7 @@ it('exports the film, shows how far it is, and can stop it', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull());
   expect(sent).toEqual([
-    'POST /api/projects/prj_1/exports {"hd":true}',
+    'POST /api/projects/prj_1/exports {"size":"hd"}',
     'DELETE /api/exports/exp_2',
   ]);
 });
