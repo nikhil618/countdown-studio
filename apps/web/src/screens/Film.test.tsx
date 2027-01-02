@@ -163,12 +163,13 @@ it('leaves the ends a join cuts alone, and saves only the user’s own trims', a
 });
 
 it('upscales every clip once you confirm', async () => {
-  film.shots[1]!.clip!.upscale = { state: 'can', note: null };
+  film.shots[1]!.clip!.upscale = { state: 'can', note: null, flash: true };
   fireEvent.click(await screen.findByRole('button', { name: 'Upscale the film' }));
   expect(screen.getByRole('dialog')).toHaveTextContent('1 of them is a newest take');
   expect(sent).toEqual([]);
+  fireEvent.change(screen.getByLabelText('Upscale with'), { target: { value: 'flash' } });
   fireEvent.click(screen.getByRole('button', { name: 'Upscale 1 clip' }));
   expect(await screen.findByText('0 of 1 clip in full HD, 1 on the way')).toBeVisible();
-  expect(sent[0]!.call).toBe('POST /api/projects/prj_1/upscale');
+  expect(sent[0]!).toEqual({ call: 'POST /api/projects/prj_1/upscale', body: { method: 'flash' } });
   expect(screen.getByRole('button', { name: 'Stop upscaling' })).toBeEnabled();
 });

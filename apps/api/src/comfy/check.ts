@@ -1,5 +1,6 @@
 import type { ComfyGraph } from './graph.js';
 import { isLink } from './graph.js';
+import { canFlash } from './flashvsr.js';
 import { EXTRA_NODES, PART_CLASS, STUDIO_NODES } from './joins.js';
 import type { Mapping } from './mapping.js';
 import type { ObjectInfo } from './h3.js';
@@ -27,6 +28,8 @@ export type WorkflowCheck = {
   upscaler?: string | null;
   /** What it lacks to upscale takes; null when it has everything. */
   upscale_lacks?: 'comfyui' | 'studio_nodes' | 'model' | null;
+  /** Has the FlashVSR nodes; unset in checks made before those. */
+  flashvsr?: boolean;
 };
 
 /**
@@ -74,5 +77,6 @@ export function checkWorkflowOnPod(
     mt_vae: mtVae(info),
     speed_lora: speedLora(info, w.graph),
     ...upscaleParts(info),
+    flashvsr: canFlash(info),
   };
 }

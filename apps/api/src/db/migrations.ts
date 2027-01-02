@@ -581,4 +581,10 @@ export const MIGRATIONS: string[] = [
   ) WHERE id IN (SELECT build_id FROM spare);
   DROP TABLE spare;
   `,
+  // Exports in 1440p too.
+  `
+  ALTER TABLE exports ADD COLUMN size TEXT NOT NULL DEFAULT 'usual';
+  UPDATE exports SET size = 'hd' WHERE hd = 1;
+  ALTER TABLE exports DROP COLUMN hd;
+  `,
 ];

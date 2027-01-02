@@ -378,7 +378,7 @@ const checkOf = (p: PodRow, workflowId: string) =>
 export function podFitsWorkflow(p: PodRow, workflowId: string): boolean | undefined {
   const c = checkOf(p, workflowId);
   // Checks made before the studio looked for its newest nodes don't say whether the pod has them.
-  if (!c || c.upscale_lacks === undefined) return undefined;
+  if (!c || c.flashvsr === undefined) return undefined;
   return c.missing_nodes.length === 0 && c.missing_models.length === 0;
 }
 
@@ -401,6 +401,7 @@ export function podSpeed(p: PodRow, workflowId: string) {
 export function hasNodesFor(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>) {
   const { joins, part, draft, upscale } = j.inputs;
   const c = checkOf(p, j.workflowId);
+  if (upscale?.flash) return !!c?.flashvsr;
   if (draft && !c?.speed_lora) return false;
   if (upscale) return c?.upscale_lacks === null;
   if (part) return !!c?.studio_redo && (!part.clip || !!c.studio_extras);
@@ -411,6 +412,8 @@ export function hasNodesFor(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>)
 /** Can the pod run this job? undefined: its workflow isn't checked there yet. */
 export function podFitsJob(p: PodRow, j: Pick<JobRow, 'workflowId' | 'inputs'>) {
   const fits = podFitsWorkflow(p, j.workflowId);
+  // FlashVSR has its own nodes, and uses nothing of the workflow the take was made with.
+  if (j.inputs.upscale?.flash) return fits === undefined ? undefined : hasNodesFor(p, j);
   return fits && hasNodesFor(p, j);
 }
 
@@ -429,9 +432,13 @@ const UPSCALE_LACKS = {
     'No pod’s ComfyUI lists the H3 upscale model. Run the newest pod/get-draft-files.sh on the pod, even if the file is there, as it also links it where ComfyUI looks. Restart ComfyUI, then press Check.',
 };
 
+const NO_FLASHVSR =
+  'No pod has FlashVSR. Run pod/get-flashvsr.sh on the pod, restart ComfyUI, then press Check.';
+
 /** Why pods that fit the job's workflow still can't take it. */
 export function nodesMissing(all: PodRow[], j: Pick<JobRow, 'workflowId' | 'inputs'>) {
   const checks = all.flatMap((p) => checkOf(p, j.workflowId) ?? []);
+  if (j.inputs.upscale?.flash) return NO_FLASHVSR;
   if (j.inputs.draft && !checks.some((c) => c.speed_lora)) return NO_SPEED_LORA;
   if (!checks.some((c) => c.studio_nodes)) return NO_STUDIO_NODES;
   if (j.inputs.upscale) {

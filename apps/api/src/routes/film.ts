@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ExportBody, Trim } from '@studio/shared';
+import { ExportBody, Trim, UpscaleBody } from '@studio/shared';
 import type { Db } from '../db/index.js';
 import type { BlobStore } from '../lib/blobs.js';
 import { parse } from '../lib/http.js';
@@ -24,7 +24,12 @@ export async function filmRoutes(
 
   /** Upscales every clip the film plays that isn't full HD yet. */
   app.post('/projects/:id/upscale', async (req, reply) => {
-    const list = await upscaleFilm(db, blobs, parse(Id, req.params).id);
+    const list = await upscaleFilm(
+      db,
+      blobs,
+      parse(Id, req.params).id,
+      parse(UpscaleBody, req.body ?? {}),
+    );
     void dispatcher.tick();
     return reply.status(202).send(list);
   });

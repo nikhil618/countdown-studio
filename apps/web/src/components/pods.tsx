@@ -79,6 +79,7 @@ export function podMeta(p: Pod): string {
       parts.push(
         `Can’t upscale takes yet: ${UPSCALE_LACKS[p.checks.find((c) => c.upscale_lacks)!.upscale_lacks!]}`,
       );
+    if (p.checks.some((c) => c.flashvsr)) parts.push('Can upscale with FlashVSR.');
     if (p.checks.some((c) => c.studio_nodes) && !p.checks.some((c) => c.speed_lora))
       parts.push('Can’t render drafts yet: run pod/get-draft-files.sh on it for the speed LoRA.');
     const lacks = (k: 'studio_nodes' | 'studio_extras' | 'studio_redo' | 'sparse_attention') =>

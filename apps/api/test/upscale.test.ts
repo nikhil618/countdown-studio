@@ -12,12 +12,14 @@ import {
   JobDetails,
   ProjectDetail,
   WorkflowDetail,
+  flashSize,
   upscaleSize,
   type Shot,
 } from '@studio/shared';
 import type { ComfyGraph } from '../src/comfy/graph.js';
 import { EXTRA_NODES, PART_CLASS, STUDIO_NODES } from '../src/comfy/joins.js';
 import { speedLora, wireDraft } from '../src/comfy/speed.js';
+import { FLASH_CLASSES } from '../src/comfy/flashvsr.js';
 import { UPSCALE_CORE, UPSCALE_STUDIO, wireUpscale } from '../src/comfy/upscale.js';
 import { openDb, type Db } from '../src/db/index.js';
 import { jobs } from '../src/db/schema.js';
@@ -203,7 +205,7 @@ async function render(s: Shot, body: object = SMALL) {
   await inject('PUT', `/shots/${s.id}/cut`, { job_id: j.id });
   return j;
 }
-const upscale = (j: Job) => inject('POST', `/jobs/${j.id}/upscale`);
+const upscale = (j: Job, body?: object) => inject('POST', `/jobs/${j.id}/upscale`, body);
 const code = (r: { json: () => unknown }) => (r.json() as { detail: { code: string } }).detail.code;
 const sent = () => pod.prompts.at(-1)!.graph;
 
@@ -318,6 +320,63 @@ describe('upscaling a take', () => {
   });
 });
 
+describe('upscaling with FlashVSR', () => {
+  it('makes a take twice as big, or 1.5 times one that is full HD', () => {
+    const to = (width: number, height: number, shape: '16:9' | '2.39:1') =>
+      Object.values(flashSize({ width, height }, shape) ?? {}).join('x');
+    expect(to(1344, 768, '16:9')).toBe('2688x1536');
+    expect(to(960, 544, '16:9')).toBe('1920x1088');
+    expect(to(1920, 1088, '16:9')).toBe('2880x1632');
+    expect(to(1536, 640, '2.39:1')).toBe('3072x1280');
+    expect(to(2688, 1536, '16:9')).toBe('');
+  });
+
+  it('uses only the finished video, and nothing of the take’s own workflow', async () => {
+    const [a] = await studio();
+    const take = await render(a);
+    db.update(jobs).set({ takeData: null }).where(eq(jobs.id, take.id)).run();
+    const id = (await upscale(take, { method: 'flash_action' })).json().id as string;
+    const waits = await settle(id);
+    expect(waits.waiting_reason).toContain('get-flashvsr.sh');
+    const before = JobDetails.parse((await inject('GET', `/jobs/${id}/details`)).json());
+    const groups = (await inject('GET', '/queue/groups')).json();
+    expect(groups).toMatchObject([{ models: ['FlashVSR'], queued: 1, pods: [{ fits: false }] }]);
+    expect(before.graph_source).toBe('rebuilt');
+    // A pod with FlashVSR alone is enough: it doesn't need H3 for this.
+    pod.classes = [...FLASH_CLASSES, 'LoadVideo', 'SaveVideo'];
+    await inject('POST', `/pods/${(await inject('GET', '/pods')).json()[0].id}/check`, {});
+    const up = await settle(id);
+    expect(up).toMatchObject({ status: 'succeeded', width: 1920, height: 1088, frames: 124 });
+    expect(up.label).toMatch(/^Upscale with FlashVSR: S1-C1/);
+    const g = sent();
+    expect(Object.keys(g)).toHaveLength(5);
+    expect(g.studio_flash_model!.inputs).toMatchObject({ mode: 'base', auto_download: false });
+    expect(g.studio_flash_options!.inputs).toMatchObject({ temporal_compression: 2 });
+    expect(g.studio_flash!.inputs).toMatchObject({ scale: 2, seed: take.seed });
+    expect(pod.uploads).toContain(g.studio_flash_take!.inputs.file);
+    // What the Queue showed before it was sent is what was sent.
+    expect(before.graph).toMatchObject({
+      ...{ studio_flash: g.studio_flash, studio_flash_options: g.studio_flash_options },
+    });
+    const [shown] = (await inject('GET', `/shots/${a.id}/takes`)).json() as Job[];
+    expect(shown!.upscaled).toMatchObject({ method: 'flash_action', width: 1920 });
+    expect(shown!.upscaled!.url).toBeTruthy();
+  });
+
+  it('tries again the same way, and refuses a way it doesn’t know', async () => {
+    const [a] = await studio();
+    pod.classes.push(...FLASH_CLASSES);
+    const take = await render(a);
+    expect((await upscale(take, { method: 'bigger' })).statusCode).toBe(422);
+    pod.failNext = true;
+    const { id } = (await upscale(take, { method: 'flash' })).json();
+    expect((await settle(id)).status).toBe('failed');
+    const again = await settle((await inject('POST', `/jobs/${id}/redo`, {})).json().id);
+    expect(again.status).toBe('succeeded');
+    expect(sent().studio_flash_model!.inputs.mode).toBe('turbo');
+  });
+});
+
 describe('upscaling the film', () => {
   /** A length, which the fake pod's clips don't have. */
   const measured = () =>
@@ -329,7 +388,7 @@ describe('upscaling the film', () => {
     Film.parse((await inject('GET', `/projects/${pid}/film`)).json()).shots.map(
       (s) => s.clip?.upscale?.state,
     );
-  const all = (method = 'POST') => inject(method, `/projects/${pid}/upscale`);
+  const all = (method = 'POST', body?: object) => inject(method, `/projects/${pid}/upscale`, body);
 
   it('does every clip from its saved latent, joined shots in order, and saves both files', async () => {
     const [a, b] = await studio();
@@ -371,6 +430,9 @@ describe('upscaling the film', () => {
     expect(await states()).toEqual(['cannot', 'can']);
     const list = (await all()).json() as Job[];
     expect(list.map((j) => j.shot_id)).toEqual([b.id]);
+    // FlashVSR needs no latent, so it does the one H3 can't.
+    const flash = (await all('POST', { method: 'flash' })).json() as Job[];
+    expect(flash.map((j) => j.shot_id)).toEqual([a.id]);
     expect((await all('DELETE')).statusCode).toBe(204);
     expect(Job.parse((await inject('GET', `/jobs/${list[0]!.id}`)).json()).status).toBe('canceled');
     expect(await states()).toEqual(['cannot', 'can']);
@@ -419,5 +481,8 @@ it('plays upscaled takes in the film and exports it in full HD', async () => {
     return /h264.*?(\d{3,}x\d{3,})/.exec(log)![1];
   };
   expect(await size()).toBe('1920x1080');
-  expect(await size({ hd: false })).toBe('1280x720');
+  expect(await size({ size: 'usual' })).toBe('1280x720');
+  // A copy that fills 1440p makes that the film's size.
+  s.db.update(jobs).set({ width: 2688, height: 1536 }).where(eq(jobs.id, copy)).run();
+  expect(await size()).toBe('2560x1440');
 });

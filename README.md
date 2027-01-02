@@ -509,7 +509,27 @@ Try prompts with quick drafts, then make only the takes you pick bigger.
 4. **Upscale the film** on the **Film** page does this for every clip the film plays that isn't full HD
    yet, joined shots in the right order.
 5. The film plays the upscaled copy. **Export to MP4** offers full HD, which is chosen by itself once a
-   shot is upscaled.
+   shot is upscaled, and 1440p, which is chosen once most shots are upscaled with FlashVSR.
+
+### Upscaling to 1440p with FlashVSR
+
+[FlashVSR+](https://github.com/OpenImagingLab/FlashVSR_Plus) is a second way to upscale, next to the
+H3 one above. It works on the finished video, so it also does takes with no saved latent. It makes a
+1344x768 take 2688x1536, and keeps its frames and sound.
+
+1. Run `pod/get-flashvsr.sh` on the pod (14 GB), restart ComfyUI and press **Check**. Name other folders
+   as with the draft script: `get-flashvsr.sh /workspace/models /path/to/ComfyUI`.
+2. Under a take, choose how to upscale it, then press **Upscale**. It goes through the queue like a
+   render.
+   - **FlashVSR, quick** uses the fast model.
+   - **FlashVSR, best** uses the slower, more careful one.
+   - **FlashVSR, best for fast action** looks at fewer frames at a time, for fights and falls. It takes
+     the longest.
+3. **Show the original** compares the two. To try another way, press **Remove upscale** first.
+4. **Upscale the film** offers the same choices for every clip that isn't upscaled yet.
+
+Look closely at shots where the camera moves: fine detail can shimmer there. Joined shots are upscaled one
+by one, so check the join too. The next take can't be joined to a FlashVSR copy, only to the take itself.
 
 ### Faster H3 shots
 

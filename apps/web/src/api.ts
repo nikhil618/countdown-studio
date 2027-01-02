@@ -104,6 +104,7 @@ import {
   type DraftCardsBody,
   DraftCardsResult,
   type ShotMaterialsBody,
+  type UpscaleBody,
 } from '@studio/shared';
 
 /** An API error carrying the server's `detail` (a string or a `{ code, message }` object). */
@@ -324,10 +325,11 @@ export const api = {
   redoPart: (id: string, body: RedoPartBody) =>
     call('POST', `/api/jobs/${id}/redo-part`, Job, body),
   /** Draws a finished take bigger. */
-  upscaleTake: (id: string) => call('POST', `/api/jobs/${id}/upscale`, Job),
+  upscaleTake: (id: string, body: UpscaleBody = {}) =>
+    call('POST', `/api/jobs/${id}/upscale`, Job, body),
   /** Upscales every clip the film plays that isn't full HD yet. */
-  upscaleFilm: (projectId: string) =>
-    call('POST', `/api/projects/${projectId}/upscale`, z.array(Job)),
+  upscaleFilm: (projectId: string, body: UpscaleBody = {}) =>
+    call('POST', `/api/projects/${projectId}/upscale`, z.array(Job), body),
   /** Stops the upscales that haven't finished. */
   stopUpscales: (projectId: string) =>
     call('DELETE', `/api/projects/${projectId}/upscale`, z.unknown()),

@@ -73,7 +73,7 @@ export function jobLabel(
   if (r.kind === 'music') return `Music: ${r.inputs.music?.name || 'a track'}`;
   if (r.kind === 'shot_video') return [o.code ?? 'A shot', o.title].filter(Boolean).join(', ');
   if (r.kind === 'upscale')
-    return `Upscale: ${[o.code ?? 'a deleted shot', o.title].filter(Boolean).join(', ')}`;
+    return `Upscale${r.inputs.upscale?.flash ? ' with FlashVSR' : ''}: ${[o.code ?? 'a deleted shot', o.title].filter(Boolean).join(', ')}`;
   if (r.kind === 'storyboard')
     return `Storyboard: ${o.code ?? 'a deleted shot'}, panel ${r.inputs.panel?.number ?? ''}`.trim();
   const ref = o.ref;
@@ -261,7 +261,8 @@ function reason(
   const unchecked = fits.filter((f) => f.fit === undefined).map((f) => f.p);
   if (unchecked.length)
     return `Waiting for ${list(unchecked.map((p) => p.name))} to pass Check for ${wf}.`;
-  if (answering.some((p) => podFitsWorkflow(p, r.workflowId))) return nodesMissing(answering, r);
+  if (r.inputs.upscale?.flash || answering.some((p) => podFitsWorkflow(p, r.workflowId)))
+    return nodesMissing(answering, r);
   return r.error ?? `No pod has everything ${wf} needs. Add it to a pod, then check the pod again.`;
 }
 

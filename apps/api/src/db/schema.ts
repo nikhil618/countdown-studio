@@ -6,7 +6,9 @@ import type {
   BlockoutStatus,
   BuildRef,
   ClipCheck,
+  ExportSize,
   ExportStatus,
+  FlashMethod,
   FrameShape,
   HoldNeed,
   ImportDraft,
@@ -421,7 +423,10 @@ export const jobs = sqliteTable('jobs', {
      * joined to, whose frames it keeps.
      */
     upscale?: TakeRef & {
+      /** The take's saved latent, or its video when FlashVSR does it. */
       file: TakeFile;
+      /** Done by FlashVSR this way, from a take of this size. Left out: by H3. */
+      flash?: { method: FlashMethod; from: { width: number; height: number } };
       start?: { file: TakeFile; drop: number };
       end?: { file: TakeFile; skip: number };
       /** Those copies while they are still being made. The job doesn't go to a pod before. */
@@ -765,8 +770,7 @@ export const exports = sqliteTable(
     name: text('name').notNull(),
     frameShape: text('frame_shape').notNull().$type<FrameShape>(),
     pieces: text('pieces', { mode: 'json' }).notNull().$type<FilmPiece[]>(),
-    /** Made in full HD. */
-    hd: integer('hd', { mode: 'boolean' }).notNull().default(false),
+    size: text('size').notNull().default('usual').$type<ExportSize>(),
     status: text('status').notNull().default('queued').$type<ExportStatus>(),
     progress: real('progress').notNull().default(0),
     bytes: integer('bytes'),

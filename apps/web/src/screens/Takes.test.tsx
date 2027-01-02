@@ -286,6 +286,18 @@ it('renders a draft, and upscales the picked take', async () => {
   });
 });
 
+it('upscales with FlashVSR, also a take with no saved latent', async () => {
+  const clip = { sha256: 'x', mime: 'video/mp4', filename: 'c.mp4', bytes: 1, name: null };
+  const size = { frames: 124, width: 1344, height: 768, outputs: [{ ...clip, url: '/c.mp4' }] };
+  const sent = mount([], [{ ...take('job_1'), ...size, has_data: false } as never]);
+  const how = await screen.findByLabelText<HTMLSelectElement>('Upscale with');
+  expect([...how.options].map((o) => o.value)).toEqual(['flash', 'flash_best', 'flash_action']);
+  fireEvent.change(how, { target: { value: 'flash_best' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Upscale to 2688×1536' }));
+  await waitFor(() => expect(sent.at(-1)?.call).toBe('POST /api/jobs/job_1/upscale'));
+  expect(JSON.parse(sent.at(-1)!.body)).toEqual({ method: 'flash_best' });
+});
+
 it('queues a shot that can’t render yet on hold', async () => {
   const sent = mount(['NO_PICTURE']);
   fireEvent.click(await screen.findByRole('button', { name: 'Queue it on hold' }));

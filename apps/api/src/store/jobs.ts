@@ -36,7 +36,10 @@ import {
   lackedVoice,
   voiceWarning,
   nameList,
+  flashSize,
   upscaleSize,
+  UpscaleBody as UpscaleSchema,
+  type UpscaleBody,
   usualSize,
 } from '@studio/shared';
 import { applyMapping, checkMapping, frameCount, type RunInputs } from '../comfy/mapping.js';
@@ -102,7 +105,7 @@ type FileRef = { sha256: string; filename: string; mime: string };
 const shotOf = (r: JobRow) => r.shotId ?? r.inputs.upscale?.shot_id ?? r.inputs.panel?.shot_id;
 
 /** The newest upscale of each of these takes that wasn't canceled, by the take's id. */
-function upscalesOf(db: Db, takeIds: string[]): Map<string, Job> {
+function upscalesOf(db: Db, takeIds: string[]): Map<string, [JobRow, Job]> {
   const rows = takeIds.length
     ? db
         .select()
@@ -112,14 +115,16 @@ function upscalesOf(db: Db, takeIds: string[]): Map<string, Job> {
         .all()
     : [];
   const dtos = jobDtos(db, rows);
-  return new Map(rows.map((r, i) => [r.upscaleOf!, dtos[i]!]));
+  return new Map(rows.map((r, i) => [r.upscaleOf!, [r, dtos[i]!]]));
 }
 
-function upscaleDto(j: Job | undefined): Job['upscaled'] {
-  if (!j) return null;
+function upscaleDto(up: [JobRow, Job] | undefined): Job['upscaled'] {
+  if (!up) return null;
+  const [made, j] = up;
   const { status, width, height, error, waiting_reason, cost } = j;
+  const method = made.inputs.upscale?.flash?.method ?? 'h3';
   const url = j.outputs.find((o) => o.mime.startsWith('video/'))?.url ?? null;
-  return { job_id: j.id, status, width, height, url, error, waiting_reason, cost };
+  return { job_id: j.id, method, status, width, height, url, error, waiting_reason, cost };
 }
 
 export function jobDtos(db: Db, rows: JobRow[]): Job[] {
@@ -825,7 +830,8 @@ export function redoJob(db: Db, id: string, input: RedoBody): Job {
       .run();
     return getJob(db, copy);
   }
-  if (r.kind === 'upscale' && r.upscaleOf) return upscaleTake(db, r.upscaleOf);
+  if (r.kind === 'upscale' && r.upscaleOf)
+    return upscaleTake(db, r.upscaleOf, { method: r.inputs.upscale?.flash?.method });
   if (r.kind !== 'shot_video' || !r.shotId) {
     throw badRequest({
       code: 'NOT_A_SHOT',
@@ -903,16 +909,33 @@ export function upscalePlan(db: Db, r: JobRow, shape: FrameShape) {
   return { size, file: r.takeData, shotId: r.shotId };
 }
 
+/** The size FlashVSR would make of a finished take, or why it can't. It needs only the video. */
+export function flashPlan(r: JobRow, shape: FrameShape) {
+  const file = r.outputs.find((o) => o.mime.startsWith('video/'));
+  if (r.kind !== 'shot_video' || r.status !== 'succeeded' || !r.shotId || !file)
+    throw badRequest({ code: 'NOT_A_TAKE', message: 'Choose a finished take of a shot.' });
+  const size = flashSize(r, shape);
+  if (!size)
+    throw badRequest({
+      code: 'BIG_ENOUGH',
+      message: `This take is ${r.width}×${r.height}, which fills a 1440p film already.`,
+    });
+  const { sha256, filename, mime } = file;
+  return { size, file: { sha256, filename, mime }, shotId: r.shotId };
+}
+
 /**
  * Draws a finished take again at a size that fills a full HD film, from its saved latent and with
  * its own prompt and seed: the same action, faces and sound, with more detail. The take stays as
- * it is, and the film plays the bigger copy.
+ * it is, and the film plays the bigger copy. FlashVSR does it from the finished video instead.
  */
-export function upscaleTake(db: Db, id: string): Job {
+export function upscaleTake(db: Db, id: string, body: UpscaleBody = {}): Job {
+  const { method } = UpscaleSchema.parse(body);
   const r = jobRow(db, id);
   const project = db.select().from(projects).where(eq(projects.id, r.projectId!)).get();
   if (!project) throw notFound('Project');
-  const { size, file, shotId } = upscalePlan(db, r, project.frameShape as FrameShape);
+  const shape = project.frameShape as FrameShape;
+  const { size, file, shotId } = method === 'h3' ? upscalePlan(db, r, shape) : flashPlan(r, shape);
   const made = liveUpscale(db, id);
   if (made)
     throw conflict({
@@ -922,12 +945,33 @@ export function upscaleTake(db: Db, id: string): Job {
           ? 'This take is upscaled already. Remove that one first to make it again.'
           : 'This take is being upscaled already.',
     });
-  const { pictures, audios, joins, guide, draft, fast } = r.inputs;
   const upscale: NonNullable<JobRow['inputs']['upscale']> = { job_id: id, shot_id: shotId, file };
+  const copy = newId('job');
+  const common = {
+    ...{ id: copy, kind: 'upscale', status: 'queued', createdAt: now(), outputs: [] },
+    ...{ projectId: r.projectId, workflowId: r.workflowId, upscaleOf: id },
+    ...{ seed: r.seed, frames: r.frames, ...size },
+  };
+  const insert = (job: typeof jobs.$inferInsert) => {
+    db.transaction((tx) => {
+      tx.delete(jobs).where(eq(jobs.upscaleOf, id)).run();
+      tx.insert(jobs).values(job).run();
+    });
+    return getJob(db, copy);
+  };
+  if (method !== 'h3') {
+    const flash = { method, from: { width: r.width, height: r.height } };
+    const inputs = { pictures: [], audios: [], upscale: { ...upscale, flash } };
+    // It works from the picture alone, with no prompt.
+    return insert({ ...common, prompt: '', inputs });
+  }
+  const { pictures, audios, joins, guide, draft, fast } = r.inputs;
   // The frames it shares with a joined take come from that take's bigger copy, so they match.
   const beside = (joined?: { job_id: string }) => {
     const up = joined && liveUpscale(db, joined.job_id);
-    return up && up.width === size.width && up.height === size.height ? up : undefined;
+    // FlashVSR leaves no latent to take frames from.
+    if (!up || up.inputs.upscale?.flash) return undefined;
+    return up.width === size.width && up.height === size.height ? up : undefined;
   };
   const start = beside(joins?.after);
   const end = beside(joins?.before);
@@ -942,23 +986,14 @@ export function upscaleTake(db: Db, id: string): Job {
     else if (end.status !== 'succeeded')
       upscale.wait = { ...upscale.wait, end: { job_id: end.id, skip } };
   }
-  const copy = newId('job');
-  db.transaction((tx) => {
-    tx.delete(jobs).where(eq(jobs.upscaleOf, id)).run();
-    tx.insert(jobs)
-      .values({
-        ...{ id: copy, kind: 'upscale', status: 'queued', createdAt: now(), outputs: [] },
-        ...{ projectId: r.projectId, workflowId: r.workflowId, upscaleOf: id },
-        ...{ seed: r.seed, prompt: r.prompt, frames: r.frames, ...size },
-        inputs: {
-          ...{ pictures, audios, fast, upscale },
-          ...(guide && { guide }),
-          ...(draft && { draft }),
-        },
-      })
-      .run();
+  return insert({
+    ...{ ...common, prompt: r.prompt },
+    inputs: {
+      ...{ pictures, audios, fast, upscale },
+      ...(guide && { guide }),
+      ...(draft && { draft }),
+    },
   });
-  return getJob(db, copy);
 }
 
 /** Gives a finished upscale to the ones that keep some of its frames. They end too if it did. */

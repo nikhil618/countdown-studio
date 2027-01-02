@@ -31,6 +31,8 @@ export const WorkflowCheck = z.object({
   upscaler: z.string().nullish(),
   /** What the pod still lacks to upscale takes; null when it has everything. */
   upscale_lacks: z.enum(['comfyui', 'studio_nodes', 'model']).nullish(),
+  /** The pod has the FlashVSR nodes, which upscale a take from its video. */
+  flashvsr: z.boolean().optional(),
   /** A default, or needed by a job that isn't finished. False: missing pieces don't matter now. */
   in_use: z.boolean().optional(),
 });
@@ -376,9 +378,28 @@ export const ClipCheck = z.object({
 });
 export type ClipCheck = z.infer<typeof ClipCheck>;
 
+/**
+ * How a take is drawn bigger. `h3`: again with the H3 upscale model, from the take's saved latent.
+ * The others use FlashVSR on its finished video: `flash` is the quick version, `flash_best` the
+ * slower and more careful one, and `flash_action` the same with closer attention to fast moves.
+ */
+export const UpscaleMethod = z.enum(['h3', 'flash', 'flash_best', 'flash_action']);
+export type UpscaleMethod = z.infer<typeof UpscaleMethod>;
+export type FlashMethod = Exclude<UpscaleMethod, 'h3'>;
+export const UPSCALE_NAMES: Record<UpscaleMethod, string> = {
+  h3: 'H3',
+  flash: 'FlashVSR, quick',
+  flash_best: 'FlashVSR, best',
+  flash_action: 'FlashVSR, best for fast action',
+};
+
+export const UpscaleBody = z.object({ method: UpscaleMethod.default('h3') });
+export type UpscaleBody = z.input<typeof UpscaleBody>;
+
 /** A take's bigger copy, with the same action and sound. */
 export const TakeUpscale = z.object({
   job_id: z.string(),
+  method: UpscaleMethod.optional(),
   status: JobStatus,
   width: z.number().int(),
   height: z.number().int(),
@@ -695,6 +716,27 @@ export const HD_SIZES: Record<FrameShape, { width: number; height: number }> = {
   '1:1': { width: 1080, height: 1080 },
   '2.39:1': { width: 1920, height: 800 },
 };
+
+/** The film's exported size in 1440p, for films with takes upscaled by FlashVSR. */
+export const QHD_SIZES: Record<FrameShape, { width: number; height: number }> = {
+  '16:9': { width: 2560, height: 1440 },
+  '9:16': { width: 1440, height: 2560 },
+  '1:1': { width: 1440, height: 1440 },
+  '2.39:1': { width: 2560, height: 1066 },
+};
+
+type PixelSize = { width: number; height: number };
+
+/** How many times bigger FlashVSR makes a take: twice, or 1.5 times one that is full HD already. */
+export const flashScale = (take: PixelSize) => (take.width * take.height >= 1920 * 800 ? 1.5 : 2);
+
+/** The size FlashVSR upscales a take to. Undefined when the take fills a 1440p film already. */
+export function flashSize(take: PixelSize, shape: FrameShape): PixelSize | undefined {
+  const qhd = QHD_SIZES[shape];
+  if (take.width >= qhd.width && take.height >= qhd.height) return undefined;
+  const by = flashScale(take);
+  return { width: Math.round(take.width * by), height: Math.round(take.height * by) };
+}
 
 /**
  * The size a take is upscaled to: the smallest one that fills a full HD film, at most twice as
